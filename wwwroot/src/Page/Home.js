@@ -10,7 +10,7 @@ import ElementSvg from "./ElementSvg";
 import SvgBackground from "./SvgBackground";
 import { Select, message, Button, Cascader } from 'antd';
 import setChart from "./SetChart";
-import { Close } from '@mui/icons-material';
+import Close from '@mui/icons-material/Close';
 import PreviewElement from "./PreviewElement";
 import PreviewDeal from "./PreviewDeal";
 import {

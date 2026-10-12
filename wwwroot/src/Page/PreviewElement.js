@@ -1,11 +1,16 @@
 import WetHtml2 from './WetHtml2';
+import DataDetailsDialog from './DataDetailsDialog';
+import DataTextInfoCardDialog from './DataTextInfoCardDialog';
+import { getDataTextHistoryTarget } from './dataTextInfoCard';
+import { normalizeDetailConfig } from './dataDetails';
+import { readGlobalDataSource } from '../Assets/globalDataSource';
 ﻿import React, { useRef, useState, Fragment, useEffect } from 'react';
 import { t } from '../i18n';
 // import { Group, Image, Rect } from "react-konva";
 import { Group, Rect } from "react-konva";
 import { Html } from "react-konva-utils";
 import httpsend from '../Assets/httpsend';
-import { Close } from '@mui/icons-material';
+import Close from '@mui/icons-material/Close';
 import { message, Button } from 'antd';
 import PreviewImage from "./PreviewImage";
 import axios from 'axios';
@@ -22,6 +27,9 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
     const [divTab, setdivTab] = useState(0);
     const [wetHovered, setWetHovered] = useState(false);
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [isDataDetailsOpen, setIsDataDetailsOpen] = useState(false);
+    const [activeDetailConfig, setActiveDetailConfig] = useState(null);
+    const [infoCardTarget, setInfoCardTarget] = useState(null);
     // const [imgurl, setimgurl] = useState((shapeProps.moduleJson.children.length > 0 && shapeProps.moduleJson.children[0].className === 'Image') ? shapeProps.moduleJson.children[0].attrs.image : (shapeProps.src.indexOf('http') > -1 ? '../Images/' + shapeProps.src.split('/Images/')[0] : shapeProps.src));
     const [imgurl, setimgurl] = useState('Images/icon/full.png');// Comment translated to English.
     // Comment translated to English.
@@ -229,6 +237,12 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
         // Comment translated to English.
         // Comment translated to English.
         if (!clickEventFirst) return;
+        if (clickEventFirst.dataDetails) {
+            const globalSource = readGlobalDataSource();
+            setActiveDetailConfig(normalizeDetailConfig(clickEventFirst.dataDetails, globalSource.enabled ? globalSource.host : ''));
+            setIsDataDetailsOpen(true);
+            return;
+        }
         if (clickEventFirst['link'] || clickEventFirst['weblink'] || clickEventFirst['pagekey']) {
             setbackBtn(true);
             if (clickEventFirst['weblink']) {
@@ -392,6 +406,17 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
         setdealVideo('');
     };
 
+    const activateElement = event => {
+        const pointer = event && (event.evt || event);
+        const globalSource = readGlobalDataSource();
+        const target = getDataTextHistoryTarget(shapeProps, globalSource.enabled ? globalSource.host : '');
+        if (target) {
+            if (pointer && typeof pointer.button === 'number' && pointer.button !== 0) return;
+            setInfoCardTarget(target); return;
+        }
+        if (clickEvnt && clickEvnt.length) dealClick();
+    };
+
     return (
         <Fragment>
             {shapeProps && <Group
@@ -401,8 +426,8 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                 name="group"
                 draggable={false}
                 // onClick={() => clickEvnt ? setIsModalOpen(true) : null}
-                onClick={() => (clickEvnt && clickEvnt.length > 0) ? dealClick() : null}
-                onTap={() => (clickEvnt && clickEvnt.length > 0) ? dealClick() : null}
+                onClick={activateElement}
+                onTap={activateElement}
             >
                 {(Array.isArray(shapeProps.moduleJson.children) ? shapeProps.moduleJson.children : []).map((img, i) => {
                     const Ele = img.className;
@@ -787,6 +812,12 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                     }
                 })}
             </Group>}
+            {isDataDetailsOpen && activeDetailConfig && <Html>
+                <DataDetailsDialog config={activeDetailConfig} onClose={() => setIsDataDetailsOpen(false)} />
+            </Html>}
+            {infoCardTarget && <Html>
+                <DataTextInfoCardDialog target={infoCardTarget} onClose={() => setInfoCardTarget(null)} />
+            </Html>}
             {isModalOpen && <Fragment key='0002'>
                 <Html>
                     <div className="layui-layer" style={isModalOpen ? { 'display': 'block', 'width': '300px', 'left': 'calc(50vw - 150px)' } : { 'display': 'none' }}>

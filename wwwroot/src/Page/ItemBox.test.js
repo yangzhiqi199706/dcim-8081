@@ -47,12 +47,11 @@ describe('ItemBox palette classification', () => {
         const source = fs.readFileSync(path.join(__dirname, 'ItemBox.js'), 'utf8');
         const style = fs.readFileSync(path.join(__dirname, '..', 'Assets', 'style.css'), 'utf8');
 
-        expect(source).toContain('className="paletteAssetList galleryListOnly"');
-        expect(source).toContain('className="paletteAssetList defaultGalleryList"');
-        expect(source).toContain('className="paletteAssetRow itmeOne"');
-        expect(source).toContain('className="paletteAssetName"');
-        expect(style).toContain('.paletteAssetList{display:flex;flex-direction:column;');
-        expect(style).toContain('.left .paletteAssetRow.itmeOne{');
+        expect(source).toContain('className="paletteComponentList galleryListOnly"');
+        expect(source).toContain('className="paletteComponentList defaultGalleryList"');
+        expect(source).toContain('onPreview={previewPaletteImage}');
+        expect(style).toContain('.left .paletteComponentList{display:flex;flex-direction:column;');
+        expect(style).toContain('.left .paletteImageRow .paletteComponentName{');
     });
 
     test('integrates palette search and favorites into the material library', () => {

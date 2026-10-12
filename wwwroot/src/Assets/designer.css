@@ -1440,6 +1440,27 @@
     background: #2d403d;
 }
 
+.designerShell .left .paletteComponentRow.itmeOne {
+    border-color: #3c4655;
+    background: linear-gradient(110deg, #293344, #252d38);
+    color: #d1dbea;
+}
+
+.designerShell .left .paletteComponentRow.itmeOne:hover,
+.designerShell .left .paletteComponentRow.itmeOne:focus-visible {
+    border-color: #568ad1;
+    background: linear-gradient(110deg, #204578, #223b60);
+    color: #f0f6ff;
+}
+
+.designerShell .left .paletteComponentIconFrame { background: #192839; }
+.designerShell .left .paletteComponentRow img.paletteComponentIcon { border: 0; background: transparent; }
+.designerShell .left .paletteComponentAction { color: #8294ab; }
+.designerShell .left .paletteComponentAction:hover,
+.designerShell .left .paletteComponentAction:focus-visible { background: #ffffff12; color: #cae2ff; }
+.designerShell .left .paletteComponentAction.active { color: #efc16a; }
+.designerShell .left .paletteComponentAction.removing { color: #ff8090; }
+
 .designerShell .canvasBody,
 .designerShell .designerCanvasBody {
     width: calc(100% - 572px);

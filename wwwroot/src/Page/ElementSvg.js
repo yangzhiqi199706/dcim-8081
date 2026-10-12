@@ -1,5 +1,5 @@
 import React, { memo, useState, useEffect } from 'react';
-import { Close } from '@mui/icons-material';
+import Close from '@mui/icons-material/Close';
 import { Button } from 'antd';
 import { t } from '../i18n';
 // import MyImages from './Data/MyImages';

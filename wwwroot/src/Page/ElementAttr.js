@@ -1,9 +1,14 @@
 ﻿import React, { memo, useState, useEffect, useReducer, useRef, useCallback } from 'react';
-import { Close, Lock, PermMedia } from '@mui/icons-material';
+import Close from '@mui/icons-material/Close';
+import Lock from '@mui/icons-material/Lock';
+import PermMedia from '@mui/icons-material/PermMedia';
 import httpsend from '../Assets/httpsend';
 import { Select, Button } from 'antd';
 import { t } from '../i18n';
 import WetRowsEditor from './WetRowsEditor';
+import DataDetailsEditor from './DataDetailsEditor';
+import { ensureDataTextInfoCardControl } from './dataTextInfoCard';
+import { normalizeDetailConfig, validateDetailConfig } from './dataDetails';
 import { initializeWetRows } from './wetRows';
 import { WET_HOVER_ANIMATIONS, WET_ALWAYS_ANIMATIONS } from './wetAnimations';
 import { createLatestDataSourceRequestGuard, normalizeDataSourceHost } from '../Assets/dataSource';
@@ -477,6 +482,7 @@ const ElementAttr = memo((props) => {
     let shapeAttr = dragShape.moduleJson;// Comment translated to English.
     if (!shapeAttr.attrs) shapeAttr.attrs = {};
     if (!Array.isArray(shapeAttr.children)) shapeAttr.children = [];
+    shapeAttr.attrs.moduleAttr = ensureDataTextInfoCardControl(dragShape);
     const isEchartComponent = !!(shapeAttr.children && shapeAttr.children.some((v) => v.className === 'Echart'));
     if (isEchartComponent) {
         const echartChild = shapeAttr.children.find((v) => v.className === 'Echart');
@@ -569,6 +575,9 @@ const ElementAttr = memo((props) => {
         }
         if (dragShape.clickEvnt[0].hasOwnProperty('videoChannel')) {
             newclicktype = 'videoChannel';
+        }
+        if (dragShape.clickEvnt[0].hasOwnProperty('dataDetails')) {
+            newclicktype = 'dataDetails';
         }
         // if (dragShape.clickEvnt[0].hasOwnProperty('full')) {
         //     newclicktype = 'full';
@@ -804,6 +813,7 @@ const ElementAttr = memo((props) => {
     };
 
     const [clickType, setclickType] = useState(newclicktype);// Comment translated to English.
+    const [detailConfig, setDetailConfig] = useState(() => normalizeDetailConfig(dragShape.clickEvnt && dragShape.clickEvnt[0] && dragShape.clickEvnt[0].dataDetails));
     const [eleLink, seteleLink] = useState((dragShape.clickEvnt && dragShape.clickEvnt.length > 0 && dragShape.clickEvnt[0].hasOwnProperty('link')) ? dragShape.clickEvnt[0]['link'] : null);// Comment translated to English.
     const [neweleLink, setneweleLink] = useState((dragShape.clickEvnt && dragShape.clickEvnt.length > 0 && dragShape.clickEvnt[0].hasOwnProperty('newlink')) ? dragShape.clickEvnt[0]['newlink'] : null);// Comment translated to English.
     const [savePagePidSel, setsavePagePidSel] = useState();// Comment translated to English.
@@ -1361,6 +1371,19 @@ const ElementAttr = memo((props) => {
             ats.attrGroupContent.forEach((a, z) => {
                 const val = shapeAttr.children.find((v) => v.attrs.name === a.attrWhere);
                 let unikey = shapeId + '-' + y + '-' + z;
+                if (a.attrType === 'infoCardSwitch') {
+                    const enabled = shapeAttr.attrs.infoCardEnabled === true || shapeAttr.attrs.infoCardEnabled === '2';
+                    attrList.push(<div className="attrBox data-text-info-card-control" key={unikey}>
+                        <label>{t('dataText.infoCard')}</label>
+                        <button type="button" role="switch" aria-label={t('dataText.infoCard')} aria-checked={enabled}
+                            className="data-text-info-card-switch" onClick={() => props.onChange({ ...dragShape,
+                                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, infoCardEnabled: !enabled } },
+                            }, true)}>
+                            <span aria-hidden="true" className="data-text-info-card-track"><span /></span>
+                            <span>{t(enabled ? 'dataText.infoCardOn' : 'dataText.infoCardOff')}</span>
+                        </button>
+                    </div>);
+                }
                 if (a.attrType === 'textarea') {
                     attrList.push(<div className="attrBox" key={unikey}>
                         <label>{a.attrName}</label>
@@ -1925,7 +1948,11 @@ const ElementAttr = memo((props) => {
         <div className="attrBox" key={shapeId + '0001'}>
             <label>{t('auto.k0474')}</label>
             <textarea className="attrTextarea" autoComplete="off" id="defClickKey" placeholder="" readOnly="readonly" defaultValue={clickDesc} style={{ height: 75, width: 115 }}></textarea>
-            <button className="attrBtn" onClick={() => setshowClickBox(1)}>{t('auto.k0475')}</button>
+            <button className="attrBtn" onClick={() => {
+                setDetailConfig(normalizeDetailConfig(dragShape.clickEvnt && dragShape.clickEvnt[0] && dragShape.clickEvnt[0].dataDetails));
+                setclickType(newclicktype);
+                setshowClickBox(1);
+            }}>{t('auto.k0475')}</button>
         </div>
     )
     attrList.push(
@@ -1953,13 +1980,13 @@ const ElementAttr = memo((props) => {
     )
     // Comment translated to English.
     attrList.push(
-        <div className="layui-layer" key={shapeId + '0002'} id="chooseClick" ref={(node) => { dialogRefs.current.chooseClick = node; }} style={getDialogStyle('chooseClick', showClickBox === 1)}>
+        <div className={`layui-layer${clickType === 'dataDetails' ? ' data-details-config-dialog' : ''}`} key={shapeId + '0002'} id="chooseClick" ref={(node) => { dialogRefs.current.chooseClick = node; }} style={getDialogStyle('chooseClick', showClickBox === 1)}>
             <div className="layui-layer-title" onMouseDown={(e) => handleDialogMouseDown('chooseClick', e)}>{t('auto.k0477')}</div>
             <div className="layui-layer-content">
                 <div className="attrBox">
                     <label>{t('auto.k0478')}</label>
                     <Select
-                        defaultValue={clickType}
+                        value={clickType}
                         onChange={onClickOptionChange}
                         options={[
                             {
@@ -1983,6 +2010,10 @@ const ElementAttr = memo((props) => {
                                 label: t('auto.k0426')
                             },
                             {
+                                value: 'dataDetails',
+                                label: t('dataDetails.title')
+                            },
+                            {
                                 value: 'None',
                                 label: t('auto.k0427')
                             },
@@ -1997,6 +2028,10 @@ const ElementAttr = memo((props) => {
                         ]}
                     />
                 </div >
+                {showClickBox === 1 && clickType === 'dataDetails' && <>
+                    <DataDetailsEditor value={detailConfig} onChange={setDetailConfig} sourceHost={dataSourceHost} />
+                    {validateDetailConfig(detailConfig) && <div className="data-details-config-error" role="status">{t(validateDetailConfig(detailConfig))}</div>}
+                </>}
                 {clickType === 'order' && <div className="attrBox">
                     <label>{t('auto.k0479')}</label>
                     <Select
@@ -2058,8 +2093,12 @@ const ElementAttr = memo((props) => {
                 <Close />
             </span>
             <div className="layui-layer-btn">
-                <Button type="primary" onClick={() => {
+                <Button type="primary" disabled={clickType === 'dataDetails' && Boolean(validateDetailConfig(detailConfig))} onClick={() => {
                     let desc = [];
+                    if (clickType === 'dataDetails') {
+                        if (validateDetailConfig(detailConfig)) return;
+                        desc.push({ dataDetails: normalizeDetailConfig(detailConfig) });
+                    }
                     if (clickType === 'order') {
                         command.forEach(element => {
                             desc.push({

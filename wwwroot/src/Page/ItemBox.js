@@ -7,7 +7,8 @@ import { localizeDeep, t } from '../i18n';
 import { CloseCircleOutlined, FileExclamationOutlined, FileOutlined, FileProtectOutlined } from '@ant-design/icons';
 import { StarFilled, StarOutlined } from '@ant-design/icons';
 import { Button, Cascader, message, Tree, Upload } from 'antd';
-import { Close } from '@mui/icons-material';
+import Close from '@mui/icons-material/Close';
+import PaletteComponentRow from './PaletteComponentRow';
 import {
     createPaletteItem,
     filterPaletteItems,
@@ -205,6 +206,7 @@ function ItemBox(props) {
     }, [showeditPageBox, editPageId]);
 
     const changeSelectedNav = (id) => {
+        setHoverPreviewImg('');
         setSelectedNav(id);
         setPaletteQuery('');
         const localizedBasicComponents = localizeDeep(BasicComponents);
@@ -239,6 +241,15 @@ function ItemBox(props) {
             default:
                 break;
         }
+    };
+
+    const previewPaletteImage = (event, item) => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        setHoverPreviewImg(item.iconBase64);
+        setHoverPreviewPos({
+            x: Math.max(8, Math.min(rect.right + 16, window.innerWidth - 240)),
+            y: Math.max(8, Math.min(rect.top, window.innerHeight - 240)),
+        });
     };
 
     const getImgData = async (type) => {
@@ -734,45 +745,16 @@ function ItemBox(props) {
                                 </Upload>
                             </div>
                             <div className="galleryToolbarRight">
-                                <Button className="delBtn" type="primary" danger onClick={() => setshowDelbtn(1)} style={showDelbtn === 0 ? { display: 'block' } : { display: 'none' }}>{t('common.delete')}</Button>
+                                <Button className="delBtn" type="primary" danger onClick={() => { setHoverPreviewImg(''); setshowDelbtn(1); }} style={showDelbtn === 0 ? { display: 'block' } : { display: 'none' }}>{t('common.delete')}</Button>
                                 <Button className="delBtn" danger onClick={() => setshowDelbtn(0)} style={showDelbtn === 1 ? { display: 'block' } : { display: 'none' }}>{t('common.done')}</Button>
                             </div>
                         </div>
-                        <div className="paletteAssetList galleryListOnly" style={{ marginTop: '4px' }} onMouseLeave={() => setHoverPreviewImg('')}>
-                            {visiblePaletteData.map((v) => (
-                                <div className="paletteAssetRow itmeOne" key={v.favoriteId}>
-                                    <CloseCircleOutlined className="delOne" style={showDelbtn === 1 ? { display: 'block' } : { display: 'none' }} onClick={() => delThisImg(v.iconBase64, 'img', v.favoriteId)} />
-                                    <button
-                                        type="button"
-                                        className={`paletteFavoriteButton ${isPaletteFavorite(v) ? 'active' : ''} ${showDelbtn === 1 ? 'hidden' : ''}`}
-                                        data-palette-favorite={v.favoriteId}
-                                        title={t(isPaletteFavorite(v) ? 'itemBox.removeFavorite' : 'itemBox.addFavorite')}
-                                        aria-label={t(isPaletteFavorite(v) ? 'itemBox.removeFavorite' : 'itemBox.addFavorite')}
-                                        onClick={() => toggleFavorite(v)}
-                                    >
-                                        {isPaletteFavorite(v) ? <StarFilled /> : <StarOutlined />}
-                                    </button>
-                                    <img
-                                        src={v.iconBase64}
-                                        alt={JSON.stringify(v.moduleJson)}
-                                        onMouseEnter={(e) => {
-                                            const rect = e.currentTarget.getBoundingClientRect();
-                                            setHoverPreviewImg(v.iconBase64);
-                                            setHoverPreviewPos({ x: rect.right + 16, y: rect.top });
-                                        }}
-                                        onDragStart={(e) => {
-                                            const moduleJson = parseDragModuleFromAlt(e.target.alt);
-                                            if (moduleJson) props.onChangeDragUrl(e.target.src, moduleJson);
-                                        }}
-                                        className={hoverPreviewImg === v.iconBase64 ? 'galleryThumb active' : 'galleryThumb'}
-                                    />
-                                    <span className="paletteAssetName" title={v.moduleName}>{v.moduleName || t('itemBox.image')}</span>
-                                </div>
-                            ))}
+                        <div className="paletteComponentList galleryListOnly" role="list" style={{ marginTop: '4px' }}>
+                            {visiblePaletteData.map(v => <PaletteComponentRow key={v.favoriteId} item={v}
+                                favorite={isPaletteFavorite(v)} onFavorite={toggleFavorite} onDrag={props.onChangeDragUrl}
+                                onPreview={previewPaletteImage} onPreviewEnd={() => setHoverPreviewImg('')}
+                                removing={showDelbtn === 1} onRemove={item => delThisImg(item.iconBase64, 'img', item.favoriteId)} />)}
                         </div>
-                        {hoverPreviewImg && <div className="galleryHoverPreview" style={{ left: hoverPreviewPos.x, top: hoverPreviewPos.y }}>
-                            <img src={hoverPreviewImg} alt="preview" className="galleryPreviewImg" />
-                        </div>}
                     </>
                 )}
 
@@ -782,8 +764,11 @@ function ItemBox(props) {
                             <Button className="delBtn" type="primary" danger onClick={() => setshowTplDelbtn(1)} style={showTplDelbtn === 0 ? { display: 'block' } : { display: 'none' }}>{t('common.delete')}</Button>
                             <Button className="delBtn" danger onClick={() => setshowTplDelbtn(0)} style={showTplDelbtn === 1 ? { display: 'block' } : { display: 'none' }}>{t('common.done')}</Button>
                         </div>
-                        <div style={{ marginTop: '4px' }}>
+                        <div className={selectedNav === 4 ? 'paletteComponentList' : undefined} role={selectedNav === 4 ? 'list' : undefined} style={{ marginTop: '4px' }}>
                             {visiblePaletteData.map((v) => (
+                                selectedNav === 4 ? <PaletteComponentRow key={v.favoriteId} item={v}
+                                    favorite={isPaletteFavorite(v)} onFavorite={toggleFavorite} onDrag={props.onChangeDragUrl}
+                                    removing={showTplDelbtn === 1} onRemove={item => delThisImg(item.moduleName, 'tpl', item.favoriteId)} /> :
                                 <div className="itmeOne" key={v.favoriteId}>
                                     <CloseCircleOutlined className="delOne" style={showTplDelbtn === 1 ? { display: 'block' } : { display: 'none' }} onClick={() => delThisImg(v.moduleName, selectedNav === 7 ? 'master-control' : 'tpl', v.favoriteId)} />
                                     <button
@@ -838,59 +823,21 @@ function ItemBox(props) {
                 )}
 
                 {selectedNav === 5 && (
-                    <div className="paletteAssetList defaultGalleryList">
-                        {visiblePaletteData.map((v) => (
-                            <div className="paletteAssetRow itmeOne" key={v.favoriteId}>
-                                <button
-                                    type="button"
-                                    className={`paletteFavoriteButton ${isPaletteFavorite(v) ? 'active' : ''}`}
-                                    data-palette-favorite={v.favoriteId}
-                                    title={t(isPaletteFavorite(v) ? 'itemBox.removeFavorite' : 'itemBox.addFavorite')}
-                                    aria-label={t(isPaletteFavorite(v) ? 'itemBox.removeFavorite' : 'itemBox.addFavorite')}
-                                    onClick={() => toggleFavorite(v)}
-                                >
-                                    {isPaletteFavorite(v) ? <StarFilled /> : <StarOutlined />}
-                                </button>
-                                <img
-                                    className="galleryThumb"
-                                    src={v.iconBase64}
-                                    alt={JSON.stringify(v.moduleJson)}
-                                    onDragStart={(e) => {
-                                        const moduleJson = parseDragModuleFromAlt(e.target.alt);
-                                        if (moduleJson) props.onChangeDragUrl(e.target.src, moduleJson);
-                                    }}
-                                />
-                                <span className="paletteAssetName" title={v.moduleName}>{v.moduleName || t('itemBox.image')}</span>
-                            </div>
-                        ))}
+                    <div className="paletteComponentList defaultGalleryList" role="list">
+                        {visiblePaletteData.map(v => <PaletteComponentRow key={v.favoriteId} item={v}
+                            favorite={isPaletteFavorite(v)} onFavorite={toggleFavorite} onDrag={props.onChangeDragUrl}
+                            onPreview={previewPaletteImage} onPreviewEnd={() => setHoverPreviewImg('')} />)}
                     </div>
                 )}
 
-                {(selectedNav === 1 || selectedNav === 2 || selectedNav === 3 || selectedNav === 8) && visiblePaletteData.map((v) => (
-                    <div className="itmeOne" key={v.favoriteId}>
-                        <button
-                            type="button"
-                            className={`paletteFavoriteButton ${isPaletteFavorite(v) ? 'active' : ''}`}
-                            data-palette-favorite={v.favoriteId}
-                            title={t(isPaletteFavorite(v) ? 'itemBox.removeFavorite' : 'itemBox.addFavorite')}
-                            aria-label={t(isPaletteFavorite(v) ? 'itemBox.removeFavorite' : 'itemBox.addFavorite')}
-                            onClick={() => toggleFavorite(v)}
-                        >
-                            {isPaletteFavorite(v) ? <StarFilled /> : <StarOutlined />}
-                        </button>
-                        <img
-                            className="galleryThumb"
-                            src={v.iconBase64 || (v.paletteSource === 'tpl' ? 'Images/icon/tpl.png' : '')}
-                            alt={JSON.stringify(v.moduleJson)}
-                            onDragStart={(e) => {
-                                const moduleJson = parseDragModuleFromAlt(e.target.alt);
-                                if (moduleJson) props.onChangeDragUrl(e.target.src, moduleJson);
-                            }}
-                        />
-                        {v.moduleName && <div>{v.moduleName}</div>}
-                    </div>
-                ))}
+                {(selectedNav === 1 || selectedNav === 2 || selectedNav === 3 || selectedNav === 8) && <div className="paletteComponentList" role="list">
+                    {visiblePaletteData.map(v => <PaletteComponentRow key={v.favoriteId} item={v}
+                        favorite={isPaletteFavorite(v)} onFavorite={toggleFavorite} onDrag={props.onChangeDragUrl} />)}
+                </div>}
                 {selectedNav !== 0 && paletteQuery && visiblePaletteData.length === 0 && <div className="paletteEmptyState">{t('itemBox.noSearchResults')}</div>}
+                {(selectedNav === 5 || selectedNav === 6) && hoverPreviewImg && <div className="galleryHoverPreview" style={{ left: hoverPreviewPos.x, top: hoverPreviewPos.y }}>
+                    <img src={hoverPreviewImg} alt="" className="galleryPreviewImg" />
+                </div>}
             </div>
         </div>
 

@@ -1,0 +1,2 @@
+Cmnd_Alias VIBUILDER_REMOTE_SYNC = /usr/bin/systemctl is-active dcim.service, /usr/bin/systemctl stop dcim.service, /usr/bin/systemctl start dcim.service
+www ALL=(root) NOPASSWD: VIBUILDER_REMOTE_SYNC
