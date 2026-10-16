@@ -2,102 +2,95 @@ import React, { memo, useState, useEffect } from 'react';
 import Close from '@mui/icons-material/Close';
 import { Button } from 'antd';
 import { t } from '../i18n';
-// import MyImages from './Data/MyImages';
 import httpsend from '../Assets/httpsend';
+import { normalizeImageAssetSrc } from '../Assets/imageSource';
+import { PropertySection } from './PropertySection';
 
 const ElementSvg = memo((props) => {
-
-    let attrList = [];// Comment translated to English.
+    const isColor = value => typeof value === 'string' && value.indexOf('#') > -1;
     const [showImgBox, setshowImgBox] = useState(0);
-    const [imgColor, setimgColor] = useState((props.imgUrl && props.imgUrl.indexOf('#')>-1) ? props.imgUrl:'#ffffff');// Comment translated to English.
-    const [imgUrl, setimgUrl] = useState((props.imgUrl && props.imgUrl.indexOf('#')===-1) ? props.imgUrl:null);// Comment translated to English.
-    const [MyImages, setMyImages] = useState([]);// Comment translated to English.
-    const [alarmCatch, setalarmCatch] = useState(props.alarmCatch ? props.alarmCatch:'1');// Comment translated to English.
+    const [imgColor, setimgColor] = useState(isColor(props.imgUrl) ? props.imgUrl : '#ffffff');
+    const [imgUrl, setimgUrl] = useState(props.imgUrl && !isColor(props.imgUrl) ? props.imgUrl : null);
+    const [imageFailed, setImageFailed] = useState(false);
+    const [MyImages, setMyImages] = useState([]);
 
-    useEffect(() => {// Comment translated to English.
-        getImgData('upload')
+    useEffect(() => {
+        let active = true;
+        httpsend.getDataLocal('imgData', { action: 'upload' }).then(res => {
+            if (active) setMyImages(res && Array.isArray(res.data) ? res.data.map(item => ({ img: item.imgUrl })) : []);
+        }).catch(() => { if (active) setMyImages([]); });
+        return () => { active = false; };
     }, []);
 
-    // Comment translated to English.
-    const getImgData = async (type) => {
-        let res = await httpsend.getDataLocal('imgData', { action: type });
-        let imgData = [];
-        if (res && Array.isArray(res.data)) {
-            res.data.forEach(element => {
-                let imgOne = { "img": element.imgUrl }
-                imgData.push(imgOne);
-            });
-        }
-        setMyImages(imgData);
-    }
+    useEffect(() => {
+        setimgUrl(props.imgUrl && !isColor(props.imgUrl) ? props.imgUrl : null);
+        if (isColor(props.imgUrl)) setimgColor(props.imgUrl);
+    }, [props.imgUrl]);
+    useEffect(() => { setImageFailed(false); }, [imgUrl]);
 
-    // Comment translated to English.
-    const handleValChange = (e) => {
-        setimgColor(e.target.value)
+    const useColor = color => {
+        setimgColor(color);
         setimgUrl(null);
-        props.onChange(e.target.value);
-    }
-    // Comment translated to English.
-    const setimgChange = (img) => {
+        props.onChange(color);
+    };
+    const setimgChange = img => {
         setimgColor('#ffffff');
         setimgUrl(img);
+        setImageFailed(false);
         props.onChange(img);
-    }
-    // Comment translated to English.
-    const handleSelValChange = (e) => {
-        setalarmCatch(e.target.value)
-        props.onSelChange(e.target.value);
-    }
-    // Comment translated to English.
-    attrList.push(<div className="attrTitle" key='000'>{t('auto.k0195')}</div>)
-    attrList.push(<div className="attrBox" key='001'>
-        <label>{t('auto.k0194')}</label>
-        <img src={imgUrl ? imgUrl : 'Images/icon/error.jpg'}
-            alt={t('auto.k0194')}
-            onClick={() => setshowImgBox(1)}
-        />
-    </div>)
-    attrList.push(<div className="attrBox" key='002'>
-        <label>{t('auto.k0196')}</label>
-        <input
-            type="color"
-            value={imgColor}
-            onChange={handleValChange}
-        />
-    </div>)
-    attrList.push(<div className="attrTitle" key='004'>{t('auto.k0197')}</div>)
-    attrList.push(<div className="attrBox" key='005'>
-        <label>{t('auto.k0198')}</label>
-        <select
-            defaultValue={alarmCatch}
-            onChange={handleSelValChange}>
-            <option value='1'>{t('auto.k0199')}</option>
-            <option value='2'>{t('auto.k0200')}</option>
-        </select>
-    </div>)
-    // Comment translated to English.
-    attrList.push(
-        <div className="layui-layer" key='003' id="chooseImg" style={showImgBox === 1 ? { 'display': 'block' } : { 'display': 'none' }}>
-            <div className="layui-layer-title">{t('auto.k0201')}</div>
-            <div className="layui-layer-content">
-                {
-                    MyImages.map((imgs, n) => {
-                        let unikey = '003' + n;
-                        return (<img src={imgs.img} key={unikey} onClick={(e) => setimgChange(imgs.img, e)} alt={imgs.img} />)
-                    })
-                }
-            </div>
-            <span className="layui-layer-setwin" onClick={() => { setshowImgBox(0); }}>
-                <Close />
-            </span>
-            <div className="layui-layer-btn">
-                <Button type="primary" onClick={async () => {
-                    setshowImgBox(0);
-                }}>{t('auto.k0202')}</Button>
-            </div>
-        </div>
-    )
+    };
+    let imageName = imgUrl ? String(imgUrl).split('/').pop().split('?')[0] : '';
+    try { imageName = decodeURIComponent(imageName); } catch (error) { /* Keep the original file name. */ }
 
-    return attrList;
-})
+    return <>
+        <div className="inspector-page-heading"><h2>{t('inspector.canvasSettings')}</h2></div>
+        <PropertySection title={t('auto.k0195')}>
+            <div className="inspector-segments" role="group" aria-label={t('auto.k0195')}>
+                <button type="button" data-background-mode="image" aria-pressed={Boolean(imgUrl)}
+                    onClick={() => setshowImgBox(1)}>{t('inspector.backgroundImage')}</button>
+                <button type="button" data-background-mode="color" aria-pressed={!imgUrl}
+                    onClick={() => useColor(imgColor)}>{t('inspector.solidBackground')}</button>
+            </div>
+            <button type="button" className="inspector-background-preview" aria-label={t('inspector.chooseImage')}
+                onClick={() => setshowImgBox(1)}>
+                {imgUrl && !imageFailed ? <img src={normalizeImageAssetSrc(imgUrl)} alt={imageName} onError={() => setImageFailed(true)} />
+                    : <span><span className="inspector-image-placeholder" aria-hidden="true">▧</span>
+                        {t(imageFailed ? 'inspector.imageFailed' : 'inspector.noImage')}</span>}
+            </button>
+            <div className="inspector-background-actions">
+                <span title={imgUrl || ''}>{imageName || t('inspector.noImage')}</span>
+                <div>
+                    <button type="button" className="inspector-accent-button" onClick={() => setshowImgBox(1)}>
+                        {t(imgUrl ? 'inspector.replaceImage' : 'inspector.chooseImage')}</button>
+                    {imgUrl && <button type="button" data-background-remove onClick={() => useColor(imgColor)}>{t('inspector.removeImage')}</button>}
+                </div>
+            </div>
+            <label className="inspector-color-field"><span>{t('auto.k0196')}</span><div>
+                <input type="color" value={imgColor} aria-label={t('auto.k0196')} onChange={event => useColor(event.target.value)} />
+                <span>{imgColor.toUpperCase()}</span>
+            </div></label>
+        </PropertySection>
+        <PropertySection title={t('auto.k0197')}>
+            <div className="attrBox"><label>{t('auto.k0198')}</label>
+                <select aria-label={t('auto.k0198')} value={props.alarmCatch || '1'} onChange={event => props.onSelChange(event.target.value)}>
+                    <option value="1">{t('auto.k0199')}</option><option value="2">{t('auto.k0200')}</option>
+                </select>
+            </div>
+        </PropertySection>
+        <div className="layui-layer inspector-image-dialog" id="chooseImg" role="dialog" aria-label={t('auto.k0201')}
+            style={{ display: showImgBox === 1 ? 'block' : 'none' }} onKeyDown={event => { if (event.key === 'Escape') setshowImgBox(0); }}>
+            <div className="layui-layer-title">{t('auto.k0201')}</div>
+            <div className="layui-layer-content inspector-image-gallery">
+                {MyImages.map((imgs, index) => <button key={index} type="button" title={imgs.img}
+                    className={imgUrl === imgs.img ? 'selected' : ''} onClick={() => setimgChange(imgs.img)}>
+                    <img src={normalizeImageAssetSrc(imgs.img)} alt={imgs.img} />
+                </button>)}
+                {MyImages.length === 0 && <div className="inspector-empty">{t('inspector.noAvailableImages')}</div>}
+            </div>
+            <button type="button" className="layui-layer-setwin" aria-label={t('common.close')} title={t('common.close')}
+                onClick={() => setshowImgBox(0)}><Close /></button>
+            <div className="layui-layer-btn"><Button type="primary" onClick={() => setshowImgBox(0)}>{t('auto.k0202')}</Button></div>
+        </div>
+    </>;
+});
 export default ElementSvg;

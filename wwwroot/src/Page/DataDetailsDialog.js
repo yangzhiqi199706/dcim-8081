@@ -9,11 +9,13 @@ import { DETAIL_FAVORITES_KEY, detailFavoriteKey, readDetailFavorites, writeDeta
 import { createDetailsCsv, downloadCsv, exportFilename } from './dataDetailsExport';
 import { DEFAULT_DETAIL_VIEW, DETAIL_VIEW_KEY, DETAIL_VIEW_SIZES, normalizeDetailView, readDetailView, writeDetailView, sortDetailRows, formatDetailValue } from './dataDetailsView';
 import DataDetailsDisplaySettings from './DataDetailsDisplaySettings';
+import { popupAppearanceProps } from './popupAppearance';
 
 const request = (host, route, payload) => httpsend.getDataFrom(host, route, payload);
 const formatTime = timestamp => timestamp ? new Date(timestamp).toLocaleString(getLocale(), { hour12: false }) : t('dataDetails.unknownTime');
 
-export default function DataDetailsDialog({ config, onClose }) {
+export default function DataDetailsDialog({ config, onClose, backgroundColor }) {
+    const appearance = popupAppearanceProps(backgroundColor);
     const configKey = JSON.stringify(config);
     const normalized = useMemo(() => normalizeDetailConfig(JSON.parse(configKey)), [configKey]);
     const tabs = useMemo(() => normalized.mode === 'devices'
@@ -131,7 +133,7 @@ export default function DataDetailsDialog({ config, onClose }) {
         return counts;
     }, [state.rows]);
     return <Modal open centered title={t('dataDetails.title')} footer={null} onCancel={onClose}
-        width={size.width} className="data-details-dialog" wrapClassName="data-details-wrap" zIndex={2000}>
+        width={size.width} className={'data-details-dialog ' + appearance.className} style={appearance.style} wrapClassName="data-details-wrap" zIndex={2000}>
         <div className="data-details-panel data-details-view" style={{ fontSize: view.fontSize, '--detail-font-size': `${view.fontSize}px`, '--detail-table-height': `${size.tableHeight}px` }} onWheel={event => event.stopPropagation()} onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
             <div className="data-details-tabs" role="tablist" aria-label={t(normalized.mode === 'devices' ? 'dataDetails.devices' : 'dataDetails.groups')}>
                 {tabs.map((item, index) => <button type="button" role="tab" aria-selected={item.tabKey === tabKey}
@@ -222,7 +224,7 @@ export default function DataDetailsDialog({ config, onClose }) {
                 {!state.error && !rows.length && <div className="data-details-empty" role="status">{t(state.loading ? 'dataDetails.loading' : query.trim() || statusFilter !== 'all' || favoritesOnly ? 'dataDetails.noMatches' : 'dataDetails.noData')}</div>}
             </div>
             <div className="data-details-footer"><span>{t('dataDetails.filteredCount').replace('{count}', String(rows.length)).replace('{total}', String(state.rows.length))}</span><span>{t('dataDetails.scrollHint')}</span></div>
-            {historyTarget && <DataDetailsHistoryDialog target={historyTarget} view={view} onClose={() => setHistoryTarget(null)} />}
+            {historyTarget && <DataDetailsHistoryDialog target={historyTarget} view={view} backgroundColor={backgroundColor} onClose={() => setHistoryTarget(null)} />}
         </div>
     </Modal>;
 }

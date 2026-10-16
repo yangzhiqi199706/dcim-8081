@@ -1,4 +1,30 @@
-﻿const enUS = {
+const enUS = {
+  commandPassword: {
+    set: 'Set password', emptyHint: 'Leave blank for no password', savedHint: 'Password set. Leave blank to keep it, or enter a replacement.',
+    clear: 'Clear password', clearedHint: 'Saving will remove password verification.', title: 'Verify command password', enter: 'Enter the operation password',
+    required: 'Enter a password', incorrect: 'Incorrect password or invalid password configuration. No commands sent.', cancel: 'Cancel',
+    tooLong: 'Passwords must be no longer than 72 UTF-8 bytes.', saveFailed: 'Unable to set the password. Please try again.',
+  },
+  popupAppearance: { title: 'Popup appearance', backgroundColor: 'Popup background color', reset: 'Restore default colors', hint: 'Applies to popups opened by this component, including history. Text and headers adapt to the background. Saved with the page or template.' },
+  alarmListTools: {
+    backgroundColor: 'Filter bar background',
+    title: 'Alarm search and sorting', quickFilter: 'Quick search and filters', severeFirst: 'Severe alarms first', clear: 'Clear filters', noMatches: 'No alarms match your filters',
+    hint: 'Search alarms, devices or areas and filter by severity. Urgent (5) then severe (4) alarms appear first; equal and lower severities retain their order. Off by default for existing pages.',
+  },
+  alarmListPlayback: {
+    title: 'Alarm scrolling', enabled: 'Automatic scrolling', interval: 'Row interval (seconds)', pauseOnHover: 'Pause on hover',
+    on: 'On', off: 'Off', pending: '{count} new alarms',
+    hint: 'Scrolls one row at a time and loops at the end. Lists that fit do not scroll. Pauses while viewing details or using the keyboard. New alarms appear after resuming.',
+  },
+  alarmDetails: {
+    title: 'Alarm details', open: 'View alarm details', scope: 'Current scope: ', liveHint: 'Follows page updates; manual refresh available', total: 'Current alarms',
+    name: 'Alarm name', levelName: 'Severity', deviceName: 'Device', areaName: 'Area', time: 'Triggered at', value: 'Alarm value', threshold: 'Threshold', content: 'Full alarm message', deviceId: 'Device ID',
+    allLevels: 'All severities', search: 'Search devices, areas or alarm content', refresh: 'Refresh', refreshing: 'Refreshing…', export: 'Export CSV',
+    refreshFailed: 'Refresh failed. Showing previous alarms. Please retry.', exported: 'All matching alarms exported.', exportFailed: 'Export failed. Please retry.',
+    matching: '{count} matching alarms', previous: 'Previous', next: 'Next', selected: 'Selected alarm details',
+  },
+  alarmListFilter: {"title": "Alarm filters", "areas": "Areas", "devices": "Devices", "allAreas": "All areas", "allDevices": "All devices", "hint": "Select multiple areas or devices. Empty means all. Areas include descendants; both filters must match when set.", "loadFailed": "Unable to load area or device information. Saved filters are retained.", "loading": "Loading areas and devices…", "retry": "Retry"},
+  inspector: {"properties": "Properties", "selectedComponent": "Selected component", "noSelection": "No component selected", "selection": "{count} components selected", "data": "Data parameters", "parameter": "Parameter", "bound": "Bound", "unbound": "Not bound", "changeBinding": "Edit binding", "pageElements": "Page elements", "search": "Search name or ID", "filter": "Filter element groups", "all": "All", "ungrouped": "Ungrouped", "grouped": "Grouped", "noElements": "No elements on the canvas", "noMatches": "No matching elements", "elementCount": "{count} elements in total", "canvasSettings": "Canvas settings", "backgroundImage": "Image", "solidBackground": "Solid color", "chooseImage": "Choose image", "replaceImage": "Replace image", "removeImage": "Remove", "noImage": "No background image", "imageFailed": "Image failed to load. Replace it.", "noAvailableImages": "No images available. Upload in the library first."},
   temperatureHumidity2: {"hoverAnimation": "Hover animation", "alwaysAnimation": "Persistent animation", "animations": {"none": "None", "fade": "Fade in", "slide-up": "Slide up", "slide-down": "Slide down", "zoom": "Zoom in", "bounce": "Spring pop", "flip": "3D flip", "float": "Float", "breathe": "Breathe", "glow": "Glow pulse"}, "rows": "Data parameters", "label": "Label", "value": "Default value", "unit": "Unit", "bind": "Bind parameter", "unbind": "Unbind", "remove": "Delete", "add": "Add parameter", "newLabel": "Temperature 2:", "labelDisplay": "Data labels", "always": "Always visible", "hover": "Show on hover", "name": "Temperature / Humidity 2", "background": "Background (PNG/JPG)", "temperature": "Temperature:", "humidity": "Humidity:"},
   auth: {
     sessionExpired: 'Session expired. Please sign in again.',
@@ -538,6 +564,27 @@
     partial: 'Some data or status failed to load. Refresh to retry; unavailable status is shown as unknown.',
     count: '{count} data points',
     scrollHint: 'Scroll to browse all data',
+  },
+  textBox: {
+    overflow: 'Text overflow', wrap: 'Wrap automatically', clip: 'Clip', ellipsis: 'Show ellipsis',
+    backgroundColor: 'Background fill', backgroundTransparent: 'Transparent background', cornerRadius: 'Corner radius (px)',
+    title: 'Text box', width: 'Box width', height: 'Box height', padding: 'Text padding',
+    paddingTop: 'Top padding', paddingRight: 'Right padding', paddingBottom: 'Bottom padding', paddingLeft: 'Left padding',
+    align: 'Horizontal alignment', verticalAlign: 'Vertical alignment', left: 'Left', center: 'Center', right: 'Right',
+    top: 'Top', middle: 'Middle', bottom: 'Bottom', borderEnabled: 'Show border',
+    borderColor: 'Border color', borderTransparent: 'Transparent', borderWidth: 'Border width', borderStyle: 'Border style',
+    solid: 'Solid', dashed: 'Dashed', dotted: 'Dotted',
+  },
+  textStyle: {
+    group: 'Text style', copy: 'Copy style', paste: 'Paste style', copied: 'Style copied. Select target text components and paste.',
+    pasted: 'Style applied to {count} text components.', selectSource: 'Select one text or data text component to copy its style.',
+    noChanges: 'The selected text components already use this style, or no editable text is selected.',
+  },
+  textQuickEdit: {
+    title: 'Edit text', descriptionTitle: 'Edit description',
+    content: 'Text content', description: 'Description',
+    hint: 'Click outside to confirm. Enter for a new line, Ctrl+Enter to confirm, Esc to cancel.',
+    confirm: 'Confirm', cancel: 'Cancel',
   },
   chart: {
     styleOriginal: 'Original',

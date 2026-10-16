@@ -7,12 +7,14 @@ import DataDetailsHistoryChart from './DataDetailsHistoryChart';
 import { createHistoryCsv, downloadCsv, exportFilename } from './dataDetailsExport';
 import { normalizeDetailView, DETAIL_VIEW_SIZES, formatDetailValue } from './dataDetailsView';
 import './DataDetails.css';
+import { popupAppearanceProps } from './popupAppearance';
 
 const request = (host, route, payload) => httpsend.getDataFrom(host, route, payload);
 const formatTime = time => new Date(time).toLocaleString(getLocale(), { hour12: false });
 const localInputTime = time => formatHistoryRequestTime(time).slice(0, 16).replace(' ', 'T');
 
-export default function DataDetailsHistoryDialog({ target, view: displayView, onClose }) {
+export default function DataDetailsHistoryDialog({ target, view: displayView, onClose, backgroundColor }) {
+    const appearance = popupAppearanceProps(backgroundColor);
     const view = normalizeDetailView(displayView);
     const size = DETAIL_VIEW_SIZES[view.size];
     const formatNumber = value => value == null ? '—' : view.decimals === 'auto' ? value.toLocaleString(getLocale(), { maximumFractionDigits: 3 }) : formatDetailValue(value, view.decimals);
@@ -67,7 +69,7 @@ export default function DataDetailsHistoryDialog({ target, view: displayView, on
     };
 
     return <Modal open centered title={t('dataDetails.history.title')} footer={null} onCancel={onClose} width={size.historyWidth}
-        zIndex={2100} className="data-details-dialog data-details-history-dialog" wrapClassName="data-details-wrap">
+        zIndex={2100} className={'data-details-dialog data-details-history-dialog ' + appearance.className} style={appearance.style} wrapClassName="data-details-wrap">
         <div className="data-details-history-panel data-details-view" style={{ fontSize: view.fontSize, '--detail-font-size': `${view.fontSize}px`, '--detail-chart-height': `${size.chartHeight}px` }} onWheel={event => event.stopPropagation()} onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
             <div className="data-details-history-heading"><strong>{parameter.name}</strong><span>{parameter.deviceName || t('dataDetails.customParameter')}{parameter.cmdtype ? ` · ${parameter.cmdtype}` : ''}</span></div>
             {parameter.kind === 'custom' && <p className="data-details-notice">{t('dataDetails.history.dailyHint')}</p>}
@@ -95,7 +97,7 @@ export default function DataDetailsHistoryDialog({ target, view: displayView, on
                 <div className="data-details-history-stats">
                     {['latest', 'min', 'max', 'mean'].map(key => <div key={key}><span>{t('dataDetails.history.' + key)}</span><strong>{formatNumber(data.stats[key])}<small>{data.unit}</small></strong></div>)}
                 </div>
-                {data.stats.count ? <DataDetailsHistoryChart data={data} target={parameter} view={view} /> : <div className="data-details-empty" role="status">{t(data.ambiguous ? 'dataDetails.history.ambiguous' : data.skipped ? 'dataDetails.history.nonNumeric' : 'dataDetails.history.noData')}</div>}
+                {data.stats.count ? <DataDetailsHistoryChart data={data} target={parameter} view={view} backgroundColor={backgroundColor} /> : <div className="data-details-empty" role="status">{t(data.ambiguous ? 'dataDetails.history.ambiguous' : data.skipped ? 'dataDetails.history.nonNumeric' : 'dataDetails.history.noData')}</div>}
                 <div className="data-details-footer"><span>{t('dataDetails.history.sampleCount').replace('{count}', String(data.stats.count))}</span><button type="button" className="data-details-history-samples-toggle" aria-expanded={showSamples}
                     onClick={() => setShowSamples(value => !value)}>{t(showSamples ? 'dataDetails.history.hideSamples' : 'dataDetails.history.showSamples')}</button></div>
                 {showSamples && <>

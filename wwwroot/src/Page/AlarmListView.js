@@ -1,0 +1,104 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { t } from '../i18n';
+import { loadAlarmCatalog } from './alarmListCatalog';
+import { filterAlarmListRows, normalizeAlarmListScope } from './alarmListScope';
+import './AlarmListScope.css';
+import AlarmDetailsDialog from './AlarmDetailsDialog';
+import { normalizeAlarmDetails } from './alarmDetails';
+import { useAlarmListPlayback } from './alarmListPlayback';
+import './AlarmListPlayback.css';
+import AlarmListTools from './AlarmListTools';
+import { normalizeAlarmListTools, selectAlarmListRows } from './alarmListQuery';
+
+const EMPTY_CATALOG = {};
+
+export default function AlarmListView({ attrs = {}, scope: value, playback, tools, backgroundColor }) {
+    const scope = normalizeAlarmListScope(value);
+    const sourceHost = scope.sourceHost || '';
+    const needsAreas = scope.areaIds.length > 0;
+    const [metadata, setMetadata] = useState({ host: null, catalog: {}, loading: false, failed: false });
+    const [reload, setReload] = useState(0);
+    const [details, setDetails] = useState(null);
+    const settings = normalizeAlarmListTools(tools);
+    const needsMetadata = needsAreas || Boolean(details) || settings.quickFilter;
+    useEffect(() => {
+        if (!details) return undefined;
+        // Refresh can remove the focused button; keep Escape available on the preview body.
+        const closeOnEscape = event => {
+            if (event.key !== 'Escape') return;
+            event.stopPropagation(); setDetails(null);
+        };
+        document.addEventListener('keydown', closeOnEscape, true);
+        return () => document.removeEventListener('keydown', closeOnEscape, true);
+    }, [details]);
+    useEffect(() => {
+        if (!needsMetadata) return undefined;
+        let active = true, busy = false;
+        setMetadata(previous => ({ host: sourceHost, catalog: previous.host === sourceHost ? previous.catalog : {}, loading: true, failed: false }));
+        const update = () => {
+            if (busy) return;
+            busy = true;
+            loadAlarmCatalog(sourceHost, { force: reload > 0 }).then(catalog => {
+                if (active) setMetadata({ host: sourceHost, catalog, loading: false, failed: catalog.partial });
+            }).catch(() => {
+                if (active) setMetadata(previous => ({ ...previous, loading: false, failed: true }));
+            }).finally(() => { busy = false; });
+        };
+        update();
+        const timer = setInterval(update, 30000);
+        return () => { active = false; clearInterval(timer); };
+    }, [sourceHost, needsMetadata, reload]);
+    const current = metadata.host === sourceHost ? metadata : { catalog: EMPTY_CATALOG, loading: needsMetadata, failed: false };
+    const scopeKey = JSON.stringify({ sourceHost, areaIds: scope.areaIds, deviceIds: scope.deviceIds });
+    const toolsKey = JSON.stringify([scopeKey, settings.quickFilter, settings.severeFirst]);
+    const [temporary, setTemporary] = useState(null);
+    useEffect(() => { setTemporary(null); }, [toolsKey]);
+    const filters = temporary && temporary.key === toolsKey ? temporary : { key: toolsKey, query: '', level: '', severeFirst: settings.severeFirst };
+    const changeFilters = update => setTemporary({ ...filters, ...update });
+    const filterKey = JSON.stringify([filters.query, filters.level, filters.severeFirst]);
+    const scopedRows = useMemo(() => filterAlarmListRows(attrs.data, JSON.parse(scopeKey), current.catalog), [attrs.data, scopeKey, current.catalog]);
+    const liveRows = useMemo(() => selectAlarmListRows(scopedRows, current.catalog, {
+        query: filters.query, level: filters.level, severeFirst: filters.severeFirst,
+    }), [scopedRows, current.catalog, filters.query, filters.level, filters.severeFirst]);
+    const { rows, viewportRef, pending, events } = useAlarmListPlayback(liveRows, playback, toolsKey + filterKey, Boolean(details));
+    const openDetails = (event, row) => {
+        event.stopPropagation();
+        if (event.button && event.button !== 0) return;
+        setDetails({ initialRow: row ? normalizeAlarmDetails([row])[0].key : '' });
+    };
+    const openWithKeyboard = event => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); openDetails(event); }
+    };
+    return <><div className={'alarmList alarm-list-playback' + (settings.quickFilter ? ' alarm-list-has-tools' : '')}
+        role={settings.quickFilter ? 'group' : 'button'} tabIndex={settings.quickFilter ? undefined : 0}
+        aria-label={t(settings.quickFilter ? 'alarmDetails.title' : 'alarmDetails.open')} aria-haspopup={settings.quickFilter ? undefined : 'dialog'}
+        {...events}
+        onClick={event => openDetails(event)} onKeyDown={settings.quickFilter ? undefined : openWithKeyboard}
+        style={{ width: attrs.width, height: attrs.height, backgroundColor: 'transparent' }}>
+        {settings.quickFilter && <AlarmListTools filters={filters} onChange={changeFilters} count={liveRows.length} appearance={settings} />}
+        <div className="alarm-list-viewport" ref={viewportRef} role={settings.quickFilter ? 'button' : undefined}
+            tabIndex={settings.quickFilter ? 0 : undefined} aria-label={settings.quickFilter ? t('alarmDetails.open') : undefined}
+            aria-haspopup={settings.quickFilter ? 'dialog' : undefined} onKeyDown={settings.quickFilter ? openWithKeyboard : undefined}><table>
+            <thead style={{ fontSize: attrs.theadSize, color: attrs.theadColor, lineHeight: attrs.theadlineHeight, backgroundColor: attrs.theadbgColor }}>
+                <tr style={{ backgroundImage: attrs.theadbgColor ? 'none' : undefined }}><th>{t('auto.k0214')}</th><th>{t('auto.k0215')}</th><th>{t('auto.k0216')}</th></tr>
+            </thead>
+            <tbody style={{ fontSize: attrs.tbodySize, lineHeight: attrs.lineHeight }}>
+                {(needsAreas || settings.quickFilter) && current.failed && <tr className="alarmList-scope-error"><td colSpan={3} role="alert"
+                    style={{ color: attrs.tbodyColor || attrs.theadColor, textAlign: 'center' }}>
+                    {t('alarmListFilter.loadFailed')}<button type="button" className="alarm-list-catalog-retry"
+                        onClick={event => { event.stopPropagation(); setReload(reload + 1); }}>{t('alarmListFilter.retry')}</button>
+                </td></tr>}
+                {rows.length ? rows.map((row, index) => <tr key={index} className={'alarm-list-row ' + (row.colorName || '')} onClick={event => openDetails(event, row)}>
+                    <td>{row.AlarmName}</td><td>{row.LevelName}</td><td>{row.AlarmTime}</td>
+                </tr>) : <tr className="alarmList-empty"><td colSpan={3}
+                    style={{ textAlign: 'center', color: attrs.tbodyColor || attrs.theadColor }}>
+                    {t(needsAreas && current.loading ? 'alarmListFilter.loading' : (filters.query.trim() || filters.level) ? 'alarmListTools.noMatches' : 'chart.noData')}
+                </td></tr>}
+            </tbody>
+        </table></div>
+        {pending > 0 && <span className="alarm-list-pending" role="status">{t('alarmListPlayback.pending').replace('{count}', String(pending))}</span>}
+    </div>{details && <AlarmDetailsDialog key={JSON.stringify(scope)} rawRows={attrs.data} scope={scope} catalog={current.catalog} backgroundColor={backgroundColor}
+        metadataLoading={current.loading} metadataFailed={current.failed} initialRow={details.initialRow} initialFilters={filters}
+        onReloadCatalog={() => setReload(value => value + 1)} onClose={() => setDetails(null)} />}</>;
+}

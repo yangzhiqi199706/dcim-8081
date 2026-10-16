@@ -10,7 +10,7 @@ jest.mock('react-konva', () => ({ Group: jest.requireActual('react').forwardRef(
 jest.mock('react-konva-utils', () => ({ Html: ({ children }) => <div>{children}</div> }));
 jest.mock('./PreviewImage', () => () => null);
 jest.mock('./PreviewGif', () => () => null);
-jest.mock('./DataTextInfoCardDialog', () => ({ __esModule: true, default: ({ target, onClose }) => <section role="dialog"><span>{JSON.stringify(target)}</span><button onClick={onClose}>Close card</button></section> }), { virtual: true });
+jest.mock('./DataTextInfoCardDialog', () => ({ __esModule: true, default: ({ target, backgroundColor, onClose }) => <section role="dialog" data-background={backgroundColor}><span>{JSON.stringify(target)}</span><button onClick={onClose}>Close card</button></section> }), { virtual: true });
 jest.mock('antd', () => ({ message: { error: jest.fn() }, Button: ({ children, onClick }) => <button onClick={onClick}>{children}</button> }));
 
 let root, container;
@@ -24,9 +24,11 @@ const shape = () => ({ id: 'data-text', x: 0, y: 0, moduleJson: { attrs: { infoC
 const render = current => root.render(<PreviewElement shapeProps={current} id={current.id} wheight={650} wwidth={1100} wscale={1} />);
 
 test('opens and closes history for a bound data text without requiring a configured click event', async () => {
-    await act(async () => render(shape()));
+    const current = shape(); current.moduleJson.attrs.popupBackgroundColor = '#f5eddb';
+    await act(async () => render(current));
     act(() => Simulate.click(container.querySelector('.preview-group'), { button: 0 }));
     expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+    expect(container.querySelector('[role="dialog"]').getAttribute('data-background')).toBe('#f5eddb');
     expect(JSON.parse(container.querySelector('[role="dialog"] span').textContent)).toMatchObject({ deviceId: '7', name: 'Current', cmdtype: 'A1' });
     act(() => Simulate.click(container.querySelector('[role="dialog"] button')));
     expect(container.querySelector('[role="dialog"]')).toBeNull();

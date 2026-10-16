@@ -989,6 +989,7 @@
 }
 
 .ribbonGroup-quality .ribbonCommandLabel,
+.ribbonGroup-textStyle .ribbonCommandLabel,
 .ribbonGroup-replace .ribbonCommandLabel,
 .ribbonGroup-workspace .ribbonCommandLabel,
 .ribbonGroup-save .ribbonCommandLabel,
@@ -1378,7 +1379,7 @@
 
 .designerShell .left,
 .designerShell .eleAttrs {
-    height: calc(100vh - 64px);
+    height: calc(100vh - var(--designer-header-height, var(--designer-ribbon-height)));
     border-color: var(--designer-border);
     background: var(--designer-surface);
 }
@@ -1469,7 +1470,7 @@
 
 .designerShell .canvasStage {
     width: calc(100vw - 596px);
-    height: calc(100vh - 104px);
+    height: calc(100vh - var(--designer-header-height, var(--designer-ribbon-height)) - 40px);
 }
 
 .designerShell .canvasStage2 {
@@ -1730,7 +1731,7 @@
 
     .designerShell .canvasStage {
         width: 100vw;
-        height: calc(100vh - 56px);
+        height: calc(100vh - var(--designer-header-height, var(--designer-ribbon-height)) - 40px);
     }
 }
 

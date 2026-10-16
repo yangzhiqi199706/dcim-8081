@@ -1,6 +1,11 @@
 import { getRibbonToolbarGroups, RIBBON_TOOLBAR_TABS } from './RibbonToolbarModel';
 
 describe('RibbonToolbarModel', () => {
+    test('offers copy and paste appearance in the editing tab', () => {
+        const group = getRibbonToolbarGroups('edit').find(item => item.id === 'textStyle');
+        expect(group).toBeDefined();
+        expect(group.commands).toEqual(['copyTextStyle', 'pasteTextStyle']);
+    });
     test('organizes designer commands into four contextual tabs', () => {
         expect(RIBBON_TOOLBAR_TABS.map((tab) => tab.id)).toEqual([
             'edit',

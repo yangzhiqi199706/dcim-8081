@@ -26,7 +26,7 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); });
 
 test('applies shared display precision to history samples, statistics and export', async () => {
-    await act(async () => root.render(<DataDetailsHistoryDialog target={target} view={{ decimals: 2, fontSize: 20, size: 'large' }} onClose={() => {}} />));
+    await act(async () => root.render(<DataDetailsHistoryDialog target={target} backgroundColor="#f5eddb" view={{ decimals: 2, fontSize: 20, size: 'large' }} onClose={() => {}} />));
     expect(container.querySelector('.data-details-history-stats').textContent).toContain('0.00');
     expect(container.querySelector('.data-details-history-panel').style.fontSize).toBe('20px');
     act(() => Simulate.click(container.querySelector('.data-details-history-samples-toggle')));
@@ -37,6 +37,8 @@ test('applies shared display precision to history samples, statistics and export
     expect(option.tooltip.textStyle.fontSize).toBe(20);
     expect(option.tooltip.valueFormatter(0)).toBe('0.00');
     expect(option.series[0].data[0][1]).toBe(0);
+    expect(option.xAxis.axisLabel.color).toBe('#182332');
+    expect(option.color).toEqual(['#005173']);
 });
 
 test('exports all queried samples across pages including gaps and prevents export during refresh', async () => {

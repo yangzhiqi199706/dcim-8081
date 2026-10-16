@@ -6,8 +6,18 @@ import httpsend from '../Assets/httpsend';
 import { Select, Button } from 'antd';
 import { t } from '../i18n';
 import WetRowsEditor from './WetRowsEditor';
+import GeometryInput from './GeometryInput';
+import { hasCommandPassword, prepareCommandPassword } from './commandPassword';
+import './CommandPassword.css';
+import { AttributeSections, PropertySection } from './PropertySection';
 import DataDetailsEditor from './DataDetailsEditor';
-import { ensureDataTextInfoCardControl } from './dataTextInfoCard';
+import AlarmListScopeEditor from './AlarmListScopeEditor';
+import AlarmListPlaybackEditor from './AlarmListPlaybackEditor';
+import { AlarmListToolsEditor } from './AlarmListTools';
+import { ensureDataTextInfoCardControl, isDataTextShape } from './dataTextInfoCard';
+import PopupAppearanceEditor from './PopupAppearanceEditor';
+import TextBoxEditor from './TextBoxEditor';
+import { isTextBoxShape } from './textBoxModel';
 import { normalizeDetailConfig, validateDetailConfig } from './dataDetails';
 import { initializeWetRows } from './wetRows';
 import { WET_HOVER_ANIMATIONS, WET_ALWAYS_ANIMATIONS } from './wetAnimations';
@@ -271,8 +281,7 @@ const BatchHostAttributes = memo((props) => {
 
     if (!bindingState.available) return null;
 
-    return <>
-        <div className="attrTitle">{t('designer.batchHost.title')}</div>
+    return <PropertySection title={t('designer.batchHost.title')}>
         <div className="attrBox batchHostSelectionCount">{t('designer.batchHost.selectedElements').replace('{count}', String(selectedShapes.length))}</div>
         <div className="attrBox">
             <label>{t('designer.batchHost.host')}</label>
@@ -295,7 +304,7 @@ const BatchHostAttributes = memo((props) => {
                 }}
             >{t('designer.batchHost.apply')}</Button>
         </div>
-    </>;
+    </PropertySection>;
 });
 
 const getBatchSelectOptions = (attributeType) => {
@@ -411,19 +420,17 @@ const BatchCommonAttributes = memo((props) => {
     const selectedShapes = Array.isArray(props.selectedShapes) ? props.selectedShapes : [];
     const groups = getBatchCommonAttributeGroups(selectedShapes);
     if (groups.length === 0) return null;
-    return <>
-        <div className="attrTitle">{t('designer.batchAttributes.title')}</div>
+    return <PropertySection title={t('designer.batchAttributes.title')}>
         <div className="attrBox batchHostSelectionCount">{t('designer.batchHost.selectedElements').replace('{count}', String(selectedShapes.length))}</div>
-        {groups.map((group, groupIndex) => <React.Fragment key={`${group.name || 'group'}-${groupIndex}`}>
-            <div className="attrTitle">{group.name}</div>
+        {groups.map((group, groupIndex) => <PropertySection key={`${group.name || 'group'}-${groupIndex}`} title={group.name}>
             {group.attributes.map((attribute) => <BatchCommonAttributeControl
                 key={getAttributeIdentity(attribute)}
                 attribute={attribute}
                 selectedShapes={selectedShapes}
                 onApply={props.onBatchCommonAttributeChange}
             />)}
-        </React.Fragment>)}
-    </>;
+        </PropertySection>)}
+    </PropertySection>;
 });
 
 const BatchAttributes = memo((props) => {
@@ -503,6 +510,11 @@ const ElementAttr = memo((props) => {
     let newparamDevId = null;
     let newparam = null;
     let initialDataSourceHost = '';
+    const isAlarmListComponent = shapeAttr.children.some(child => child.className === 'alarmList');
+    if (isAlarmListComponent && shapeAttr.attrs.alarmListFilter) {
+        try { initialDataSourceHost = normalizeDataSourceHost(shapeAttr.attrs.alarmListFilter.sourceHost || ''); }
+        catch (error) { initialDataSourceHost = ''; }
+    }
     if (shapeAttr.attrs.dataKey && shapeAttr.attrs.dataKey.length > 0 && shapeAttr.attrs.dataKey[0].hasOwnProperty('key')) {
         newparamDevId = shapeAttr.attrs.dataKey[0].key + '&' + shapeAttr.attrs.dataKey[0].type + '/' + shapeAttr.attrs.dataKey[0].src
         // Comment translated to English.
@@ -510,7 +522,7 @@ const ElementAttr = memo((props) => {
             newparam = shapeAttr.attrs.dataKey[0].name + '~' + shapeAttr.attrs.dataKey[0].type + '%' + shapeAttr.attrs.dataKey[0].cmdtype + '|' + shapeAttr.attrs.dataKey[0].src
         }
     }
-    if (shapeAttr.attrs.dataKey && shapeAttr.attrs.dataKey.length > 0) {
+    if (!isAlarmListComponent && shapeAttr.attrs.dataKey && shapeAttr.attrs.dataKey.length > 0) {
         try {
             initialDataSourceHost = normalizeDataSourceHost(shapeAttr.attrs.dataKey[0].sourceHost || '');
         } catch (error) {
@@ -601,6 +613,13 @@ const ElementAttr = memo((props) => {
     const [commandList, setcommandList] = useState([]);// Comment translated to English.
     const [videoList, setvideoList] = useState([]);// Comment translated to English.
     const [command, setcommand] = useState(newcommand);// Comment translated to English.
+    const [commandPasswordDraft, setCommandPasswordDraft] = useState('');
+    const [commandPasswordCleared, setCommandPasswordCleared] = useState(false);
+    const [commandPasswordSaving, setCommandPasswordSaving] = useState(false);
+    const [commandPasswordError, setCommandPasswordError] = useState('');
+    const commandPasswordSaveRef = useRef(0);
+    const commandPasswordBusyRef = useRef(false);
+    useEffect(() => () => { commandPasswordSaveRef.current += 1; }, []);
     const [clickDesc, setclickDesc] = useState(dragShape.clickEvnt ? JSON.stringify(dragShape.clickEvnt) : null);// Comment translated to English.
     const [tipsVal, settipsVal] = useState(dragShape.tipsVal ? dragShape.tipsVal : 1);// Comment translated to English.
 
@@ -630,6 +649,16 @@ const ElementAttr = memo((props) => {
     const [showDevBox, setshowDevBox] = useState(0);// Comment translated to English.
     const [showParamBox, setshowParamBox] = useState(0);// Comment translated to English.
     const [wetBindingRow, setWetBindingRow] = useState(null);
+    const consumedBindingEditRef = useRef(null);
+    const bindingEditRequest = props.bindingEditRequest;
+    useEffect(() => {
+        if (!bindingEditRequest || bindingEditRequest.id !== shapeId || !isDataTextShape(dragShape)
+            || consumedBindingEditRef.current === bindingEditRequest.serial) return;
+        consumedBindingEditRef.current = bindingEditRequest.serial;
+        setWetBindingRow(null);
+        setshowParamBox(1);
+        if (props.onBindingEditHandled) props.onBindingEditHandled(bindingEditRequest);
+    }, [bindingEditRequest, shapeId, dragShape, props.onBindingEditHandled]);
     const [showParamsBox, setshowParamsBox] = useState(0);// Comment translated to English.
     const [showPagesBox, setshowPagesBox] = useState(0);// Comment translated to English.
     const [showEventsBox, setshowEventsBox] = useState(0);// Comment translated to English.
@@ -1296,6 +1325,10 @@ const ElementAttr = memo((props) => {
     const filterOption = (input, option) => (option && option.label).toLowerCase().includes(input.toLowerCase());
     // Comment translated to English.
     const onClickOptionChange = (value) => {
+        commandPasswordSaveRef.current += 1;
+        commandPasswordBusyRef.current = false;
+        setCommandPasswordSaving(false);
+        setCommandPasswordError('');
         setclickType(value);
     };
 
@@ -1363,6 +1396,33 @@ const ElementAttr = memo((props) => {
                 </option>)}
             </select>
         </div>);
+    }
+    if (isTextBoxShape(dragShape)) {
+        attrList.push(<TextBoxEditor key={`text-box:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    const popupActions = dragShape.clickEvnt || shapeAttr.clickEvnt || [];
+    if (isAlarmListComponent || isDataTextShape(dragShape) || (popupActions[0] && popupActions[0].dataDetails)) {
+        attrList.push(<PopupAppearanceEditor key={`popup:${shapeId}`} value={shapeAttr.attrs.popupBackgroundColor}
+            defaultColor={isAlarmListComponent ? '#111f30' : '#1b2b41'} onChange={popupBackgroundColor => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, popupBackgroundColor } },
+            })} />);
+    }
+    if (isAlarmListComponent) {
+        attrList.push(<div className="attrTitle" key="alarm-list-tools-title">{t('alarmListTools.title')}</div>);
+        attrList.push(<AlarmListToolsEditor key={`tools:${shapeId}`} value={shapeAttr.attrs.alarmListTools}
+            onChange={alarmListTools => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, alarmListTools } },
+            })} />);
+        attrList.push(<div className="attrTitle" key="alarm-list-playback-title">{t('alarmListPlayback.title')}</div>);
+        attrList.push(<AlarmListPlaybackEditor key={`playback:${shapeId}`} value={shapeAttr.attrs.alarmListPlayback}
+            onChange={alarmListPlayback => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, alarmListPlayback } },
+            })} />);
+        attrList.push(<div className="attrTitle" key="alarm-list-scope-title">{t('alarmListFilter.title')}</div>);
+        attrList.push(<AlarmListScopeEditor key={`${shapeId}:${dataSourceHost}`} value={shapeAttr.attrs.alarmListFilter}
+            sourceHost={dataSourceHost} onChange={alarmListFilter => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, alarmListFilter } },
+            })} />);
     }
     if (shapeAttr.attrs.moduleAttr) {
         shapeAttr.attrs.moduleAttr.forEach((ats, y) => {
@@ -1949,6 +2009,13 @@ const ElementAttr = memo((props) => {
             <label>{t('auto.k0474')}</label>
             <textarea className="attrTextarea" autoComplete="off" id="defClickKey" placeholder="" readOnly="readonly" defaultValue={clickDesc} style={{ height: 75, width: 115 }}></textarea>
             <button className="attrBtn" onClick={() => {
+                commandPasswordSaveRef.current += 1;
+                commandPasswordBusyRef.current = false;
+                setCommandPasswordSaving(false);
+                setCommandPasswordDraft('');
+                setCommandPasswordCleared(false);
+                setCommandPasswordError('');
+                setcommand(newcommand);
                 setDetailConfig(normalizeDetailConfig(dragShape.clickEvnt && dragShape.clickEvnt[0] && dragShape.clickEvnt[0].dataDetails));
                 setclickType(newclicktype);
                 setshowClickBox(1);
@@ -2032,7 +2099,7 @@ const ElementAttr = memo((props) => {
                     <DataDetailsEditor value={detailConfig} onChange={setDetailConfig} sourceHost={dataSourceHost} />
                     {validateDetailConfig(detailConfig) && <div className="data-details-config-error" role="status">{t(validateDetailConfig(detailConfig))}</div>}
                 </>}
-                {clickType === 'order' && <div className="attrBox">
+                {clickType === 'order' && <><div className="attrBox">
                     <label>{t('auto.k0479')}</label>
                     <Select
                         mode="multiple"
@@ -2040,12 +2107,25 @@ const ElementAttr = memo((props) => {
                             width: '100%',
                         }}
                         placeholder={t('auto.k0512')}
-                        defaultValue={command}
+                        value={command}
                         onChange={onCommandOptionChange}
                         onSearch={onCommandOptionSearch}
                         options={commandList}
                     />
-                </div>}
+                </div>
+                <div className="attrBox">
+                    <label htmlFor="command-password-setting">{t('commandPassword.set')}</label>
+                    <div className="command-password-setting">
+                        <input id="command-password-setting" type="password" autoComplete="new-password" maxLength={72}
+                            value={commandPasswordDraft} disabled={commandPasswordSaving}
+                            placeholder={t(hasCommandPassword(dragShape.commandPassword) && !commandPasswordCleared ? 'commandPassword.savedHint' : 'commandPassword.emptyHint')}
+                            onChange={event => { setCommandPasswordDraft(event.target.value); setCommandPasswordError(''); }} />
+                        <small>{t(commandPasswordCleared ? 'commandPassword.clearedHint' : hasCommandPassword(dragShape.commandPassword) ? 'commandPassword.savedHint' : 'commandPassword.emptyHint')}</small>
+                        {(hasCommandPassword(dragShape.commandPassword) || commandPasswordDraft) && <button type="button" data-command-password-clear
+                            disabled={commandPasswordSaving} onClick={() => { setCommandPasswordDraft(''); setCommandPasswordCleared(true); setCommandPasswordError(''); }}>{t('commandPassword.clear')}</button>}
+                        {commandPasswordError && <div role="alert" className="command-password-error">{commandPasswordError}</div>}
+                    </div>
+                </div></>}
                 {clickType === 'videoChannel' && <div className="attrBox">
                     <label>{t('auto.k0480')}</label>
                     {/* Comment translated to English. */}
@@ -2089,11 +2169,32 @@ const ElementAttr = memo((props) => {
                     </div>
                 }
             </div>
-            <span className="layui-layer-setwin" onClick={() => setshowClickBox(0)}>
+            <span className="layui-layer-setwin" onClick={() => {
+                commandPasswordSaveRef.current += 1;
+                commandPasswordBusyRef.current = false;
+                setCommandPasswordSaving(false);
+                setCommandPasswordDraft('');
+                setshowClickBox(0);
+            }}>
                 <Close />
             </span>
             <div className="layui-layer-btn">
-                <Button type="primary" disabled={clickType === 'dataDetails' && Boolean(validateDetailConfig(detailConfig))} onClick={() => {
+                <Button type="primary" disabled={commandPasswordSaving || (clickType === 'dataDetails' && Boolean(validateDetailConfig(detailConfig)))} onClick={async () => {
+                    if (commandPasswordBusyRef.current) return;
+                    let commandPassword = null;
+                    if (clickType === 'order') {
+                        commandPasswordBusyRef.current = true;
+                        const request = ++commandPasswordSaveRef.current;
+                        setCommandPasswordSaving(true); setCommandPasswordError('');
+                        try { commandPassword = await prepareCommandPassword(commandPasswordDraft, dragShape.commandPassword, commandPasswordCleared); }
+                        catch (error) {
+                            if (request === commandPasswordSaveRef.current) setCommandPasswordError(t(error.message === 'commandPassword.tooLong' ? error.message : 'commandPassword.saveFailed'));
+                            return;
+                        } finally {
+                            if (request === commandPasswordSaveRef.current) { commandPasswordBusyRef.current = false; setCommandPasswordSaving(false); }
+                        }
+                        if (request !== commandPasswordSaveRef.current) return;
+                    }
                     let desc = [];
                     if (clickType === 'dataDetails') {
                         if (validateDetailConfig(detailConfig)) return;
@@ -2146,15 +2247,18 @@ const ElementAttr = memo((props) => {
 
                         props.onChange({
                             ...dragShape,
+                            commandPassword: null,
                             clickEvnt: ''
                         }, true)
                     } else {
                         props.onChange({
                             ...dragShape,
+                            commandPassword: clickType === 'order' ? commandPassword : null,
                             clickEvnt: desc
                         }, true)
                         setclickDesc(JSON.stringify(desc))
                     }
+                    setCommandPasswordDraft('');
                     setshowClickBox(0);
                 }}>{t('auto.k0483')}</Button>
             </div>
@@ -2164,7 +2268,7 @@ const ElementAttr = memo((props) => {
     attrList.push(<div className="attrTitle" key={shapeId + '000'}>{t('auto.k0484')}</div>)
     attrList.push(<div className="attrBox" key={shapeId + '001'}>
         <label>{t('auto.k0485')}</label>
-        <input type="number" defaultValue={x ? parseFloat(x).toFixed(2) : 0.00} onChange={(e) => {
+        <GeometryInput type="number" value={x} onChange={(e) => {
             props.onChange({
                 ...dragShape,
                 x: parseFloat(e.target.value)
@@ -2173,7 +2277,7 @@ const ElementAttr = memo((props) => {
     </div>)
     attrList.push(<div className="attrBox" key={shapeId + '002'}>
         <label>{t('auto.k0486')}</label>
-        <input type="number" defaultValue={y ? parseFloat(y).toFixed(2) : 0.00} onChange={(e) => {
+        <GeometryInput type="number" value={y} onChange={(e) => {
             props.onChange({
                 ...dragShape,
                 y: parseFloat(e.target.value)
@@ -2182,7 +2286,7 @@ const ElementAttr = memo((props) => {
     </div>)
     attrList.push(<div className="attrBox" key={shapeId + '003'}>
         <label>{t('auto.k0487')}</label>
-        <input defaultValue={scaleX ? parseFloat(scaleX).toFixed(2) : 1} onChange={(e) => {
+        <GeometryInput value={scaleX} onChange={(e) => {
             props.onChange({
                 ...dragShape,
                 scaleX: parseFloat(e.target.value)
@@ -2191,7 +2295,7 @@ const ElementAttr = memo((props) => {
     </div>)
     attrList.push(<div className="attrBox" key={shapeId + '004'}>
         <label>{t('auto.k0488')}</label>
-        <input defaultValue={scaleY ? parseFloat(scaleY).toFixed(2) : 1} onChange={(e) => {
+        <GeometryInput value={scaleY} onChange={(e) => {
             props.onChange({
                 ...dragShape,
                 scaleY: parseFloat(e.target.value)
@@ -2200,7 +2304,7 @@ const ElementAttr = memo((props) => {
     </div>)
     attrList.push(<div className="attrBox" key={shapeId + '005'}>
         <label>{t('auto.k0489')}</label>
-        <input defaultValue={rotation ? parseFloat(rotation).toFixed(2) : 0} onChange={(e) => {
+        <GeometryInput value={rotation} onChange={(e) => {
             // Rotate around the element's own visual center.
             // Konva rotates around (x, y) i.e. the group's top-left, so changing rotation alone
             // makes the element swing around its top-left corner. We compensate by also adjusting
@@ -2797,7 +2901,13 @@ const ElementAttr = memo((props) => {
         </div>
     )
 
-    return attrList;
+    const dataGroupIndex = isDataTextShape(dragShape) ? shapeAttr.attrs.moduleAttr.findIndex(group =>
+        group.attrGroupContent.some(control => control.attrCode === 'dataKey' && control.attrType === 'hardwareInputNew')) : -1;
+    const appearanceGroupIndex = isTextBoxShape(dragShape) && Array.isArray(shapeAttr.attrs.moduleAttr)
+        ? shapeAttr.attrs.moduleAttr.findIndex(group => Array.isArray(group.attrGroupContent) &&
+            group.attrGroupContent.some(control => control.attrCode === 'fontSize' && control.attrWhere === 'description')) : -1;
+    const firstSectionKeys = [dataGroupIndex, appearanceGroupIndex].filter(index => index >= 0).map(index => `${shapeId}-${index}`);
+    return <AttributeSections firstSectionKeys={firstSectionKeys}>{attrList}</AttributeSections>;
 })
 export default ElementAttr;
 

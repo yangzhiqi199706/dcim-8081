@@ -1,0 +1,48 @@
+.alarm-details-dialog .ant-modal-content { padding: 0; background: #111f30; color: #dbe8f6; border: 1px solid #33465e; border-radius: 8px; overflow: hidden; box-shadow: 0 24px 80px #0009; }
+.alarm-details-dialog .ant-modal-header { margin: 0; padding: 20px 24px; background: #1b2d43; border-bottom: 1px solid #33465e; }
+.alarm-details-dialog .ant-modal-title { color: #eef7ff; font-size: 20px; }
+.alarm-details-dialog .ant-modal-close { color: #b9cce0; top: 18px; }
+.alarm-details-dialog .ant-modal-close:hover { background: #ffffff14; color: white; }
+.alarm-details-panel { padding: 16px 24px 24px; max-height: calc(100dvh - 160px); overflow: auto; overscroll-behavior: contain; font-size: 14px; }
+.alarm-details-context { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: #a8bdd3; font-size: 12px; margin-bottom: 16px; overflow-wrap: anywhere; }
+.alarm-details-summary { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 20px; }
+.alarm-details-summary > div { padding: 12px 16px; border: 1px solid #33465e; background: #1b2d43; border-radius: 6px; }
+.alarm-details-summary span { display: block; font-size: 12px; }
+.alarm-details-summary strong { font-size: 28px; font-weight: 600; line-height: 1.5; }
+.alarm-details-level-5 { color: #ff777d; } .alarm-details-level-4 { color: #ffac62; } .alarm-details-level-3 { color: #f1d370; } .alarm-details-level-2 { color: #7bbcff; } .alarm-details-level-1 { color: #59d5cf; }
+.alarm-details-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.alarm-details-tools label { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+.alarm-details-panel button, .alarm-details-panel select, .alarm-details-tools input { min-height: 34px; border: 1px solid #425974; border-radius: 5px; background: #182c42; color: #dbe8f6; padding: 5px 10px; font: inherit; }
+.alarm-details-panel button { cursor: pointer; }
+.alarm-details-panel button:hover:enabled { background: #25455f; border-color: #28d4e0; }
+.alarm-details-panel button:disabled { opacity: .45; cursor: default; }
+.alarm-details-panel :is(button, input, select):focus-visible { outline: 2px solid #28d4e0; outline-offset: 2px; }
+.alarm-details-panel select { color-scheme: dark; max-width: 210px; }
+.alarm-details-panel select option { background: #182c42; color: #dbe8f6; }
+.alarm-details-tools input { flex: 1; min-width: 180px; background: #0e1a29; }
+.alarm-details-tools input::placeholder { color: #90a6bf; }
+.alarm-details-tools .alarm-details-export { color: #62dce6; border-color: #277a8b; }
+.alarm-details-scroll { overflow: auto; max-height: min(340px, 36vh); border: 1px solid #33465e; border-radius: 6px; scrollbar-width: thin; }
+.alarm-details-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; text-align: left; }
+.alarm-details-table th { position: sticky; top: 0; z-index: 1; background: #22364e; color: #bdd0e6; white-space: nowrap; font-weight: 500; }
+.alarm-details-table th, .alarm-details-table td { padding: 10px 14px; border-bottom: 1px solid #2c3e54; }
+.alarm-details-table td { min-width: 95px; max-width: 360px; overflow-wrap: anywhere; }
+.alarm-details-table th:first-child { width: 36%; }
+.alarm-details-table tr[aria-selected="true"] { background: #1c3c53; }
+.alarm-details-table tbody tr:hover { background: #1d344b; }
+.alarm-details-table td button { display: block; width: 100%; text-align: left; border: 0; padding: 0; background: transparent; color: #e4f1ff; }
+.alarm-details-table .alarm-details-empty { text-align: center; padding: 32px; color: #a8bdd3; }
+.alarm-details-badge { display: inline-block; border: 1px solid currentColor; border-radius: 4px; padding: 2px 7px; font-size: 12px; white-space: nowrap; }
+.alarm-details-pagination { display: flex; align-items: center; gap: 10px; margin: 12px 0 18px; font-size: 12px; color: #a8bdd3; }
+.alarm-details-pagination > span:first-child { margin-right: auto; }
+.alarm-details-selected { padding: 16px 18px; border: 1px solid #33465e; border-radius: 6px; background: #15263a; }
+.alarm-details-selected h3 { color: #e4f1ff; font-size: 15px; margin: 0 0 16px; display: flex; align-items: center; gap: 12px; }
+.alarm-details-selected dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 20px; margin: 0; }
+.alarm-details-selected dt, .alarm-details-content > span { color: #a3bad2; font-size: 12px; }
+.alarm-details-selected dd { margin: 5px 0 0; overflow-wrap: anywhere; }
+.alarm-details-content { border-top: 1px solid #33465e; margin-top: 18px; padding-top: 12px; }
+.alarm-details-content p { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.alarm-details-panel [role="alert"] { color: #f1d370; }
+.alarmList[role="button"] { cursor: pointer; }
+.alarmList[role="button"]:focus-visible { outline: 2px solid #28d4e0; outline-offset: 2px; }
+@media (max-width: 760px) { .alarm-details-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); } .alarm-details-panel { padding: 12px; } .alarm-details-selected dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

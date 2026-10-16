@@ -44,14 +44,17 @@ export function isVerifiedGlobalDataSourceHost(candidateHost, verifiedHost) {
 const withHostOnModuleJson = (moduleJson, host) => {
   const attrs = moduleJson && moduleJson.attrs;
   const bindings = attrs && Array.isArray(attrs.dataKey) ? attrs.dataKey : null;
-  if (!bindings || bindings.length === 0) return moduleJson;
+  const isAlarmList = moduleJson && Array.isArray(moduleJson.children)
+    && moduleJson.children[0] && moduleJson.children[0].className === 'alarmList';
+  if ((!bindings || bindings.length === 0) && !isAlarmList) return moduleJson;
   return {
     ...moduleJson,
     attrs: {
       ...attrs,
-      dataKey: bindings.map(binding => (
+      ...(isAlarmList ? { alarmListFilter: { ...attrs.alarmListFilter, sourceHost: host } } : {}),
+      ...(bindings ? { dataKey: bindings.map(binding => (
         binding && typeof binding === 'object' ? { ...binding, sourceHost: host } : binding
-      )),
+      )) } : {}),
     },
   };
 };

@@ -1,0 +1,6 @@
+.alarm-list-scope-editor { min-width: 0; padding: 2px 0 8px; }
+.alarm-list-scope-field { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; font-size: 12px; color: var(--inspector-text, #d5d9df); }
+.alarm-list-scope-field .ant-select { width: 100%; min-width: 0; }
+.alarm-list-scope-hint { margin: 2px 0 0; color: var(--inspector-muted, #a5adba); font-size: 11px; line-height: 1.7; }
+.alarm-list-scope-error { margin-top: 10px; color: #f4c66a; font-size: 12px; line-height: 1.6; }
+.alarm-list-scope-error button, .alarm-list-catalog-retry { background: transparent; color: inherit; border: 1px solid currentColor; border-radius: 4px; padding: 2px 7px; margin-left: 6px; cursor: pointer; }

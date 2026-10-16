@@ -120,6 +120,10 @@ export const collectPreviewDataSourceGroups = (shapes) => {
     const attrs = moduleJson && moduleJson.attrs;
     const bindings = attrs && Array.isArray(attrs.dataKey) ? attrs.dataKey : [];
     const firstChild = moduleJson && Array.isArray(moduleJson.children) ? moduleJson.children[0] : null;
+    if (firstChild && firstChild.className === 'alarmList') {
+      const sourceHost = safeNormalizeDataSourceHost(attrs && attrs.alarmListFilter && attrs.alarmListFilter.sourceHost);
+      if (!groups[sourceHost]) groups[sourceHost] = createGroup(sourceHost);
+    }
     const isHistoryChart = firstChild && firstChild.className === 'Echart'
       && firstChild.attrs && firstChild.attrs.cat === 'line';
 
@@ -152,7 +156,9 @@ export const groupPreviewSourcesByDataSource = (shapes) => {
     const moduleJson = getShapeModuleJson(shape);
     const attrs = moduleJson && moduleJson.attrs;
     const bindings = attrs && Array.isArray(attrs.dataKey) ? attrs.dataKey : [];
-    const sourceHost = safeNormalizeDataSourceHost(bindings[0] && bindings[0].sourceHost);
+    const firstChild = moduleJson && Array.isArray(moduleJson.children) ? moduleJson.children[0] : null;
+    const sourceHost = safeNormalizeDataSourceHost(firstChild && firstChild.className === 'alarmList'
+      ? attrs && attrs.alarmListFilter && attrs.alarmListFilter.sourceHost : bindings[0] && bindings[0].sourceHost);
     if (!groups[sourceHost]) groups[sourceHost] = [];
     groups[sourceHost].push(shape);
   });

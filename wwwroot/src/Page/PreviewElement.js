@@ -1,6 +1,11 @@
 import WetHtml2 from './WetHtml2';
+import TextBox from './TextBox';
+import { isTextBoxShape } from './textBoxModel';
 import DataDetailsDialog from './DataDetailsDialog';
 import DataTextInfoCardDialog from './DataTextInfoCardDialog';
+import AlarmListView from './AlarmListView';
+import CommandPasswordDialog from './CommandPasswordDialog';
+import { hasCommandPassword } from './commandPassword';
 import { getDataTextHistoryTarget } from './dataTextInfoCard';
 import { normalizeDetailConfig } from './dataDetails';
 import { readGlobalDataSource } from '../Assets/globalDataSource';
@@ -16,7 +21,7 @@ import PreviewImage from "./PreviewImage";
 import axios from 'axios';
 import { buildMainApiUrl } from '../config/endpoints';
 import PreviewGif from "./PreviewGif.js";
-import { arePreviewElementPropsEqual, getAlarmListRows } from './previewElementMemo';
+import { arePreviewElementPropsEqual } from './previewElementMemo';
 
 const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResize, isSwiper, useSlaveId }) => {
     // console.log(shapeProps);
@@ -27,6 +32,15 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
     const [divTab, setdivTab] = useState(0);
     const [wetHovered, setWetHovered] = useState(false);
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [passwordChallenge, setPasswordChallenge] = useState(null);
+    const commandFlowRef = useRef(null);
+    const commandSignature = JSON.stringify([id, clickEvnt, shapeProps.commandPassword, shapeProps.tipsVal]);
+    useEffect(() => {
+        commandFlowRef.current = null;
+        setPasswordChallenge(null);
+        setIsModalOpen(false);
+        return () => { commandFlowRef.current = null; };
+    }, [commandSignature]);
     const [isDataDetailsOpen, setIsDataDetailsOpen] = useState(false);
     const [activeDetailConfig, setActiveDetailConfig] = useState(null);
     const [infoCardTarget, setInfoCardTarget] = useState(null);
@@ -303,23 +317,49 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
             // setdealweblink(httpsend.viewURL() + 'donghuan-dcim-video.html?ids=' + videoIds.join(','));
         } else {
             // Comment translated to English.
-            if (shapeProps.tipsVal === '2') {
-                dealCommandSend();
-            } else {
-                setIsModalOpen(true);
-            }
+            if (commandFlowRef.current) return;
+            const flow = { signature: commandSignature, stage: 'requested' };
+            commandFlowRef.current = flow;
+            if (hasCommandPassword(shapeProps.commandPassword)) {
+                flow.stage = 'password';
+                setPasswordChallenge(flow);
+            } else continueCommand(flow);
         }
     }
 
-    const dealCommandSend = async () => {
+    const cancelCommand = () => {
+        commandFlowRef.current = null;
+        setPasswordChallenge(null);
+        setIsModalOpen(false);
+    };
+
+    const continueCommand = flow => {
+        if (commandFlowRef.current !== flow || flow.signature !== commandSignature) return;
+        setPasswordChallenge(null);
+        if (shapeProps.tipsVal === '2') executeCommand(flow);
+        else { flow.stage = 'confirmation'; setIsModalOpen(true); }
+    };
+
+    const executeCommand = async flow => {
+        if (!flow || commandFlowRef.current !== flow || flow.signature !== commandSignature || flow.stage === 'sending') return;
+        flow.stage = 'sending';
+        setIsModalOpen(false);
+        try { await dealCommandSend(flow); }
+        catch (error) { message.error(t('http.requestFailed')); }
+        finally { if (commandFlowRef.current === flow) commandFlowRef.current = null; }
+    };
+
+    const dealCommandSend = async flow => {
         if (clickEvnt.length > 0) {
             for (let i = 0; i < clickEvnt.length; i++) {
+                if (commandFlowRef.current !== flow) return;
                 // clickEvnt.forEach(async (element, n) => {
                 let element = clickEvnt[i];
                 let onlycode = await httpsend.getData('GetDeviceDetailKey', {
                     id: element.devkey,
                     token: 'b57b88e5af6331d7b9d7151119ccbfda'
                 });
+                if (commandFlowRef.current !== flow) return;
                 let paramCommand = {
                     DevID: element.devkey,
                     Command: element.command,
@@ -333,6 +373,7 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                         token: 'b57b88e5af6331d7b9d7151119ccbfda',
                         ComboBox: 'all'
                     });
+                    if (commandFlowRef.current !== flow) return;
                     if (serverip) {
                         let serveripindex = serverip.data.findIndex(v => v.ServerCode === onlycode.data.ServerCode)
                         let sendip = serverip.data[serveripindex]['ServerIP']
@@ -341,7 +382,7 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                             'DevID': onlycode.data.SlaveID,
                             'Command': element.command
                         };
-                        axios.post(url, data).then(async (response) => {
+                        await axios.post(url, data).then(async (response) => {
                             await httpsend.getData('CreateDeviceCommandSendKey', paramCommand);
                         }).catch(error => {
                             // Comment translated to English.
@@ -728,33 +769,11 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
                     } else if (Ele === 'alarmList') {// Comment translated to English.
-                        const alarmRows = getAlarmListRows(img.attrs.data);
                         return <Fragment key={i}>
                             <Html>
-                                <div className="alarmList" style={{ width: img.attrs.width, height: img.attrs.height, backgroundColor: 'transparent' }}>
-                                    <table>
-                                        <thead style={{ fontSize: img.attrs.theadSize, color: img.attrs.theadColor, lineHeight: img.attrs.theadlineHeight, backgroundColor: img.attrs.theadbgColor }}>
-                                            <tr>
-                                                <th>{t('auto.k0214')}</th>
-                                                <th>{t('auto.k0215')}</th>
-                                                <th>{t('auto.k0216')}</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody style={{ fontSize: img.attrs.tbodySize, lineHeight: img.attrs.lineHeight }}>
-                                            {alarmRows.length > 0 ? alarmRows.map((val, n) => {
-                                                return <tr key={i + n + 0} className={val.colorName}>
-                                                    <td>{val.AlarmName}</td>
-                                                    <td>{val.LevelName}</td>
-                                                    <td>{val.AlarmTime}</td>
-                                                </tr>
-                                            }) : <tr className="alarmList-empty">
-                                                <td colSpan={3} style={{ textAlign: 'center', color: img.attrs.tbodyColor || img.attrs.theadColor }}>
-                                                    {t('chart.noData')}
-                                                </td>
-                                            </tr>}
-                                        </tbody>
-                                    </table>
-                                </div>
+                                <AlarmListView attrs={img.attrs} scope={shapeProps.moduleJson.attrs.alarmListFilter}
+                                    backgroundColor={shapeProps.moduleJson.attrs.popupBackgroundColor}
+                                    playback={shapeProps.moduleJson.attrs.alarmListPlayback} tools={shapeProps.moduleJson.attrs.alarmListTools} />
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
@@ -768,6 +787,9 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                             textForRender = getcalculateDays();
                         } else if (safeAttrs.text === t('auto.k0012')) {
                             textForRender = t('auto.k0217');
+                        }
+                        if (Ele === 'Text' && isTextBoxShape(shapeProps) && shapeProps.moduleJson.attrs && shapeProps.moduleJson.attrs.textBox) {
+                            return <TextBox key={i} shape={shapeProps} attrs={{ ...safeAttrs, text: textForRender }} isFirefox={isFirefox} />;
                         }
                         if (isFirefox && (Ele === 'Text' || Ele === 'TextPath')) {
                             return renderFirefoxTextFallback(safeAttrs, i, textForRender);
@@ -813,24 +835,25 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                 })}
             </Group>}
             {isDataDetailsOpen && activeDetailConfig && <Html>
-                <DataDetailsDialog config={activeDetailConfig} onClose={() => setIsDataDetailsOpen(false)} />
+                <DataDetailsDialog config={activeDetailConfig} backgroundColor={shapeProps.moduleJson.attrs.popupBackgroundColor} onClose={() => setIsDataDetailsOpen(false)} />
             </Html>}
             {infoCardTarget && <Html>
-                <DataTextInfoCardDialog target={infoCardTarget} onClose={() => setInfoCardTarget(null)} />
+                <DataTextInfoCardDialog target={infoCardTarget} backgroundColor={shapeProps.moduleJson.attrs.popupBackgroundColor} onClose={() => setInfoCardTarget(null)} />
+            </Html>}
+            {passwordChallenge && passwordChallenge.signature === commandSignature && <Html>
+                <CommandPasswordDialog key={commandSignature} credential={shapeProps.commandPassword}
+                    onVerified={() => continueCommand(passwordChallenge)} onCancel={cancelCommand} />
             </Html>}
             {isModalOpen && <Fragment key='0002'>
                 <Html>
                     <div className="layui-layer" style={isModalOpen ? { 'display': 'block', 'width': '300px', 'left': 'calc(50vw - 150px)' } : { 'display': 'none' }}>
                         <div className="layui-layer-title">{t('auto.k0218')}</div>
                         <div className="layui-layer-content">{t('auto.k0219')}</div>
-                        <span className="layui-layer-setwin" onClick={() => setIsModalOpen(false)}>
+                        <span className="layui-layer-setwin" onClick={cancelCommand}>
                             <Close />
                         </span>
                         <div className="layui-layer-btn">
-                            <Button type="primary" onClick={() => {
-                                dealCommandSend();
-                                setIsModalOpen(false);
-                            }}>{t('auto.k0202')}</Button>
+                            <Button type="primary" onClick={() => executeCommand(commandFlowRef.current)}>{t('auto.k0202')}</Button>
                         </div>
                     </div>
                 </Html>

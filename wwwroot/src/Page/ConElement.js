@@ -1,5 +1,9 @@
 import WetHtml2 from './WetHtml2';
+import TextBox from './TextBox';
+import useTextQuickEditGestures from './useTextQuickEditGestures';
+import { isTextBoxShape, resizeTextBox } from './textBoxModel';
 import React, { useRef, useState, useEffect, Fragment } from 'react';
+import { flushSync } from 'react-dom';
 import { Group, Image, Transformer, Rect } from "react-konva";
 import useImage from 'use-image';
 // import debounce from 'lodash.debounce';
@@ -8,7 +12,7 @@ import { t } from '../i18n';
 import { normalizeImageAssetSrc } from '../Assets/imageSource';
 // import httpsend from '../Assets/httpsend';
 // import * as echarts from "echarts";
-const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmentAnchor, isHoverHighlighted, isElementHover, onHoverEnter, onHoverLeave, onSelect, onChange, onDragStart: onDragStartProp, onDragMove, toolType, onToolBack, isSimulationMode = false }) => {
+const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmentAnchor, isHoverHighlighted, isElementHover, onHoverEnter, onHoverLeave, onSelect, onChange, onDragStart: onDragStartProp, onDragMove, toolType, onToolBack, isSimulationMode = false, onTextQuickEdit, inlineEditor }) => {
 
     const isFirefox = typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent || '');
     
@@ -18,6 +22,12 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
     const moduleChildren = Array.isArray(shapeProps.moduleJson.children) ? shapeProps.moduleJson.children : [];
     const firstModuleChild = moduleChildren.length > 0 ? moduleChildren[0] : null;
     const canEdit = shapeProps.draggable !== false && !isSimulationMode;
+    const quickEditGestures = useTextQuickEditGestures(shapeProps, canEdit, (shapeId, action) => {
+        if (!onTextQuickEdit) return;
+        const text = groupRef.current && groupRef.current.findOne && groupRef.current.findOne('Text');
+        if (text) onTextQuickEdit(shapeId, action, { width: text.width(), height: text.height() });
+        else onTextQuickEdit(shapeId, action);
+    });
     const imageSource = (firstModuleChild && (firstModuleChild.className === 'Image' || firstModuleChild.className === 'videoSwiper') && firstModuleChild.attrs)
         ? firstModuleChild.attrs.image
         : shapeProps.src;
@@ -29,6 +39,8 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
     const hoverTransformRef = useRef();
     const elementHoverTransformRef = useRef();
     const [newshapeProps, setnewshapeProps] = useState(null);
+    const textBoxTransformRef = useRef(null);
+    const [textBoxTransform, setTextBoxTransform] = useState(null);
     const [hoverPulseTick, setHoverPulseTick] = useState(0);
     const [divTab, setdivTab] = useState(0);
 
@@ -136,6 +148,7 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
 
     const handleDragStart = e => {
         if (!canEdit) return;
+        quickEditGestures.reset();
         if (e && e.evt) {
             e.evt.__draggingSelection = true;
         }
@@ -155,6 +168,20 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
         setnewshapeProps(shapeProps);
     };
 
+    const handleTextBoxTransform = () => {
+        if (!isSelected || !canEdit || !isTextBoxShape(shapeProps)
+            || !shapeProps.moduleJson.attrs || !shapeProps.moduleJson.attrs.textBox) return;
+        const group = groupRef.current;
+        if (group.scaleX() <= 0 || group.scaleY() <= 0) return;
+        const next = resizeTextBox({ ...(textBoxTransformRef.current || shapeProps),
+            scaleX: group.scaleX(), scaleY: group.scaleY() });
+        textBoxTransformRef.current = next;
+        group.scaleX(next.scaleX);
+        group.scaleY(next.scaleY);
+        // Apply dimensions before Konva draws this frame; keep history for transformend.
+        flushSync(() => setTextBoxTransform(next));
+    };
+
     const handeleGroupTransformEnd = (newbox) => {
         if (!canEdit) return;
         const group = groupRef.current;
@@ -171,7 +198,7 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
         //     }
         // });
         let newshapeProps = {
-            ...shapeProps,
+            ...(textBoxTransformRef.current || shapeProps),
             scaleX: scaleX,
             scaleY: scaleY,
             rotation: newrxy[0],
@@ -180,8 +207,13 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
             skewX: skewX,
             skewY: skewY
         }
+        newshapeProps = resizeTextBox(newshapeProps);
+        group.scaleX(newshapeProps.scaleX);
+        group.scaleY(newshapeProps.scaleY);
         onChange(newshapeProps);
         setnewshapeProps(newshapeProps);
+        textBoxTransformRef.current = null;
+        setTextBoxTransform(null);
     }
     
     const rotatePoint = ({ x, y }, rad) => {
@@ -232,12 +264,16 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                 onDragEnd={handleDragEnd}
                 onMouseEnter={() => { if (onHoverEnter) onHoverEnter(shapeProps); }}
                 onMouseLeave={() => { if (onHoverLeave) onHoverLeave(shapeProps); }}
-                onClick={onSelect}
+                onClick={event => { if (!quickEditGestures.consumeClick(event)) onSelect(event); }}
                 onTap={onSelect}
                 handleTool={isSelected && canEdit && handleToolChange(toolType)}
                 {...shapeProps}
-                draggable={canEdit}
+                draggable={canEdit && !inlineEditor}
                 ref={groupRef}
+                onMouseDown={quickEditGestures.onMouseDown}
+                onMouseUp={quickEditGestures.onMouseUp}
+                onContextMenu={quickEditGestures.onContextMenu}
+                onTransform={handleTextBoxTransform}
                 onTransformEnd={(newbox) => isSelected && canEdit && handeleGroupTransformEnd(newbox)}
                 name="group"
             >
@@ -498,7 +534,7 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                                 <div className="alarmList" style={{ width: img.attrs.width, height: img.attrs.height, backgroundColor: 'transparent' }}>
                                     <table>
                                         <thead style={{ fontSize: img.attrs.theadSize, color: img.attrs.theadColor, lineHeight: img.attrs.theadlineHeight ,backgroundColor: img.attrs.theadbgColor}}>
-                                            <tr>
+                                            <tr style={{ backgroundImage: img.attrs.theadbgColor ? 'none' : undefined }}>
                                                 <th>{t('preview.alarmEvent')}</th>
                                                 <th>{t('preview.alarmLevel')}</th>
                                                 <th>{t('preview.alarmTime')}</th>
@@ -533,6 +569,10 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                                 default: break;
                             }
                         }
+                        if (Ele === 'Text' && isTextBoxShape(shapeProps) && shapeProps.moduleJson.attrs && shapeProps.moduleJson.attrs.textBox) {
+                            return <TextBox key={i} shape={textBoxTransform || shapeProps} attrs={nextAttrs} isFirefox={isFirefox} isEditing={!!inlineEditor} />;
+                        }
+                        if (inlineEditor && Ele === 'Text' && isTextBoxShape(shapeProps)) return null;
                         if (isFirefox && (Ele === 'Text' || Ele === 'TextPath')) {
                             return renderFirefoxTextFallback(nextAttrs, i, nextAttrs.text);
                         }
@@ -543,6 +583,10 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                     }
 
                 })}
+                {inlineEditor && <Html groupProps={{ x: firstModuleChild.attrs.x || 0, y: firstModuleChild.attrs.y || 0,
+                    rotation: firstModuleChild.attrs.rotation || 0 }} divProps={{ style: { pointerEvents: 'auto', zIndex: 20 } }}>
+                    {inlineEditor}
+                </Html>}
             </Group>
             {isHoverHighlighted && (
                 <Transformer

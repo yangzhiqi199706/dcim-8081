@@ -34,18 +34,28 @@ export default function WetRowsEditor({ moduleJson, onChange, onBind }) {
     };
     return <section className="wet-rows-editor">
         <div className="attrTitle">{t('temperatureHumidity2.rows')}</div>
-        {rows.map(row => {
+        {rows.map((row, index) => {
             const binding = (editable.attrs.dataKey || []).find(item => item.rowId === row.id);
+            const bindingText = binding ? [binding.sourceHost, binding.key, binding.name || binding.parkey].filter(Boolean).join(' / ') : t('inspector.unbound');
             return <div className="wet-row-editor" key={row.id}>
-                {['label', 'value', 'unit'].map(field => <label key={field}>
+                <div className="inspector-parameter-heading" title={row.label}>
+                    <span>{t('inspector.parameter')} {String(index + 1).padStart(2, '0')}</span><strong>{row.label}</strong>
+                </div>
+                <div className="inspector-parameter-fields">
+                {['label', 'value', 'unit'].map(field => <label key={field} className={`inspector-parameter-${field}`}>
                     {t('temperatureHumidity2.' + field)}
                     <RowTextInput label={t('temperatureHumidity2.' + field)} value={row[field]}
                         onCommit={value => {
                             update(nextRows => { nextRows.find(item => item.id === row.id)[field] = value; });
                         }} />
                 </label>)}
+                </div>
+                <div className={`inspector-binding-state ${binding ? 'bound' : ''}`} title={bindingText}>
+                    <span aria-hidden="true" className="inspector-binding-dot" />
+                    <span>{binding ? t('inspector.bound') + ' · ' + (bindingText || t('inspector.bound')) : bindingText}</span>
+                </div>
                 <div className="wet-row-actions">
-                    <button type="button" onClick={() => onBind(row.id)}>{t('temperatureHumidity2.bind')}</button>
+                    <button type="button" onClick={() => onBind(row.id)}>{t(binding ? 'inspector.changeBinding' : 'temperatureHumidity2.bind')}</button>
                     <button type="button" disabled={!binding} onClick={() => update((_, attrs) => {
                         attrs.dataKey = attrs.dataKey.filter(item => item.rowId !== row.id);
                     })}>{t('temperatureHumidity2.unbind')}</button>
@@ -54,7 +64,6 @@ export default function WetRowsEditor({ moduleJson, onChange, onBind }) {
                         attrs.dataKey = attrs.dataKey.filter(item => item.rowId !== row.id);
                     })}>{t('temperatureHumidity2.remove')}</button>
                 </div>
-                {binding && <small>{binding.sourceHost ? binding.sourceHost + ' / ' : ''}{binding.name || binding.parkey}</small>}
             </div>;
         })}
         <button type="button" className="wet-row-add" onClick={() => update(nextRows => nextRows.push({

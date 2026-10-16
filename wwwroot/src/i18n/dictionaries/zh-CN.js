@@ -1,4 +1,30 @@
-﻿const zhCN = {
+const zhCN = {
+  commandPassword: {
+    set: '设置密码', emptyHint: '留空则不设置密码', savedHint: '已设置密码，留空保留；输入新密码可替换。',
+    clear: '清除密码', clearedHint: '保存后将取消密码验证。', title: '发送指令密码验证', enter: '请输入操作密码',
+    required: '请输入密码', incorrect: '密码错误或密码配置无效，未发送指令。', cancel: '取消',
+    tooLong: '密码最多支持 72 个 UTF-8 字节，请缩短后重试。', saveFailed: '密码设置失败，请重试。',
+  },
+  popupAppearance: { title: '弹出卡片外观', backgroundColor: '弹出卡片背景色', reset: '恢复默认配色', hint: '仅影响当前组件点击打开的卡片，历史趋势继承此颜色。文字和表头会自动适配明暗；设置随页面或模板保存。' },
+  alarmListTools: {
+    backgroundColor: '筛选栏背景色',
+    title: '告警快速筛选与排序', quickFilter: '快速筛选搜索', severeFirst: '严重告警置顶', clear: '清空筛选', noMatches: '没有符合筛选条件的告警',
+    hint: '快速搜索告警、设备或区域，支持按等级筛选。置顶顺序为紧急（5级）、严重（4级），同级及其它告警保持原顺序。默认关闭，兼容旧页面。',
+  },
+  alarmListPlayback: {
+    title: '告警滚动播放', enabled: '自动滚动', interval: '滚动间隔（秒）', pauseOnHover: '悬停暂停',
+    on: '开启', off: '关闭', pending: '新增 {count} 条告警',
+    hint: '每次向上滚动一行，到底后循环；不足一屏不滚动。查看详情或键盘聚焦时暂停，恢复后展示最新告警。',
+  },
+  alarmDetails: {
+    title: '告警详情', open: '查看告警详情', scope: '当前范围：', liveHint: '随页面告警更新；可手动刷新', total: '当前告警',
+    name: '告警名称', levelName: '告警等级', deviceName: '设备', areaName: '区域', time: '触发时间', value: '告警值', threshold: '触发阈值', content: '完整告警内容', deviceId: '设备编号',
+    allLevels: '全部等级', search: '搜索设备、区域或告警内容', refresh: '刷新', refreshing: '刷新中…', export: '导出 CSV',
+    refreshFailed: '刷新失败，当前显示上次告警数据，请稍后重试。', exported: '已导出全部筛选结果。', exportFailed: '导出失败，请重试。',
+    matching: '共 {count} 条匹配告警', previous: '上一页', next: '下一页', selected: '选中告警详情',
+  },
+  alarmListFilter: {"title": "告警筛选", "areas": "区域", "devices": "设备", "allAreas": "全部区域", "allDevices": "全部设备", "hint": "区域和设备支持多选。不选表示全部；区域包含下级区域，同时设置时只显示同时符合区域和设备的告警。", "loadFailed": "区域或设备信息加载失败，筛选条件已保留。", "loading": "正在加载区域和设备信息…", "retry": "重试"},
+  inspector: {"properties": "属性面板", "selectedComponent": "当前选中组件", "noSelection": "未选择组件", "selection": "已选中 {count} 个组件", "data": "数据参数", "parameter": "参数", "bound": "已绑定", "unbound": "未绑定", "changeBinding": "修改绑定", "pageElements": "页面元素", "search": "搜索名称或 ID", "filter": "元素分组筛选", "all": "全部", "ungrouped": "未组合", "grouped": "已组合", "noElements": "画布中暂无元素", "noMatches": "没有匹配的元素", "elementCount": "共 {count} 个元素", "canvasSettings": "画布设置", "backgroundImage": "背景图片", "solidBackground": "纯色背景", "chooseImage": "选择图片", "replaceImage": "替换图片", "removeImage": "移除", "noImage": "未设置背景图片", "imageFailed": "图片加载失败，请替换图片", "noAvailableImages": "暂无可选图片，请先在素材库上传"},
   temperatureHumidity2: {"hoverAnimation": "移入动画", "alwaysAnimation": "常显动画", "animations": {"none": "无动画", "fade": "柔和淡入", "slide-up": "向上滑入", "slide-down": "向下滑入", "zoom": "中心缩放", "bounce": "弹性展开", "flip": "立体翻转", "float": "轻盈浮动", "breathe": "缩放呼吸", "glow": "发光脉冲"}, "rows": "数据参数", "label": "标签文字", "value": "默认值", "unit": "单位文字", "bind": "绑定参数", "unbind": "解除绑定", "remove": "删除", "add": "新增参数", "newLabel": "温度2：", "labelDisplay": "数据标签", "always": "常显示", "hover": "鼠标移入显示", "name": "温湿度组件2", "background": "底图（PNG/JPG）", "temperature": "温度：", "humidity": "湿度："},
   auth: {
     sessionExpired: '登录信息已过期，请重新登录',
@@ -538,6 +564,27 @@
     partial: '部分数据或状态加载失败，请刷新重试；未获取的状态显示为未知。',
     count: '共 {count} 条数据',
     scrollHint: '滚轮上下浏览全部数据',
+  },
+  textBox: {
+    overflow: '文本溢出处理', wrap: '自动换行', clip: '裁剪', ellipsis: '显示省略号',
+    backgroundColor: '背景填充色', backgroundTransparent: '透明背景', cornerRadius: '圆角半径（px）',
+    title: '文本框', width: '文本框宽度', height: '文本框高度', padding: '文本内边距',
+    paddingTop: '上内边距', paddingRight: '右内边距', paddingBottom: '下内边距', paddingLeft: '左内边距',
+    align: '水平对齐', verticalAlign: '垂直对齐', left: '左对齐', center: '水平居中', right: '右对齐',
+    top: '上对齐', middle: '垂直居中', bottom: '下对齐', borderEnabled: '显示外边框',
+    borderColor: '外边框颜色', borderTransparent: '透明色', borderWidth: '外边框粗细', borderStyle: '外边框样式',
+    solid: '实线', dashed: '虚线', dotted: '点线',
+  },
+  textStyle: {
+    group: '文本样式', copy: '复制样式', paste: '粘贴样式', copied: '样式已复制，请选择目标文本组件后粘贴。',
+    pasted: '已为 {count} 个文本组件粘贴样式。', selectSource: '请选择一个文本或数据文本组件复制样式。',
+    noChanges: '选中文本已使用该样式，或没有可编辑的文本组件。',
+  },
+  textQuickEdit: {
+    title: '编辑文本', descriptionTitle: '修改文字描述',
+    content: '文本内容', description: '文字描述',
+    hint: '点击空白处确认，Enter 换行，Ctrl+Enter 确认，Esc 取消。',
+    confirm: '确认', cancel: '取消',
   },
   chart: {
     styleOriginal: '原始',

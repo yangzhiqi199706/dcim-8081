@@ -12,7 +12,7 @@ jest.mock('@mui/icons-material/Lock', () => () => null);
 jest.mock('@mui/icons-material/PermMedia', () => () => null);
 jest.mock('react-konva', () => ({ Group: jest.requireActual('react').forwardRef(({ children, onClick }, ref) => <button ref={ref} className="qa-konva-group" onClick={onClick}>{children}</button>), Rect: () => null }));
 jest.mock('react-konva-utils', () => ({ Html: ({ children }) => <div>{children}</div> }));
-jest.mock('./DataDetailsDialog', () => ({ __esModule: true, default: ({ config, onClose }) => <div role="dialog"><span>{config.devices[0].name}</span><button onClick={onClose}>Close detail</button></div> }));
+jest.mock('./DataDetailsDialog', () => ({ __esModule: true, default: ({ config, backgroundColor, onClose }) => <div role="dialog" data-background={backgroundColor}><span>{config.devices[0].name}</span><button onClick={onClose}>Close detail</button></div> }));
 jest.mock('./PreviewImage', () => () => null);
 jest.mock('./PreviewGif', () => () => null);
 jest.mock('antd', () => ({
@@ -64,9 +64,11 @@ test('saves a multi-device event and reopens its configuration after serializati
 
 test('a preview button opens details before entering the device command path', async () => {
     const current = { ...shape(), clickEvnt: [{ dataDetails: { mode: 'devices', devices: [{ id: '1', name: 'UPS' }] } }] };
+    current.moduleJson.attrs.popupBackgroundColor = '#245640';
     await act(async () => root.render(<PreviewElement shapeProps={current} id="button" wscale={.5} wheight={650} wwidth={1100} />));
     act(() => Simulate.click(container.querySelector('.qa-konva-group')));
     expect(container.querySelector('[role="dialog"]').textContent).toContain('UPS');
+    expect(container.querySelector('[role="dialog"]').getAttribute('data-background')).toBe('#245640');
     expect(httpsend.getData).not.toHaveBeenCalled();
     act(() => Simulate.click(container.querySelector('[role="dialog"] button')));
     expect(container.querySelector('[role="dialog"]')).toBeNull();

@@ -1,0 +1,13 @@
+.alarmList.alarm-list-has-tools { display: flex; flex-direction: column; }
+.alarm-list-has-tools .alarm-list-viewport { flex: 1 1 0; min-height: 0; height: auto; cursor: pointer; }
+.alarm-list-tools { display: flex; flex-wrap: wrap; flex: 0 0 auto; align-items: center; gap: 6px; padding: 6px; border-bottom: 1px solid #526e82; background: #102535; color: #ffffff; font: 16px/1.4 Arial, sans-serif; cursor: default; box-sizing: border-box; max-height: 65%; overflow-y: auto; }
+.alarm-list-tools input, .alarm-list-tools select, .alarm-list-tools button { box-sizing: border-box; min-width: 0; height: 34px; border: 1px solid #7693a8; border-radius: 4px; background: #172f40; color: #ffffff; font: inherit; padding: 3px 7px; }
+.alarm-list-tools input { flex: 1 1 170px; width: 170px; max-width: 100%; }
+.alarm-list-tools input::placeholder { color: #d0deea; opacity: 1; }
+.alarm-list-tools select { max-width: 100%; color-scheme: dark; }
+.alarm-list-tools select option { background: #172f40; color: #ffffff; }
+.alarm-list-tools button { cursor: pointer; flex-shrink: 0; }
+.alarm-list-tools button:disabled { opacity: 1; background: #253c4c; color: #b9c8d4; border-color: #526e82; cursor: default; }
+.alarm-list-tools button[aria-pressed="true"] { border-color: #ef9a72; background: #693725; color: #fff2e9; }
+.alarm-list-tools :focus-visible, .alarm-list-has-tools .alarm-list-viewport:focus-visible { outline: 2px solid #2dd4bf; outline-offset: -2px; }
+.alarm-list-match-count { white-space: nowrap; }

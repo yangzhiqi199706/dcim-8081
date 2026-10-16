@@ -5,6 +5,10 @@
     "moduleJson": {
       "attrs": {
         "dataKey": [],
+        "textBox": {
+          "borderEnabled": true,
+          "borderColor": "transparent"
+        },
         "moduleAttr": [
           {
             "attrGroupName": "__i18n__.auto.k0002",
@@ -67,7 +71,7 @@
             "fontSize": 18,
             "lineHeight": 1,
             "fontFamily": "__i18n__.auto.k0011",
-            "fill": "#000000",
+            "fill": "#ffffff",
             "padding": 10,
             "align": "center",
             "fontStyle": "normal",
@@ -87,6 +91,10 @@
     "moduleJson": {
       "attrs": {
         "dataKey": [],
+        "textBox": {
+          "borderEnabled": true,
+          "borderColor": "transparent"
+        },
         "moduleAttr": [
           {
             "attrGroupName": "__i18n__.auto.k0002",
@@ -143,7 +151,7 @@
             "fontSize": 18,
             "lineHeight": 1,
             "fontFamily": "__i18n__.auto.k0011",
-            "fill": "#000000",
+            "fill": "#ffffff",
             "padding": 10,
             "align": "center",
             "fontStyle": "normal",

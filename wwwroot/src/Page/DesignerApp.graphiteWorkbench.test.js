@@ -8,7 +8,9 @@ describe('designer graphite workbench shell contract', () => {
         expect(source).toMatch(/className="[^"]*designerShell[^"]*"/);
         expect(source).toMatch(/className="[^"]*designerHeader[^"]*"/);
         expect(source).toMatch(/className="[^"]*designerCanvasBody[^"]*"/);
-        expect(source).toMatch(/className="[^"]*designerInspector[^"]*"/);
+        const inspector = fs.readFileSync(path.join(__dirname, 'InspectorPanel.js'), 'utf8');
+        expect(source).toContain('<InspectorPanel');
+        expect(inspector).toMatch(/className="[^"]*designerInspector[^"]*"/);
     });
 
     test('keeps empty-canvas guidance legible against the graphite canvas', () => {

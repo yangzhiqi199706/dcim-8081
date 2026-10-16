@@ -11,9 +11,9 @@ jest.mock('./dataDetailsExport', () => ({ ...jest.requireActual('./dataDetailsEx
 
 jest.mock('./dataDetails', () => ({ ...jest.requireActual('./dataDetails'), loadDetailRows: jest.fn(), loadDetailCatalog: jest.fn() }));
 jest.mock('../Assets/httpsend', () => ({ getDataFrom: jest.fn() }));
-jest.mock('./DataDetailsHistoryDialog', () => ({ default: ({ target, onClose }) => <section className="history-test-dialog" data-device-id={target.deviceId} data-command={target.cmdtype} data-source={target.sourceHost}><span>{target.name}</span><button onClick={onClose}>Back</button></section>, __esModule: true }));
+jest.mock('./DataDetailsHistoryDialog', () => ({ default: ({ target, backgroundColor, onClose }) => <section className="history-test-dialog" data-background={backgroundColor} data-device-id={target.deviceId} data-command={target.cmdtype} data-source={target.sourceHost}><span>{target.name}</span><button onClick={onClose}>Back</button></section>, __esModule: true }));
 jest.mock('antd', () => ({
-    Modal: ({ children, onCancel, title }) => <section role="dialog"><h2>{title}</h2><button onClick={onCancel}>Close</button>{children}</section>,
+    Modal: ({ children, onCancel, title, className, style }) => <section role="dialog" className={className} data-background={style && style['--popup-background']}><h2>{title}</h2><button onClick={onCancel}>Close</button>{children}</section>,
     Select: ({ options, value, onChange, ...props }) => <select multiple value={value} aria-label={props['aria-label']}
         onChange={event => onChange(Array.from(event.target.selectedOptions).map(option => option.value))}>
         {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -32,6 +32,16 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); jest.useRealTimers(); });
 const config = { mode: 'devices', devices: [{ id: '1', name: 'UPS' }, { id: '2', name: 'AC' }] };
 const row = name => ({ id: name, name, value: '22', unit: 'A', status: 'normal', deviceName: 'UPS' });
+
+test('history inherits its parent popup color while legacy dialogs keep the default theme', async () => {
+    loadDetailRows.mockResolvedValue({ rows: [{ ...row('Current'), history: { kind: 'device', deviceId: '1', name: 'Current' } }], partial: false });
+    await act(async () => root.render(<DataDetailsDialog config={config} backgroundColor="#245640" onClose={() => {}} />));
+    expect(container.querySelector('[role="dialog"]').getAttribute('data-background')).toBe('#245640');
+    act(() => Simulate.click(container.querySelector('.data-details-history-open')));
+    expect(container.querySelector('.history-test-dialog').getAttribute('data-background')).toBe('#245640');
+    await act(async () => root.render(<DataDetailsDialog config={config} onClose={() => {}} />));
+    expect(container.querySelector('[role="dialog"]').getAttribute('data-background')).toBeNull();
+});
 
 test('sorts by headers and controls, pins favorites, persists display settings and resets defaults', async () => {
     const data = [

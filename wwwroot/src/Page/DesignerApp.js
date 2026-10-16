@@ -5,8 +5,11 @@ import httpsend from '../Assets/httpsend';
 import DesignerRibbonToolbar from './DesignerRibbonToolbar';
 import ItemBox from "./ItemBox";
 import ConElement from "./ConElement";
+import useTextQuickEdit from './useTextQuickEdit';
 import ElementAttr, { applyCommonAttributeToSelection, applyHostBindingToSelection } from "./ElementAttr";
 import ElementSvg from "./ElementSvg";
+import InspectorPanel, { SelectedComponentHeader } from "./InspectorPanel";
+import InterfaceProperties from "./InterfaceProperties";
 import SvgBackground from "./SvgBackground";
 import { Select, message, Button, Cascader } from 'antd';
 import setChart from "./SetChart";
@@ -48,8 +51,11 @@ import {
     isMasterControlDefinition,
 } from './masterControlLibrary';
 import { getSelectAllSelectionState } from './designerSelection';
+import { isTextBoxShape } from './textBoxModel';
+import { captureTextStyle, applyTextStyleToSelection, readTextStyleClipboard, writeTextStyleClipboard } from './textStyleClipboard';
 import '../Assets/base.css';
 import '../Assets/designer.css';
+import '../Assets/inspector.css';
 
 import Konva from "konva";
 
@@ -92,6 +98,7 @@ function DesignerApp() {
     const [dragShape, setDragShape] = useState(null);
     // Comment translated to English.
     const [images, setImages] = useState([]);
+    const [copiedTextStyle, setCopiedTextStyle] = useState(() => readTextStyleClipboard());
     const imagesRef = useRef(images);
     // Comment translated to English.
     const [selectedId, setSelectedId] = useState(null);
@@ -917,10 +924,13 @@ function DesignerApp() {
         const groupMap = {};
         const singles = [];
         images.forEach((shape, index) => {
+            // Canvas helper nodes from legacy page files are not editable components.
+            if (!shape || !shape.moduleJson || shape.id === undefined || shape.id === null || shape.id === '') return;
             const item = {
                 id: shape.id,
                 label: getStructureItemLabel(shape, index),
                 groupId: shape.groupId || '',
+                shape,
             };
             if (shape.groupId) {
                 if (!groupMap[shape.groupId]) {
@@ -2023,12 +2033,23 @@ function DesignerApp() {
         }
         // \u591a\u9009\u952e：Ctrl（Win/Linux）\u6216 Cmd（Mac）。Shift \u4e0d\u518d\u89e6\u53d1\u591a\u9009
         const metaPressed = e.evt.ctrlKey || e.evt.metaKey;
-        const clickedShapeId = e.target.parent.attrs.id;
+        // Nested renderers may add groups between the hit node and its component.
+        let clickedNode = e.target;
+        let clickedShape = null;
+        while (clickedNode && clickedNode !== stage) {
+            if (clickedNode.attrs && clickedNode.attrs.moduleJson) {
+                clickedShape = imagesRef.current.find(shape => shape.id === clickedNode.attrs.id);
+                if (clickedShape) break;
+            }
+            clickedNode = clickedNode.getParent();
+        }
+        // Transformer anchors and other canvas decorations are not components.
+        if (!clickedShape) return;
+        const clickedShapeId = clickedShape.id;
         // \u628a "\u5df2\u9009" \u5224\u65ad\u6269\u5c55\u5230\u6574\u7ec4：onSelect \u5df2\u7ecf\u628a\u540c\u7ec4\u6210\u5458\u88c5\u5165 selectedIdsRef，\u8fd9\u91cc\u8981\u8bc6\u522b\u6210\u5df2\u9009
-        const isSelected = tr.nodes().indexOf(e.target) >= 0
+        const isSelected = tr.nodes().indexOf(clickedNode) >= 0
             || (selectedIdsRef.current && selectedIdsRef.current.includes(clickedShapeId));
-        const isDrag = e.target.parent.attrs.draggable;
-        if (!isDrag) { message.error(t('auto.k0361')); return; }
+        if (clickedShape.draggable === false) { message.error(t('auto.k0361')); return; }
         // \u70b9\u51fb\u6210\u5458\u6240\u5728\u6574\u7ec4（\u7ec4\u5408\u5219\u5c55\u5f00\u4e3a\u6574\u7ec4\u6210\u5458，\u5355\u5143\u7d20\u5219\u5c31\u662f\u81ea\u8eab）
         const clickedGroupIds = getUnlockedExpandedSelectionIds(clickedShapeId);
         if (!metaPressed && !isSelected) {
@@ -2381,7 +2402,7 @@ function DesignerApp() {
     };
     // Comment translated to English.
     // Comment translated to English.
-    const handleShapeChange = (newShapeProps, id) => {
+    const handleShapeChange = (newShapeProps, refreshInspector) => {
         // F6 \u591a\u9009\u62d6\u52a8：\u8ddf\u968f\u6210\u5458\u7684 onChange \u8d70\u5230\u8fd9\u91cc\u4e5f\u76f4\u63a5\u4e22\u5f03（\u515c\u5e95，\u6b63\u5e38\u8def\u5f84\u5df2\u5728 JSX onChange \u91cc return）
         if (pendingDragFollowerIdsRef.current.has(newShapeProps && newShapeProps.id)) {
             pendingDragFollowerIdsRef.current.delete(newShapeProps.id);
@@ -2410,17 +2431,21 @@ function DesignerApp() {
         history.push(imagesToUpdate);
         setChart(imagesRef.current, selectedIdRef.current, null);
         if (selectedIdsRef.current.length === 0) {
-            if (id) {
+            if (refreshInspector === true) {
                 setSelectedId(null);
                 selectedIdRef.current = null;
                 setDragShape(null);
+                setTimeout(() => {
+                    setSelectedId(newShapeProps.id);
+                    selectedIdRef.current = newShapeProps.id;
+                    setDragShape(newShapeProps);
+                });
+                return;
             }
-            setTimeout(() => {
-                // Comment translated to English.
-                setSelectedId(newShapeProps.id);
-                selectedIdRef.current = newShapeProps.id;
-                setDragShape(newShapeProps);
-            })
+            // Preserve the mounted inspector while publishing the committed geometry.
+            setSelectedId(newShapeProps.id);
+            selectedIdRef.current = newShapeProps.id;
+            setDragShape(newShapeProps);
         } else {
             selectShapes(selectedIdsRef.current)
         }
@@ -2451,6 +2476,34 @@ function DesignerApp() {
         const primaryShape = nextImages.find((shape) => shape.id === selectedIdRef.current) || nextImages.find((shape) => selectionIds.includes(shape.id));
         if (primaryShape) setDragShape(primaryShape);
     };
+    const handleCopyTextStyle = () => {
+        if (simulationEnabledRef.current) return;
+        const ids = getParameterReplacementSelectionIds();
+        const style = ids.length === 1 && captureTextStyle(imagesRef.current.find(shape => shape.id === ids[0]));
+        if (!style) { message.info(t('textStyle.selectSource')); return; }
+        writeTextStyleClipboard(style);
+        setCopiedTextStyle(style);
+        message.success(t('textStyle.copied'));
+    };
+    const handlePasteTextStyle = () => {
+        if (simulationEnabledRef.current || !copiedTextStyle) return;
+        syncKonvaPositionsToImagesRef();
+        const ids = getParameterReplacementSelectionIds();
+        const previous = imagesRef.current;
+        const next = applyTextStyleToSelection(previous, ids, copiedTextStyle);
+        const count = next.filter((shape, index) => shape !== previous[index]).length;
+        if (!count) { message.info(t('textStyle.noChanges')); return; }
+        imagesRef.current = next;
+        setImages(next);
+        history.push(JSON.parse(JSON.stringify(next)));
+        const primary = next.find(shape => shape.id === selectedIdRef.current) || next.find(shape => ids.includes(shape.id));
+        if (primary) setDragShape(primary);
+        message.success(t('textStyle.pasted').replace('{count}', String(count)));
+    };
+    const styleSelectionIds = selectedIds.length > 0 ? selectedIds : selectedId ? [selectedId] : [];
+    const styleSelection = images.filter(shape => styleSelectionIds.includes(shape.id));
+    const canCopyTextStyle = styleSelection.length === 1 && isTextBoxShape(styleSelection[0]);
+    const canPasteTextStyle = Boolean(copiedTextStyle) && styleSelection.some(shape => shape.draggable !== false && isTextBoxShape(shape));
     const selectedShapesForAttrPanel = useMemo(() => {
         const selectionIds = new Set(Array.isArray(selectedIds) ? selectedIds : []);
         return images.filter((shape) => selectionIds.has(shape.id));
@@ -3001,6 +3054,11 @@ function DesignerApp() {
             scroller.scrollTop = 0;
         }
     }
+    const quickTextEdit = useTextQuickEdit({
+        imagesRef, simulationEnabledRef,
+        onSelect: id => { selectStructureTarget(id, false); setshowIndex(1); },
+        onChange: handleShapeChange,
+    });
     // Comment translated to English.
     return (
         <>
@@ -3015,6 +3073,8 @@ function DesignerApp() {
                         canGroupSelection={canGroupSelection}
                         canUngroupSelection={canUngroupSelection}
                         canSaveMasterControl={canSaveMasterControl}
+                        canCopyTextStyle={canCopyTextStyle}
+                        canPasteTextStyle={canPasteTextStyle}
                         simulationEnabled={simulationEnabled}
                         globalDataSourceEnabled={globalDataSource.enabled}
                         snapEnabled={snapEnabled}
@@ -3023,6 +3083,8 @@ function DesignerApp() {
                             hasPersistedPage: savePageId !== '0' && savePageType === '1',
                             undo: () => handleToolChange('undo'),
                             copy: () => handleToolChange('copy'),
+                            copyTextStyle: handleCopyTextStyle,
+                            pasteTextStyle: handlePasteTextStyle,
                             lock: () => handleToolChange('lock'),
                             unlock: () => handleToolChange('unlock'),
                             delete: () => handleToolChange('del'),
@@ -3077,16 +3139,14 @@ function DesignerApp() {
                     <ItemBox
                         onChangeDragUrl={handleItemDragUrl}
                         isChanged={savePageId} />
-                    <div className="eleAttrs designerInspector">
-                        <ul>
-                            <li className={`${showIndex === 1 ? 'check' : ''} ${tabFlash === 'component' ? 'tabFlash' : ''}`.trim()} onClick={() => setshowIndex(1)}>{t('auto.k0394')}</li>
-                            <li className={showIndex === 2 ? 'check' : ''} onClick={() => setshowIndex(2)}>{t('auto.k0395')}</li>
-                            <li className={showIndex === 3 ? 'check' : ''} onClick={() => setshowIndex(3)}>{t('designer.interfaceProperties')}</li>
-                        </ul>
+                    <InspectorPanel tab={showIndex} onTabChange={setshowIndex} tabFlash={tabFlash}>
+                        {showIndex === 1 && <SelectedComponentHeader shape={dragShape} count={selectedIds.length} />}
                         {showIndex === 1 &&
-                            <ElementAttr
+                            <ElementAttr key={dragShape ? `${dragShape.id}-${dragShape.draggable === false}-${selectedIds.length !== 0}` : 'empty'}
                                 MultiSelect={selectedIds.length !== 0}
                                 dragShape={dragShape}
+                                bindingEditRequest={quickTextEdit.bindingRequest}
+                                onBindingEditHandled={quickTextEdit.consumeBindingRequest}
                                 useSlaveId={useSlaveId}
                                 globalDataSourceHost={globalDataSource.enabled ? globalDataSource.host : ''}
                                 selectedShapes={selectedShapesForAttrPanel}
@@ -3107,55 +3167,10 @@ function DesignerApp() {
                                     addToBackground(backgroundUrl);
                                 }} />
                             </>}
-                        {showIndex === 3 && (() => {
-                            const structure = getInterfaceStructure();
-                            return (
-                                <div className="interfaceAttrs">
-                                    <div className="attrTitle">{t('designer.ungroupedElements')}</div>
-                                    {structure.singles.length === 0 && <div className="attrBox">{t('designer.noUngroupedElements')}</div>}
-                                    {structure.singles.map((item) => (
-                                        <div
-                                            key={item.id}
-                                            className="attrBox interfaceItem"
-                                            onMouseEnter={() => setHoverHighlightIds([item.id])}
-                                            onMouseLeave={() => setHoverHighlightIds([])}
-                                            onClick={() => handleStructureItemClick(item.id, false)}
-                                        >
-                                            <label>{item.label}</label>
-                                            <span>{item.id}</span>
-                                        </div>
-                                    ))}
-                                    <div className="attrTitle">{t('designer.groupedElements')}</div>
-                                    {structure.groups.length === 0 && <div className="attrBox">{t('designer.noGroups')}</div>}
-                                    {structure.groups.map((group) => (
-                                        <div key={group.groupId} className="interfaceGroup">
-                                            <div
-                                                className="attrBox interfaceGroupHeader"
-                                                onMouseEnter={() => setHoverHighlightIds(group.members.map((m) => m.id))}
-                                                onMouseLeave={() => setHoverHighlightIds([])}
-                                                onClick={() => handleStructureItemClick(group.members.length > 0 ? group.members[0].id : '', true)}
-                                            >
-                                                <label>{group.label}</label>
-                                                <span>{group.members.length} {t('designer.elementsSuffix')}</span>
-                                            </div>
-                                            {group.members.map((item) => (
-                                                <div
-                                                    key={item.id}
-                                                    className="attrBox interfaceItem interfaceGroupMember"
-                                                    onMouseEnter={() => setHoverHighlightIds([item.id])}
-                                                    onMouseLeave={() => setHoverHighlightIds([])}
-                                                    onClick={() => handleStructureItemClick(item.id, true)}
-                                                >
-                                                    <label>{item.label}</label>
-                                                    <span>{item.id}</span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    ))}
-                                </div>
-                            );
-                        })()}
-                    </div>
+                        {showIndex === 3 && <InterfaceProperties structure={getInterfaceStructure()}
+                            selectedId={selectedId} selectedIds={selectedIds}
+                            onHover={setHoverHighlightIds} onSelect={handleStructureItemClick} />}
+                    </InspectorPanel>
                     <div
                         className="canvasBody designerCanvasBody"
                         ref={containerRef}
@@ -3233,6 +3248,8 @@ function DesignerApp() {
                                         key={shape.id}
                                         shapeProps={renderShape}
                                         isSimulationMode={simulationEnabled}
+                                        onTextQuickEdit={quickTextEdit.open}
+                                        inlineEditor={quickTextEdit.editingId === shape.id ? quickTextEdit.editor : null}
                                         isSelected={isPrimarySelected}
                                         showSelectionFrame={hasSelectionFrame}
                                         isAlignmentAnchor={isAlignmentAnchor}
