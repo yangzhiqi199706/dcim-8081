@@ -18,8 +18,8 @@ describe('preview application runtime', () => {
     });
 
     test('loads a titled page through its local page-file reader', () => {
-        expect(source).toContain('async function gettxtdata()');
-        expect(source).toContain("getDataLocal('imgData', { action: 'page', name: txttitle })");
+        expect(source).toContain('async function gettxtdata(pageTitle)');
+        expect(source).toContain("getDataLocal('imgData', { action: 'page', name: pageTitle })");
     });
 
     test('renders every dynamic chart on the initial preview commit and preserves queued chart ids', () => {

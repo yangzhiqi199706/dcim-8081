@@ -1389,13 +1389,13 @@
 }
 
 .designerShell .left > ul {
-    padding-top: 12px;
+    padding-top: 8px;
     background: #202428;
 }
 
 .designerShell .left > ul li {
-    width: 76px;
-    height: 64px;
+    width: 100%;
+    height: 56px;
     color: var(--designer-muted);
     white-space: nowrap;
     word-break: keep-all;

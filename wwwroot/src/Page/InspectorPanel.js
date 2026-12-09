@@ -13,8 +13,30 @@ const inspectorTheme = {
 export function SelectedComponentHeader({ shape, count = 0 }) {
     const first = shape && shape.moduleJson && (shape.moduleJson.children || [])[0];
     const attrs = (first && first.attrs) || {};
+    const industrialLabelMap = {
+        flowLine: 'industrialWidgets.flowLine',
+        dataMatrix: 'industrialWidgets.dataMatrix',
+        signalGrid: 'industrialWidgets.signalGrid',
+        kpiCard: 'industrialWidgets.kpiCard',
+        progressBar: 'industrialWidgets.progressBar',
+        headerBar: 'industrialWidgets.headerBar',
+        panelCard: 'industrialWidgets.panelCard',
+        cellArray: 'industrialWidgets.cellArray',
+        deviceCard: 'industrialWidgets.deviceCard',
+        topoNode: 'industrialWidgets.topoNode',
+        tabPanel: 'industrialWidgets.tabPanel',
+        doorStatusCard: 'doorAccess.statusTitle',
+        doorRemoteControl: 'doorAccess.remoteTitle',
+        doorStatsChart: 'doorAccess.statsTitle',
+        pageCarousel: 'pageCarousel.title',
+    };
+    const componentName = first && first.className === 'doorAttendance'
+        ? t('doorAttendance.title')
+        : (first && industrialLabelMap[first.className]
+            ? t(industrialLabelMap[first.className])
+            : shape && (shape.moduleName || attrs.text || attrs.name));
     const name = count > 0 ? t('inspector.selection').replace('{count}', String(count))
-        : (shape && (shape.moduleName || attrs.text || attrs.name)) || t('inspector.noSelection');
+        : componentName || t('inspector.noSelection');
     return <div className="inspector-selection">
         <span className="inspector-component-icon" aria-hidden="true">
             {shape ? <img src={getPaletteIcon(shape)} alt="" /> : <ControlOutlined />}

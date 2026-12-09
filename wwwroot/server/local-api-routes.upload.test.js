@@ -56,6 +56,30 @@ try {
     fs.readdirSync(uploadDir).filter((name) => name === fileName || timestampFilePattern.test(name)),
     [fileName]
   );
+
+  // Reject non-image extensions such as .html
+  let htmlResp;
+  handlers['/api/local/upload'](
+    { body: { fileName: 'xss.html', fileData: `data:text/html;base64,${Buffer.from('<script>alert(1)</script>').toString('base64')}` } },
+    { json(p) { htmlResp = p; } }
+  );
+  assert.strictEqual(htmlResp.code, 400);
+  assert.strictEqual(fs.existsSync(path.join(uploadDir, 'xss.html')), false);
+
+  // Sanitize script/event handlers from uploaded SVG
+  const svgName = 'same-name-overwrite-test.svg';
+  const svgPath = path.join(uploadDir, svgName);
+  let svgResp;
+  handlers['/api/local/upload'](
+    { body: { fileName: svgName, fileData: `data:image/svg+xml;base64,${Buffer.from('<svg onload="alert(1)"><script>alert(2)</script><rect width="10" height="10"/></svg>').toString('base64')}` } },
+    { json(p) { svgResp = p; } }
+  );
+  assert.strictEqual(svgResp.code, 100);
+  const sanitizedSvg = fs.readFileSync(svgPath, 'utf8');
+  assert.strictEqual(sanitizedSvg.includes('<script'), false);
+  assert.strictEqual(sanitizedSvg.includes('onload='), false);
+  assert.strictEqual(sanitizedSvg.includes('<rect'), true);
+  fs.unlinkSync(svgPath);
 } finally {
   removeTestFiles();
 }

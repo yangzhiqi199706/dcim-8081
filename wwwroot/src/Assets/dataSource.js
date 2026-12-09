@@ -1,4 +1,5 @@
 import { mainApiBase } from '../config/endpoints';
+import { collectIndustrialWidgetBindings } from '../Page/industrialWidgets';
 
 export const DATA_SOURCE_DEFAULT_PORT = '8086';
 export const DATA_SOURCE_META_KEY = '__sourceHost';
@@ -118,7 +119,10 @@ export const collectPreviewDataSourceGroups = (shapes) => {
   (Array.isArray(shapes) ? shapes : []).forEach((shape) => {
     const moduleJson = getShapeModuleJson(shape);
     const attrs = moduleJson && moduleJson.attrs;
-    const bindings = attrs && Array.isArray(attrs.dataKey) ? attrs.dataKey : [];
+    const bindings = [
+      ...(attrs && Array.isArray(attrs.dataKey) ? attrs.dataKey : []),
+      ...collectIndustrialWidgetBindings(shape),
+    ];
     const firstChild = moduleJson && Array.isArray(moduleJson.children) ? moduleJson.children[0] : null;
     if (firstChild && firstChild.className === 'alarmList') {
       const sourceHost = safeNormalizeDataSourceHost(attrs && attrs.alarmListFilter && attrs.alarmListFilter.sourceHost);
@@ -157,8 +161,15 @@ export const groupPreviewSourcesByDataSource = (shapes) => {
     const attrs = moduleJson && moduleJson.attrs;
     const bindings = attrs && Array.isArray(attrs.dataKey) ? attrs.dataKey : [];
     const firstChild = moduleJson && Array.isArray(moduleJson.children) ? moduleJson.children[0] : null;
-    const sourceHost = safeNormalizeDataSourceHost(firstChild && firstChild.className === 'alarmList'
-      ? attrs && attrs.alarmListFilter && attrs.alarmListFilter.sourceHost : bindings[0] && bindings[0].sourceHost);
+    let rawHost = firstChild && firstChild.className === 'alarmList'
+      ? (attrs && attrs.alarmListFilter && attrs.alarmListFilter.sourceHost)
+      : (bindings[0] && bindings[0].sourceHost);
+    if (!rawHost) {
+      const extraBindings = collectIndustrialWidgetBindings(shape);
+      const hostedBinding = extraBindings.find((b) => b && b.sourceHost);
+      if (hostedBinding) rawHost = hostedBinding.sourceHost;
+    }
+    const sourceHost = safeNormalizeDataSourceHost(rawHost);
     if (!groups[sourceHost]) groups[sourceHost] = [];
     groups[sourceHost].push(shape);
   });
@@ -267,16 +278,20 @@ export const selectDataSourceResponse = (response, sourceHost) => {
 };
 
 export const mergeDataSourceResponse = (previous, next) => {
+  if (previous && previous === next) return previous;
   const safePrevious = previous && typeof previous === 'object' ? previous : { code: 100, data: [] };
   const safeNext = next && typeof next === 'object' ? next : { code: 100, data: [] };
   const failedHosts = new Set((Array.isArray(safeNext.failedSourceHosts) ? safeNext.failedSourceHosts : [])
     .map(safeNormalizeDataSourceHost));
+  const nextData = Array.isArray(safeNext.data)
+    ? safeNext.data.filter(item => !failedHosts.has(safeNormalizeDataSourceHost(item && item[DATA_SOURCE_META_KEY])))
+    : [];
   const retained = Array.isArray(safePrevious.data)
     ? safePrevious.data.filter(item => failedHosts.has(safeNormalizeDataSourceHost(item && item[DATA_SOURCE_META_KEY])))
     : [];
   return {
     ...safeNext,
-    data: [...(Array.isArray(safeNext.data) ? safeNext.data : []), ...retained],
+    data: [...nextData, ...retained],
   };
 };
 

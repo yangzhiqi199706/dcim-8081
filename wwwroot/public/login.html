@@ -7,7 +7,7 @@
     <title>组态设计</title>
     <script type="text/JavaScript" src="./js/jquery-2.2.4.min.js"></script>
     <script type="text/JavaScript" src="./js/login-response.js"></script>
-    <script type="text/JavaScript" src="./runtime-endpoints.js"></script>
+    <script type="text/JavaScript" src="./runtime-endpoints.js?v=2"></script>
     <style>
         * {
             box-sizing: border-box;
@@ -97,49 +97,53 @@
 <body>
     <div class="login">
         <div class="message">组态登录</div>
-        <div class="form">
-            <input name="account" placeholder="请输入账号" type="text" >
+        <form class="form" id="loginForm">
+            <input name="account" placeholder="请输入账号" type="text">
             <input name="password" placeholder="请输入密码" type="password">
             <input value="登录" type="submit">
             <input value="重置" type="reset">
-        </div>
+        </form>
         <div class="tips"></div>
     </div>
 </body>
 <script>
     const RUNTIME_ENDPOINTS = window.__RUNTIME_ENDPOINTS__ || {};
     const LOGIN_PORT = RUNTIME_ENDPOINTS.mainApiPort || '8086';
-    const APP_PORT = RUNTIME_ENDPOINTS.appPort || '8081';
     const MAIN_API_BASE = `${window.location.protocol}//${window.location.hostname}:${LOGIN_PORT}`;
-    const APP_BASE = `${window.location.protocol}//${window.location.hostname}:${APP_PORT}`;
 
     $(function(){
-        $('input[type=submit]').click(function(){
-            $.post(`${MAIN_API_BASE}/ZTLoginKey`,{
-                'account':$('input[name=account]').val(),
-                'password':$('input[name=password]').val(),
-            },function(r){
+        var tipTimer = null;
+        function showTip(msg) {
+            if (tipTimer) clearTimeout(tipTimer);
+            $('.tips').text(msg || '登录失败').show();
+            tipTimer = setTimeout(function(){
+                $('.tips').hide();
+            }, 2500);
+        }
+
+        $('#loginForm').on('submit', function(e){
+            e.preventDefault();
+            $.post(`${MAIN_API_BASE}/ZTLoginKey`, {
+                'account': $('input[name=account]').val(),
+                'password': $('input[name=password]').val(),
+            }, function(r){
                 let res = null;
                 try {
                     res = window.parseLoginResponse(r);
-                } catch (e) {
-                    $('.tips').html('Login response parse error').show();
-                    setTimeout(function(){
-                        $('.tips').hide()
-                    },2000)
+                } catch (err) {
+                    showTip('Login response parse error');
                     return;
                 }
-                if (res.code == 100) {
-                    localStorage.setItem('wl',res.data.token)
-                    window.location.href=`${APP_BASE}/index.html`;
+                if (res && res.code == 100 && res.data && res.data.token) {
+                    localStorage.setItem('wl', res.data.token);
+                    window.location.href = './index.html';
                 } else {
-                    $('.tips').html(res.msg).show();
-                    setTimeout(function(){
-                        $('.tips').hide()
-                    },2000)
-				}
-            })
-        })
-    })
+                    showTip((res && res.msg) || '登录失败');
+                }
+            }).fail(function(){
+                showTip('网络请求失败，请检查服务连接');
+            });
+        });
+    });
 </script>
 </html>

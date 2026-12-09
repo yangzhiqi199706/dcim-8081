@@ -1,0 +1,33 @@
+.setpoint-regulator { position:relative; box-sizing:border-box; overflow:hidden; color:#dcedf8; background:linear-gradient(150deg,#1b2f45,#101e30); border:1px solid #3b566f; border-radius:16px; font:14px/1.45 Arial,sans-serif; --regulator-accent:#57ddeb; }
+.setpoint-regulator.regulator-humidity { --regulator-accent:#66dfb0; }
+.setpoint-regulator * { box-sizing:border-box; }
+.regulator-content { height:100%; padding:20px; display:flex; flex-direction:column; gap:12px; }
+.regulator-content header { display:flex; align-items:center; gap:10px; font-size:17px; }
+.regulator-symbol { color:var(--regulator-accent); font-size:24px; }
+.regulator-device { color:#9ab5ca; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:12px; }
+.regulator-reading { text-align:center; background:#0b1c2d; padding:16px 8px; border:1px solid #263e55; border-radius:12px; flex:1; display:flex; flex-direction:column; justify-content:center; min-height:90px; }
+.regulator-reading>span { color:#9dbbd2; font-size:12px; }
+.regulator-value { font-size:60px; font-weight:500; line-height:1.25; font-variant-numeric:tabular-nums; }
+.regulator-value small { font-size:20px; margin-left:5px; color:#9fb9cf; }
+.regulator-state { font-size:12px; color:#9fb2c6; }
+.regulator-state i { display:inline-block; border-radius:50%; width:6px; height:6px; margin-right:6px; background:currentColor; }
+.regulator-state.state-on { color:#64e1ae; }
+.regulator-controls { display:flex; gap:12px; }
+.setpoint-regulator button { font:inherit; cursor:pointer; background:#162d40; color:#dcedf8; border:1px solid #3a586f; border-radius:9px; height:auto; margin:0; padding:9px; text-align:center; }
+.regulator-controls button { display:flex; flex:1; flex-direction:column; align-items:center; justify-content:center; min-width:0; min-height:85px; }
+.regulator-controls b { font-size:28px; line-height:1.1; color:var(--regulator-accent); }
+.regulator-controls span { font-size:12px; }
+.regulator-controls small { color:#9dbbd2; font-size:11px; margin-top:3px; }
+.setpoint-regulator button:hover:enabled { border-color:var(--regulator-accent); background:#204056; }
+.setpoint-regulator button:disabled { opacity:.42; cursor:default; }
+.setpoint-regulator :focus-visible { outline:2px solid var(--regulator-accent); outline-offset:2px; }
+.regulator-feedback { color:#a6c5d9; font-size:11px; line-height:1.4; min-height:30px; overflow:auto; }
+.regulator-content footer { color:#7e9bb2; display:flex; justify-content:space-between; gap:8px; font-size:11px; }
+.regulator-overlay { position:absolute; inset:0; z-index:10; display:flex; justify-content:center; align-items:center; padding:12px; background:#06111ed9; }
+.regulator-dialog { width:100%; max-height:100%; overflow:auto; padding:18px; background:#102336; border:1px solid #4b6b84; border-radius:12px; box-shadow:0 8px 32px #0006; }
+.regulator-dialog>strong { font-size:16px; }
+.regulator-dialog p { margin:10px 0 16px; color:#a7c6df; font-size:12px; overflow-wrap:anywhere; }
+.regulator-dialog-actions,.regulator-dialog form>div { display:flex; gap:10px; }
+.regulator-dialog button { flex:1; padding:9px 3px; font-size:14px; }
+.regulator-dialog button:last-child { border-color:var(--regulator-accent); color:var(--regulator-accent); }
+.regulator-dialog input { width:100%; margin:0 0 12px; background:#091928; color:#e6f3ff; border:1px solid #3a586f; border-radius:6px; padding:8px; }

@@ -50,7 +50,7 @@ export function useAlarmListPlayback(rows, value, scopeKey, detailsOpen) {
             const maximum = viewport.scrollHeight - viewport.clientHeight;
             if (maximum <= 1) return;
             if (viewport.scrollTop >= maximum - 1) { viewport.scrollTop = 0; return; }
-            const elements = Array.from(viewport.querySelectorAll('.alarm-list-row'));
+            const elements = Array.from(viewport.querySelectorAll('.alarm-list-row, .alarm-list-compact-item'));
             if (!elements.length) return;
             const first = elements[0].offsetTop;
             const next = elements.find(element => element.offsetTop - first > viewport.scrollTop + 1);

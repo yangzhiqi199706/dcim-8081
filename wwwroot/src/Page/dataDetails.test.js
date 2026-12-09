@@ -26,6 +26,58 @@ test('decodes protocol enums and matches active alarms by device and metric', ()
     expect(details.getDeviceDetailRows(device, { alarms: null })[0].status).toBe('unknown');
 });
 
+test.each(['DevId', 'DevID', 'DeviceId', 'DeviceID', 'deviceId', 'devId'])('matches alarm device field %s with trimmed parameter names', field => {
+    const rows = details.getDeviceDetailRows({ id: '7', DeviceLastData: { Current: 16.8, Load: 68 } }, {
+        alarms: [{ [field]: ' 7 ', TypeName: ' Current ' }],
+    });
+    expect(rows.map(row => row.status)).toEqual(['alarm', 'normal']);
+});
+
+test('matches comma alarm messages without marking similar names or other devices as alarming', () => {
+    const rows = details.getDeviceDetailRows({ id: '7', DeviceLastData: { Current: 16.8, Current2: 17, Load: 68 } }, {
+        alarms: [
+            { DevId: '7', TypeName: ' High ', TextMessage: 'Room,UPS, CurrentHigh ,Level,time' },
+            { DevId: '8', TypeName: 'Load', TextMessage: 'Load: high' },
+        ],
+    });
+    expect(rows.map(row => row.status)).toEqual(['alarm', 'normal', 'normal']);
+});
+
+test('preserves colon matching with trimmed names and treats missing values with active alarms as alarm', () => {
+    const rows = details.getDeviceDetailRows({ id: '7', DeviceLastData: { Current: null, Load: '' } }, {
+        alarms: [{ DevId: '7', TypeName: 'High', TextMessage: ' Current : high' }],
+    });
+    expect(rows[0]).toMatchObject({ value: '--', status: 'alarm' });
+    expect(rows[1]).toMatchObject({ value: '--', status: 'noData' });
+});
+
+test.each(['devices', 'parameters'])('keeps row alarms and overview counts consistent in %s mode', async mode => {
+    const device = { id: '7', DeviceLastData: { Current: 16.8, Load: 68 } };
+    const alarms = [{ DevID: '7', TypeName: 'High', TextMessage: 'Room,UPS,CurrentHigh,Level,time' }];
+    const request = async (host, route) => ({ code: 100, data:
+        route === 'GetDeviceListKey' ? [device] : route === 'GetAlarmListKey' ? alarms : [] });
+    const tab = mode === 'devices' ? { id: '7' } : { parameters: [
+        { kind: 'device', deviceId: '7', name: 'Current' }, { kind: 'device', deviceId: '7', name: 'Load' },
+    ] };
+    const result = await details.loadDetailRows(mode, tab, request);
+    expect(result.partial).toBe(false);
+    expect(result.deviceSummaries[0].alarmCount).toBe(1);
+    expect(result.rows.map(row => row.status)).toEqual(['alarm', 'normal']);
+});
+
+test('keeps identical device ids on separate data sources isolated when matching alarms', async () => {
+    const request = async (host, route) => ({ code: 100, data: route === 'GetDeviceListKey'
+        ? [{ id: '7', DeviceLastData: { Current: 16.8 } }]
+        : route === 'GetAlarmListKey' && host === '192.168.0.22:8086'
+            ? [{ DevId: '7', TypeName: 'High', TextMessage: 'Room,UPS,CurrentHigh,Level,time' }] : [] });
+    const result = await details.loadDetailRows('parameters', { parameters: [
+        { kind: 'device', deviceId: '7', name: 'Current', sourceHost: '192.168.0.22' },
+        { kind: 'device', deviceId: '7', name: 'Current', sourceHost: '192.168.0.23' },
+    ] }, request);
+    expect(result.rows.map(row => row.status)).toEqual(['alarm', 'normal']);
+    expect(result.deviceSummaries.map(item => item.alarmCount)).toEqual([1, 0]);
+});
+
 test('SNMP enums accept decimal representations while retaining device identity and exact string matches', () => {
     const enumeration = '1=Single input/2=Dual input/3=Dual input 1/4=Dual input 2/5=380 transformer/6=480 transformer';
     const context = { alarms: [], snmp: [

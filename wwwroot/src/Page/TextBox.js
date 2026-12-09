@@ -23,7 +23,7 @@ function FullTextTooltip({ text, point }) {
 }
 
 // Keep the persisted single Text child intact for bindings and history cards.
-export default function TextBox({ shape, attrs, isFirefox = false, isEditing = false }) {
+export default function TextBox({ shape, attrs, isFirefox = false, isEditing = false, renderAsHtmlOverlay = false, htmlZIndex = 10, onOverlayClick }) {
     const box = readTextBox(shape);
     const availableWidth = Math.max(0, box.width - box.paddingLeft - box.paddingRight);
     const availableHeight = Math.max(0, box.height - box.paddingTop - box.paddingBottom);
@@ -80,32 +80,68 @@ export default function TextBox({ shape, attrs, isFirefox = false, isEditing = f
         context.arcTo(0, 0, box.width, 0, radius);
         context.closePath();
     };
+    const useHtmlOverlay = Boolean(isFirefox || renderAsHtmlOverlay);
+    const borderCss = box.borderEnabled && strokeWidth > 0
+        ? `${strokeWidth}px ${box.borderStyle || 'solid'} ${box.borderColor || 'transparent'}`
+        : 'none';
+    const overlayStyle = {
+        width: box.width,
+        height: box.height,
+        boxSizing: 'border-box',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: { top: 'flex-start', middle: 'center', bottom: 'flex-end' }[box.verticalAlign] || 'flex-start',
+        padding: uniformPadding ? box.padding : `${box.paddingTop}px ${box.paddingRight}px ${box.paddingBottom}px ${box.paddingLeft}px`,
+        borderRadius: radius,
+        backgroundColor: renderAsHtmlOverlay ? (box.backgroundColor || 'transparent') : 'transparent',
+        border: renderAsHtmlOverlay ? borderCss : 'none',
+        overflow: 'hidden',
+        opacity: attrs.opacity !== undefined ? attrs.opacity : 1,
+    };
+    const overlayTextStyle = {
+        flexShrink: 0,
+        width: '100%',
+        fontFamily: attrs.fontFamily || 'Arial',
+        fontSize,
+        lineHeight,
+        letterSpacing,
+        fontWeight: /bold/i.test(attrs.fontStyle || '') ? 'bold' : 'normal',
+        fontStyle: /italic/i.test(attrs.fontStyle || '') ? 'italic' : 'normal',
+        color: attrs.fill || '#000000',
+        textDecoration: attrs.textDecoration,
+        textAlign: box.align,
+        whiteSpace: isFirefox ? 'pre' : (wrap === 'none' ? 'pre' : 'pre-wrap'),
+        wordBreak: wrap === 'char' ? 'break-all' : 'break-word',
+        textOverflow: ellipsis ? 'ellipsis' : 'clip',
+        overflow: 'hidden',
+    };
     return <Group name="text-box" x={x} y={y} rotation={rotation} scaleX={scaleX} scaleY={scaleY} skewX={skewX} skewY={skewY}
         onMouseEnter={event => {
             if (!isEditing && truncated && !event.evt.buttons) setHover({ x: event.evt.clientX, y: event.evt.clientY });
         }} onMouseLeave={dismiss} onMouseDown={dismiss} onTouchStart={dismiss}>
         <Rect name="text-box-border" x={inset} y={inset} width={box.width - strokeWidth} height={box.height - strokeWidth}
             fill={box.backgroundColor} cornerRadius={Math.max(0, radius - inset)} stroke={box.borderColor} strokeEnabled={box.borderEnabled} strokeWidth={strokeWidth}
-            dash={dash} opacity={attrs.opacity} />
+            dash={dash} opacity={renderAsHtmlOverlay ? 0 : attrs.opacity} />
         <Group name="text-box-content" clipFunc={clipText} visible={!isEditing}>
             <Text ref={textRef} {...textAttrs} {...contentBounds}
                 align={box.align} verticalAlign={box.verticalAlign} wrap={wrap} ellipsis={ellipsis} text={text}
-                visible={!isFirefox && availableWidth > 0 && availableHeight > 0} />
+                visible={!useHtmlOverlay && availableWidth > 0 && availableHeight > 0} />
         </Group>
-        {isFirefox && <Html divProps={{ style: { pointerEvents: 'none', visibility: isEditing ? 'hidden' : 'visible' } }}>
-            <div className="text-box-fallback" style={{ width: box.width, height: box.height, boxSizing: 'border-box',
-                display: 'flex', flexDirection: 'column', justifyContent: { top: 'flex-start', middle: 'center', bottom: 'flex-end' }[box.verticalAlign],
-                padding: uniformPadding ? box.padding : `${box.paddingTop}px ${box.paddingRight}px ${box.paddingBottom}px ${box.paddingLeft}px`,
-                borderRadius: radius, overflow: 'hidden', opacity: attrs.opacity }}>
-                <div style={{ flexShrink: 0, width: '100%', fontFamily: attrs.fontFamily || 'Arial', fontSize,
-                    lineHeight, letterSpacing, fontWeight: /bold/.test(attrs.fontStyle || '') ? 'bold' : 'normal',
-                    fontStyle: /italic/.test(attrs.fontStyle || '') ? 'italic' : 'normal', color: attrs.fill || '#000000',
-                    textDecoration: attrs.textDecoration, textAlign: box.align, whiteSpace: 'pre', overflow: 'hidden' }}>
-                    {availableWidth > 0 && availableHeight > 0 ? lines.join('\n') : ''}
+        {useHtmlOverlay && <Html divProps={{
+            style: {
+                pointerEvents: onOverlayClick ? 'auto' : 'none',
+                cursor: onOverlayClick ? 'pointer' : undefined,
+                zIndex: htmlZIndex,
+                visibility: isEditing ? 'hidden' : 'visible',
+            },
+        }}>
+            <div className="text-box-fallback" style={overlayStyle} onClick={onOverlayClick || undefined}>
+                <div style={overlayTextStyle}>
+                    {availableWidth > 0 && availableHeight > 0 ? (isFirefox ? lines.join('\n') : text) : ''}
                 </div>
             </div>
         </Html>}
-        {hover && truncated && !isEditing && <Html transform={false} divProps={{ style: { pointerEvents: 'none', position: 'absolute' } }}>
+        {hover && truncated && !isEditing && <Html transform={false} divProps={{ style: { pointerEvents: 'none', position: 'absolute', zIndex: 10000 } }}>
             <FullTextTooltip text={text} point={hover} />
         </Html>}
     </Group>;

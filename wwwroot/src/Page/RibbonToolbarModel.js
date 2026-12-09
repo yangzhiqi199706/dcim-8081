@@ -19,7 +19,7 @@ const TAB_GROUPS = {
     ],
     data: [
         { id: 'quality', labelKey: 'ribbonToolbar.groups.quality', commands: ['preflight', 'dataHealth', 'simulation'] },
-        { id: 'replace', labelKey: 'ribbonToolbar.groups.replace', commands: ['replaceDevice', 'replaceParameter', 'replaceText'] },
+        { id: 'replace', labelKey: 'ribbonToolbar.groups.replace', commands: ['batchBind', 'replaceDevice', 'replaceParameter', 'replaceText'] },
     ],
     page: [
         { id: 'workspace', labelKey: 'ribbonToolbar.groups.workspace', commands: ['newPage'] },

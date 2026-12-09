@@ -2673,5 +2673,1221 @@
       "width": 50,
       "height": 50
     }
+  },
+  {
+    "moduleName": "__i18n__.regulator.temperatureTitle",
+    "iconBase64": "Images/icon/palette/temperature-regulator.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "regulator": {
+          "kind": "temperature",
+          "title": "",
+          "sourceHost": "",
+          "deviceId": "",
+          "deviceName": "",
+          "valueBinding": null,
+          "stateBinding": null,
+          "showState": true,
+          "onValue": "1",
+          "offValue": "0",
+          "tiers": [
+            {
+              "value": 16,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 17,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 18,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 19,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 20,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 21,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 22,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 23,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 24,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 25,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 26,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 27,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 28,
+              "command": "",
+              "label": ""
+            }
+          ],
+          "confirm": true,
+          "password": null
+        }
+      },
+      "children": [
+        {
+          "className": "setpointRegulator",
+          "attrs": {
+            "name": "temperatureRegulator",
+            "kind": "temperature",
+            "width": 300,
+            "height": 430
+          }
+        }
+      ],
+      "width": 300,
+      "height": 430
+    }
+  },
+  {
+    "moduleName": "__i18n__.regulator.humidityTitle",
+    "iconBase64": "Images/icon/palette/humidity-regulator.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "regulator": {
+          "kind": "humidity",
+          "title": "",
+          "sourceHost": "",
+          "deviceId": "",
+          "deviceName": "",
+          "valueBinding": null,
+          "stateBinding": null,
+          "showState": true,
+          "onValue": "1",
+          "offValue": "0",
+          "tiers": [
+            {
+              "value": 40,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 45,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 50,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 55,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 60,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 65,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 70,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 75,
+              "command": "",
+              "label": ""
+            },
+            {
+              "value": 80,
+              "command": "",
+              "label": ""
+            }
+          ],
+          "confirm": true,
+          "password": null
+        }
+      },
+      "children": [
+        {
+          "className": "setpointRegulator",
+          "attrs": {
+            "name": "humidityRegulator",
+            "kind": "humidity",
+            "width": 300,
+            "height": 430
+          }
+        }
+      ],
+      "width": 300,
+      "height": 430
+    }
+  },
+  {
+    "moduleName": "__i18n__.cabinetAssets.title",
+    "iconBase64": "Images/icon/palette/cabinet-assets.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "cabinetAssets": {
+          "cabinetId": "",
+          "cabinetName": "",
+          "serverId": "",
+          "areaId": "",
+          "column": "",
+          "capacityScaleVersion": 2,
+          "thresholds": [
+            25,
+            50,
+            75
+          ],
+          "colors": [
+            "#44d560",
+            "#17b8f4",
+            "#f3af2c",
+            "#f42e2e"
+          ],
+          "refreshSeconds": 60,
+          "showCapacity": true,
+          "showLocation": true,
+          "appearance": "fill",
+          "compact": false
+        }
+      },
+      "children": [
+        {
+          "className": "cabinetAssets",
+          "attrs": {
+            "name": "cabinetAssets",
+            "width": 220,
+            "height": 132
+          }
+        }
+      ],
+      "width": 220,
+      "height": 132
+    }
+  },
+  {
+    "moduleName": "__i18n__.assetCharts.assetType",
+    "iconBase64": "Images/icon/palette/bar-horizontal.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "assetCapacityChart": {}
+      },
+      "children": [
+        {
+          "className": "assetCapacityChart",
+          "attrs": {
+            "name": "assetType",
+            "kind": "assetType",
+            "width": 484,
+            "height": 330
+          }
+        }
+      ],
+      "width": 484,
+      "height": 330
+    }
+  },
+  {
+    "moduleName": "__i18n__.assetCharts.assetStatus",
+    "iconBase64": "Images/icon/palette/ring.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "assetCapacityChart": {}
+      },
+      "children": [
+        {
+          "className": "assetCapacityChart",
+          "attrs": {
+            "name": "assetStatus",
+            "kind": "assetStatus",
+            "width": 484,
+            "height": 330
+          }
+        }
+      ],
+      "width": 484,
+      "height": 330
+    }
+  },
+  {
+    "moduleName": "__i18n__.assetCharts.columnCapacity",
+    "iconBase64": "Images/icon/palette/bar.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "assetCapacityChart": {}
+      },
+      "children": [
+        {
+          "className": "assetCapacityChart",
+          "attrs": {
+            "name": "columnCapacity",
+            "kind": "columnCapacity",
+            "width": 484,
+            "height": 330
+          }
+        }
+      ],
+      "width": 484,
+      "height": 330
+    }
+  },
+  {
+    "moduleName": "__i18n__.assetCharts.cabinetRank",
+    "iconBase64": "Images/icon/palette/bar-sort.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "assetCapacityChart": {}
+      },
+      "children": [
+        {
+          "className": "assetCapacityChart",
+          "attrs": {
+            "name": "cabinetRank",
+            "kind": "cabinetRank",
+            "width": 484,
+            "height": 330
+          }
+        }
+      ],
+      "width": 484,
+      "height": 330
+    }
+  },
+  {
+    "moduleName": "__i18n__.assetCharts.overview",
+    "iconBase64": "Images/icon/palette/layout-overview.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "assetCapacityChart": {}
+      },
+      "children": [
+        {
+          "className": "assetCapacityChart",
+          "attrs": {
+            "name": "overview",
+            "kind": "overview",
+            "width": 1160,
+            "height": 714
+          }
+        }
+      ],
+      "width": 1160,
+      "height": 714
+    }
+  },
+  {
+    "moduleName": "__i18n__.assetCharts.assetModel",
+    "iconBase64": "Images/icon/palette/bar-sort.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "assetCapacityChart": {}
+      },
+      "children": [
+        {
+          "className": "assetCapacityChart",
+          "attrs": {
+            "name": "assetModel",
+            "kind": "assetModel",
+            "width": 484,
+            "height": 330
+          }
+        }
+      ],
+      "width": 484,
+      "height": 330
+    }
+  },
+  {
+    "moduleName": "__i18n__.assetCharts.assetWarranty",
+    "iconBase64": "Images/icon/palette/ring.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "assetCapacityChart": {}
+      },
+      "children": [
+        {
+          "className": "assetCapacityChart",
+          "attrs": {
+            "name": "assetWarranty",
+            "kind": "assetWarranty",
+            "width": 484,
+            "height": 330
+          }
+        }
+      ],
+      "width": 484,
+      "height": 330
+    }
+  },
+  {
+    "moduleName": "__i18n__.assetCharts.cabinetPower",
+    "iconBase64": "Images/icon/palette/bar.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "assetCapacityChart": {}
+      },
+      "children": [
+        {
+          "className": "assetCapacityChart",
+          "attrs": {
+            "name": "cabinetPower",
+            "kind": "cabinetPower",
+            "width": 484,
+            "height": 330
+          }
+        }
+      ],
+      "width": 484,
+      "height": 330
+    }
+  },
+  {
+    "moduleName": "__i18n__.doorAttendance.title",
+    "iconBase64": "Images/icon/palette/door-attendance.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "doorAttendance": {
+          "brands": [
+            "zkt",
+            "hik"
+          ],
+          "devices": [],
+          "range": "today",
+          "refresh": 30,
+          "rows": 6,
+          "details": true,
+          "eventFilter": "access",
+          "appearance": "dark",
+          "showMethod": true,
+          "autoSyncHik": true
+        }
+      },
+      "children": [
+        {
+          "className": "doorAttendance",
+          "attrs": {
+            "name": "doorAttendance",
+            "width": 520,
+            "height": 330
+          }
+        }
+      ],
+      "width": 520,
+      "height": 330
+    }
+  },
+  {
+    "moduleName": "__i18n__.doorAccess.statusTitle",
+    "iconBase64": "Images/icon/palette/door-status-card.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "doorStatusCard": {
+          "title": "",
+          "brands": [
+            "zkt",
+            "hik"
+          ],
+          "devices": [],
+          "refresh": 15,
+          "appearance": "dark",
+          "layout": "auto",
+          "showStats": true,
+          "showLastAccess": true,
+          "showActions": true,
+          "autoSyncHik": true
+        }
+      },
+      "children": [
+        {
+          "className": "doorStatusCard",
+          "attrs": {
+            "name": "doorStatusCard",
+            "width": 540,
+            "height": 270
+          }
+        }
+      ],
+      "width": 540,
+      "height": 270
+    }
+  },
+  {
+    "moduleName": "__i18n__.doorAccess.remoteTitle",
+    "iconBase64": "Images/icon/palette/door-remote-control.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "doorRemoteControl": {
+          "title": "",
+          "device": null,
+          "controls": [
+            "open"
+          ],
+          "requireConfirm": true,
+          "requirePassword": false,
+          "passwordCredential": null,
+          "showAuditLog": true,
+          "auditRows": 5,
+          "refresh": 30,
+          "appearance": "dark"
+        }
+      },
+      "children": [
+        {
+          "className": "doorRemoteControl",
+          "attrs": {
+            "name": "doorRemoteControl",
+            "width": 420,
+            "height": 300
+          }
+        }
+      ],
+      "width": 420,
+      "height": 300
+    }
+  },
+  {
+    "moduleName": "__i18n__.doorAccess.statsTitle",
+    "iconBase64": "Images/icon/palette/door-stats-chart.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "doorStatsChart": {
+          "title": "",
+          "brands": [
+            "zkt",
+            "hik"
+          ],
+          "devices": [],
+          "range": "today",
+          "chartType": "trend",
+          "refresh": 60,
+          "appearance": "dark",
+          "autoSyncHik": true
+        }
+      },
+      "children": [
+        {
+          "className": "doorStatsChart",
+          "attrs": {
+            "name": "doorStatsChart",
+            "width": 520,
+            "height": 320
+          }
+        }
+      ],
+      "width": 520,
+      "height": 320
+    }
+  },
+  {
+    "moduleName": "__i18n__.assetCharts.cabinetWeight",
+    "iconBase64": "Images/icon/palette/bar.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "assetCapacityChart": {}
+      },
+      "children": [
+        {
+          "className": "assetCapacityChart",
+          "attrs": {
+            "name": "cabinetWeight",
+            "kind": "cabinetWeight",
+            "width": 484,
+            "height": 330
+          }
+        }
+      ],
+      "width": 484,
+      "height": 330
+    }
+  },
+  {
+    "moduleName": "__i18n__.industrialWidgets.flowLine",
+    "iconBase64": "Images/icon/palette/flow-line.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "flowLine": {
+          "pathPreset": "horizontal",
+          "strokeWidth": 4,
+          "activeColor": "#34E5B8",
+          "inactiveColor": "#2C4375",
+          "arrowMode": "end",
+          "animated": true
+        },
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.auto.k0601",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0002",
+                "attrCode": "dataKey",
+                "attrType": "hardwareInputNew",
+                "attrWhere": "this"
+              }
+            ]
+          },
+          {
+            "attrGroupName": "__i18n__.auto.k0003",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0016",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "flowLine"
+              },
+              {
+                "attrName": "__i18n__.auto.k0017",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "flowLine"
+              }
+            ]
+          }
+        ]
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "flowLine",
+            "width": 260,
+            "height": 44
+          },
+          "className": "flowLine"
+        }
+      ],
+      "width": 260,
+      "height": 44
+    }
+  },
+  {
+    "moduleName": "__i18n__.industrialWidgets.dataMatrix",
+    "iconBase64": "Images/icon/palette/data-matrix.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataMatrix": {
+          "title": "Three-Phase Metrics",
+          "labelHeader": "Item"
+        },
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.auto.k0003",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0016",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "dataMatrix"
+              },
+              {
+                "attrName": "__i18n__.auto.k0017",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "dataMatrix"
+              }
+            ]
+          }
+        ]
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "dataMatrix",
+            "width": 460,
+            "height": 188
+          },
+          "className": "dataMatrix"
+        }
+      ],
+      "width": 460,
+      "height": 188
+    }
+  },
+  {
+    "moduleName": "__i18n__.industrialWidgets.signalGrid",
+    "iconBase64": "Images/icon/palette/signal-grid.svg",
+    "moduleJson": {
+      "attrs": {
+        "signalGrid": {
+          "columns": 3
+        },
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.auto.k0003",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0016",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "signalGrid"
+              },
+              {
+                "attrName": "__i18n__.auto.k0017",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "signalGrid"
+              }
+            ]
+          }
+        ]
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "signalGrid",
+            "width": 480,
+            "height": 112
+          },
+          "className": "signalGrid"
+        }
+      ],
+      "width": 480,
+      "height": 112
+    }
+  },
+  {
+    "moduleName": "__i18n__.industrialWidgets.kpiCard",
+    "iconBase64": "Images/icon/palette/kpi-card.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "kpiCard": {
+          "theme": "cyan",
+          "icon": "bolt",
+          "title": "Output Load",
+          "value": "42.6",
+          "unit": "%",
+          "secondaryLabel": "Runtime",
+          "secondaryValue": "45",
+          "secondaryUnit": "min"
+        },
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.auto.k0601",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0002",
+                "attrCode": "dataKey",
+                "attrType": "hardwareInputNew",
+                "attrWhere": "this"
+              }
+            ]
+          },
+          {
+            "attrGroupName": "__i18n__.auto.k0003",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0016",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "kpiCard"
+              },
+              {
+                "attrName": "__i18n__.auto.k0017",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "kpiCard"
+              }
+            ]
+          }
+        ]
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "kpiCard",
+            "width": 240,
+            "height": 116
+          },
+          "className": "kpiCard"
+        }
+      ],
+      "width": 240,
+      "height": 116
+    }
+  },
+  {
+    "moduleName": "__i18n__.industrialWidgets.progressBar",
+    "iconBase64": "Images/icon/palette/progress-bar.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "progressBar": {
+          "label": "Module 1 Load",
+          "value": 62,
+          "unit": "%",
+          "variant": "smooth"
+        },
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.auto.k0601",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0002",
+                "attrCode": "dataKey",
+                "attrType": "hardwareInputNew",
+                "attrWhere": "this"
+              }
+            ]
+          },
+          {
+            "attrGroupName": "__i18n__.auto.k0003",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0016",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "progressBar"
+              },
+              {
+                "attrName": "__i18n__.auto.k0017",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "progressBar"
+              }
+            ]
+          }
+        ]
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "progressBar",
+            "width": 260,
+            "height": 48
+          },
+          "className": "progressBar"
+        }
+      ],
+      "width": 260,
+      "height": 48
+    }
+  },
+  {
+    "moduleName": "__i18n__.industrialWidgets.headerBar",
+    "iconBase64": "Images/icon/palette/header-bar.svg",
+    "moduleJson": {
+      "attrs": {
+        "headerBar": {
+          "skin": "command",
+          "title": "DCIM Monitoring Console",
+          "subtitle": "Real-time Power & Environment Telemetry"
+        },
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.auto.k0003",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0016",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "headerBar"
+              },
+              {
+                "attrName": "__i18n__.auto.k0017",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "headerBar"
+              }
+            ]
+          }
+        ]
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "headerBar",
+            "width": 1920,
+            "height": 84
+          },
+          "className": "headerBar"
+        }
+      ],
+      "width": 1920,
+      "height": 84
+    }
+  },
+  {
+    "moduleName": "__i18n__.industrialWidgets.panelCard",
+    "iconBase64": "Images/icon/palette/panel-card.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "panelCard": {
+          "skin": "techTopBar",
+          "title": "Monitoring Panel",
+          "badgeText": "ONLINE"
+        },
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.auto.k0601",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0002",
+                "attrCode": "dataKey",
+                "attrType": "hardwareInputNew",
+                "attrWhere": "this"
+              }
+            ]
+          },
+          {
+            "attrGroupName": "__i18n__.auto.k0003",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0016",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "panelCard"
+              },
+              {
+                "attrName": "__i18n__.auto.k0017",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "panelCard"
+              }
+            ]
+          }
+        ]
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "panelCard",
+            "width": 460,
+            "height": 260
+          },
+          "className": "panelCard"
+        }
+      ],
+      "width": 460,
+      "height": 260
+    }
+  },
+  {
+    "moduleName": "__i18n__.industrialWidgets.cellArray",
+    "iconBase64": "Images/icon/palette/cell-array.svg",
+    "moduleJson": {
+      "attrs": {
+        "cellArray": {
+          "title": "Unit Array",
+          "columns": 4,
+          "pageSize": 12
+        },
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.auto.k0003",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0016",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "cellArray"
+              },
+              {
+                "attrName": "__i18n__.auto.k0017",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "cellArray"
+              }
+            ]
+          }
+        ]
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "cellArray",
+            "width": 560,
+            "height": 260
+          },
+          "className": "cellArray"
+        }
+      ],
+      "width": 560,
+      "height": 260
+    }
+  },
+  {
+    "moduleName": "__i18n__.industrialWidgets.deviceCard",
+    "iconBase64": "Images/icon/palette/device-card.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "deviceCard": {
+          "deviceType": "ups",
+          "title": "1# UPS",
+          "subtitle": "Power Room A"
+        },
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.auto.k0601",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0002",
+                "attrCode": "dataKey",
+                "attrType": "hardwareInputNew",
+                "attrWhere": "this"
+              }
+            ]
+          },
+          {
+            "attrGroupName": "__i18n__.auto.k0003",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0016",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "deviceCard"
+              },
+              {
+                "attrName": "__i18n__.auto.k0017",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "deviceCard"
+              }
+            ]
+          }
+        ]
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "deviceCard",
+            "width": 340,
+            "height": 168
+          },
+          "className": "deviceCard"
+        }
+      ],
+      "width": 340,
+      "height": 168
+    }
+  },
+  {
+    "moduleName": "__i18n__.industrialWidgets.topoNode",
+    "iconBase64": "Images/icon/palette/topo-node.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "topoNode": {
+          "icon": "inverter",
+          "title": "Inverter",
+          "statusText": "RUN"
+        },
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.auto.k0601",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0002",
+                "attrCode": "dataKey",
+                "attrType": "hardwareInputNew",
+                "attrWhere": "this"
+              }
+            ]
+          },
+          {
+            "attrGroupName": "__i18n__.auto.k0003",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0016",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "topoNode"
+              },
+              {
+                "attrName": "__i18n__.auto.k0017",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "topoNode"
+              }
+            ]
+          }
+        ]
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "topoNode",
+            "width": 148,
+            "height": 78
+          },
+          "className": "topoNode"
+        }
+      ],
+      "width": 148,
+      "height": 78
+    }
+  },
+  {
+    "moduleName": "__i18n__.industrialWidgets.tabPanel",
+    "iconBase64": "Images/icon/palette/tab-panel.svg",
+    "moduleJson": {
+      "attrs": {
+        "tabPanel": {
+          "title": "Sub-System View",
+          "activeTabIndex": 0
+        },
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.auto.k0003",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0016",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "tabPanel"
+              },
+              {
+                "attrName": "__i18n__.auto.k0017",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "tabPanel"
+              }
+            ]
+          }
+        ]
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "tabPanel",
+            "width": 560,
+            "height": 280
+          },
+          "className": "tabPanel"
+        }
+      ],
+      "width": 560,
+      "height": 280
+    }
+  },
+  {
+    "moduleName": "__i18n__.pageCarousel.title",
+    "iconBase64": "Images/icon/palette/page-carousel.svg",
+    "moduleJson": {
+      "attrs": {
+        "pageCarousel": {
+          "mode": "embedded",
+          "pages": [],
+          "intervalSec": 10,
+          "effect": "fade",
+          "speedMs": 400,
+          "autoStart": true,
+          "loop": true,
+          "showControls": "hover",
+          "showProgress": true,
+          "showTitle": true,
+          "pauseOnHover": false,
+          "appearance": "dark",
+          "buttonLabel": "",
+          "alarmPause": {
+            "enabled": true,
+            "minLevel": 3,
+            "autoResume": true,
+            "pollSec": 8
+          }
+        },
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.auto.k0004",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0016",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "pageCarousel"
+              },
+              {
+                "attrName": "__i18n__.auto.k0017",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "pageCarousel"
+              }
+            ]
+          }
+        ]
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "pageCarousel",
+            "width": 960,
+            "height": 540
+          },
+          "className": "pageCarousel"
+        }
+      ],
+      "width": 960,
+      "height": 540
+    }
   }
 ]

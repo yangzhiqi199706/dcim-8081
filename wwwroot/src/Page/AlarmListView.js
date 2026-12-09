@@ -70,33 +70,73 @@ export default function AlarmListView({ attrs = {}, scope: value, playback, tool
         if (event.target !== event.currentTarget) return;
         if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); openDetails(event); }
     };
-    return <><div className={'alarmList alarm-list-playback' + (settings.quickFilter ? ' alarm-list-has-tools' : '')}
+    const isFilteredEmpty = Boolean(filters.query.trim() || filters.level);
+    const showNormalEmpty = !rows.length && !(needsAreas && current.loading) && !isFilteredEmpty && (settings.compactCard || Boolean(settings.emptyNormalText));
+    const normalEmptyLabel = settings.emptyNormalText || t('alarmListTools.emptyNormalDefault');
+    return <><div className={'alarmList alarm-list-playback' + (settings.quickFilter ? ' alarm-list-has-tools' : '') + (settings.compactCard ? ' alarm-list-compact' : '')}
         role={settings.quickFilter ? 'group' : 'button'} tabIndex={settings.quickFilter ? undefined : 0}
         aria-label={t(settings.quickFilter ? 'alarmDetails.title' : 'alarmDetails.open')} aria-haspopup={settings.quickFilter ? undefined : 'dialog'}
         {...events}
         onClick={event => openDetails(event)} onKeyDown={settings.quickFilter ? undefined : openWithKeyboard}
         style={{ width: attrs.width, height: attrs.height, backgroundColor: 'transparent' }}>
+        {settings.showCountBadge && (
+            <span className={'alarm-list-count-badge ' + (liveRows.length > 0 ? 'is-alert' : 'is-normal')}>
+                {liveRows.length > 0
+                    ? t('alarmListTools.badgeCount').replace('{count}', String(liveRows.length))
+                    : t('alarmListTools.badgeNormal')}
+            </span>
+        )}
         {settings.quickFilter && <AlarmListTools filters={filters} onChange={changeFilters} count={liveRows.length} appearance={settings} />}
         <div className="alarm-list-viewport" ref={viewportRef} role={settings.quickFilter ? 'button' : undefined}
             tabIndex={settings.quickFilter ? 0 : undefined} aria-label={settings.quickFilter ? t('alarmDetails.open') : undefined}
-            aria-haspopup={settings.quickFilter ? 'dialog' : undefined} onKeyDown={settings.quickFilter ? openWithKeyboard : undefined}><table>
-            <thead style={{ fontSize: attrs.theadSize, color: attrs.theadColor, lineHeight: attrs.theadlineHeight, backgroundColor: attrs.theadbgColor }}>
-                <tr style={{ backgroundImage: attrs.theadbgColor ? 'none' : undefined }}><th>{t('auto.k0214')}</th><th>{t('auto.k0215')}</th><th>{t('auto.k0216')}</th></tr>
-            </thead>
-            <tbody style={{ fontSize: attrs.tbodySize, lineHeight: attrs.lineHeight }}>
-                {(needsAreas || settings.quickFilter) && current.failed && <tr className="alarmList-scope-error"><td colSpan={3} role="alert"
-                    style={{ color: attrs.tbodyColor || attrs.theadColor, textAlign: 'center' }}>
-                    {t('alarmListFilter.loadFailed')}<button type="button" className="alarm-list-catalog-retry"
-                        onClick={event => { event.stopPropagation(); setReload(reload + 1); }}>{t('alarmListFilter.retry')}</button>
-                </td></tr>}
-                {rows.length ? rows.map((row, index) => <tr key={index} className={'alarm-list-row ' + (row.colorName || '')} onClick={event => openDetails(event, row)}>
-                    <td>{row.AlarmName}</td><td>{row.LevelName}</td><td>{row.AlarmTime}</td>
-                </tr>) : <tr className="alarmList-empty"><td colSpan={3}
-                    style={{ textAlign: 'center', color: attrs.tbodyColor || attrs.theadColor }}>
-                    {t(needsAreas && current.loading ? 'alarmListFilter.loading' : (filters.query.trim() || filters.level) ? 'alarmListTools.noMatches' : 'chart.noData')}
-                </td></tr>}
-            </tbody>
-        </table></div>
+            aria-haspopup={settings.quickFilter ? 'dialog' : undefined} onKeyDown={settings.quickFilter ? openWithKeyboard : undefined}>
+            {settings.compactCard ? (
+                <div className="alarm-list-compact-list" style={{ fontSize: attrs.tbodySize || 12 }}>
+                    {rows.length ? rows.map((row, index) => (
+                        <div key={index} className={'alarm-list-compact-item ' + (row.colorName || '')} onClick={event => openDetails(event, row)}>
+                            <span className="alarm-list-compact-name" title={row.AlarmName}>{row.AlarmName}</span>
+                            <span className="alarm-list-compact-meta">
+                                {row.LevelName && <span className="alarm-list-compact-level">{row.LevelName}</span>}
+                                {row.AlarmTime && <span>{String(row.AlarmTime).slice(-8)}</span>}
+                            </span>
+                        </div>
+                    )) : showNormalEmpty ? (
+                        <div className="alarm-list-normal-empty">
+                            <span className="alarm-list-normal-dot" />
+                            <span>{normalEmptyLabel}</span>
+                        </div>
+                    ) : (
+                        <div style={{ textAlign: 'center', padding: 12, color: attrs.tbodyColor || attrs.theadColor }}>
+                            {t(needsAreas && current.loading ? 'alarmListFilter.loading' : 'alarmListTools.noMatches')}
+                        </div>
+                    )}
+                </div>
+            ) : (
+                <table>
+                    <thead style={{ fontSize: attrs.theadSize, color: attrs.theadColor, lineHeight: attrs.theadlineHeight, backgroundColor: attrs.theadbgColor }}>
+                        <tr style={{ backgroundImage: attrs.theadbgColor ? 'none' : undefined }}><th>{t('auto.k0214')}</th><th>{t('auto.k0215')}</th><th>{t('auto.k0216')}</th></tr>
+                    </thead>
+                    <tbody style={{ fontSize: attrs.tbodySize, lineHeight: attrs.lineHeight }}>
+                        {(needsAreas || settings.quickFilter) && current.failed && <tr className="alarmList-scope-error"><td colSpan={3} role="alert"
+                            style={{ color: attrs.tbodyColor || attrs.theadColor, textAlign: 'center' }}>
+                            {t('alarmListFilter.loadFailed')}<button type="button" className="alarm-list-catalog-retry"
+                                onClick={event => { event.stopPropagation(); setReload(reload + 1); }}>{t('alarmListFilter.retry')}</button>
+                        </td></tr>}
+                        {rows.length ? rows.map((row, index) => <tr key={index} className={'alarm-list-row ' + (row.colorName || '')} onClick={event => openDetails(event, row)}>
+                            <td>{row.AlarmName}</td><td>{row.LevelName}</td><td>{row.AlarmTime}</td>
+                        </tr>) : showNormalEmpty ? <tr className="alarmList-empty"><td colSpan={3}>
+                            <div className="alarm-list-normal-empty">
+                                <span className="alarm-list-normal-dot" />
+                                <span>{normalEmptyLabel}</span>
+                            </div>
+                        </td></tr> : <tr className="alarmList-empty"><td colSpan={3}
+                            style={{ textAlign: 'center', color: attrs.tbodyColor || attrs.theadColor }}>
+                            {t(needsAreas && current.loading ? 'alarmListFilter.loading' : isFilteredEmpty ? 'alarmListTools.noMatches' : 'chart.noData')}
+                        </td></tr>}
+                    </tbody>
+                </table>
+            )}
+        </div>
         {pending > 0 && <span className="alarm-list-pending" role="status">{t('alarmListPlayback.pending').replace('{count}', String(pending))}</span>}
     </div>{details && <AlarmDetailsDialog key={JSON.stringify(scope)} rawRows={attrs.data} scope={scope} catalog={current.catalog} backgroundColor={backgroundColor}
         metadataLoading={current.loading} metadataFailed={current.failed} initialRow={details.initialRow} initialFilters={filters}

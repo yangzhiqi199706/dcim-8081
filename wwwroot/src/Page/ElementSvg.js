@@ -5,12 +5,21 @@ import { t } from '../i18n';
 import httpsend from '../Assets/httpsend';
 import { normalizeImageAssetSrc } from '../Assets/imageSource';
 import { PropertySection } from './PropertySection';
+import {
+    DEFAULT_CANVAS_TECH_BG,
+    isTechCanvasBackground,
+    parseCanvasTechBackground,
+    serializeCanvasTechBackground,
+} from './industrialWidgets';
 
 const ElementSvg = memo((props) => {
-    const isColor = value => typeof value === 'string' && value.indexOf('#') > -1;
+    const isTech = value => isTechCanvasBackground(value);
+    const isColor = value => typeof value === 'string' && !isTech(value) && value.indexOf('#') > -1;
     const [showImgBox, setshowImgBox] = useState(0);
     const [imgColor, setimgColor] = useState(isColor(props.imgUrl) ? props.imgUrl : '#ffffff');
-    const [imgUrl, setimgUrl] = useState(props.imgUrl && !isColor(props.imgUrl) ? props.imgUrl : null);
+    const [imgUrl, setimgUrl] = useState(props.imgUrl && !isColor(props.imgUrl) && !isTech(props.imgUrl) ? props.imgUrl : null);
+    const [techBg, setTechBg] = useState(() => parseCanvasTechBackground(props.imgUrl) || { ...DEFAULT_CANVAS_TECH_BG });
+    const [techModeActive, setTechModeActive] = useState(() => isTech(props.imgUrl));
     const [imageFailed, setImageFailed] = useState(false);
     const [MyImages, setMyImages] = useState([]);
 
@@ -23,17 +32,33 @@ const ElementSvg = memo((props) => {
     }, []);
 
     useEffect(() => {
-        setimgUrl(props.imgUrl && !isColor(props.imgUrl) ? props.imgUrl : null);
-        if (isColor(props.imgUrl)) setimgColor(props.imgUrl);
+        const activeTech = isTech(props.imgUrl);
+        setTechModeActive(activeTech);
+        if (activeTech) {
+            setTechBg(parseCanvasTechBackground(props.imgUrl) || { ...DEFAULT_CANVAS_TECH_BG });
+            setimgUrl(null);
+        } else {
+            setimgUrl(props.imgUrl && !isColor(props.imgUrl) ? props.imgUrl : null);
+            if (isColor(props.imgUrl)) setimgColor(props.imgUrl);
+        }
     }, [props.imgUrl]);
     useEffect(() => { setImageFailed(false); }, [imgUrl]);
 
     const useColor = color => {
+        setTechModeActive(false);
         setimgColor(color);
         setimgUrl(null);
         props.onChange(color);
     };
+    const useTechBg = (nextPatch) => {
+        const merged = { ...techBg, ...(nextPatch || {}) };
+        setTechBg(merged);
+        setTechModeActive(true);
+        setimgUrl(null);
+        props.onChange(serializeCanvasTechBackground(merged));
+    };
     const setimgChange = img => {
+        setTechModeActive(false);
         setimgColor('#ffffff');
         setimgUrl(img);
         setImageFailed(false);
@@ -48,9 +73,47 @@ const ElementSvg = memo((props) => {
             <div className="inspector-segments" role="group" aria-label={t('auto.k0195')}>
                 <button type="button" data-background-mode="image" aria-pressed={Boolean(imgUrl)}
                     onClick={() => setshowImgBox(1)}>{t('inspector.backgroundImage')}</button>
-                <button type="button" data-background-mode="color" aria-pressed={!imgUrl}
+                <button type="button" data-background-mode="color" aria-pressed={!imgUrl && !techModeActive}
                     onClick={() => useColor(imgColor)}>{t('inspector.solidBackground')}</button>
+                <button type="button" data-background-mode="tech" aria-pressed={techModeActive}
+                    onClick={() => useTechBg()}>{t('canvasTechBg.techGrid')}</button>
             </div>
+            {techModeActive && (
+                <div className="iw-editor-card" style={{ marginTop: 8 }}>
+                    <div className="attrBox">
+                        <label>{t('canvasTechBg.gradientMode')}</label>
+                        <select value={techBg.mode} onChange={(e) => useTechBg({ mode: e.target.value })}>
+                            <option value="radial">{t('canvasTechBg.radial')}</option>
+                            <option value="linear">{t('canvasTechBg.linear')}</option>
+                        </select>
+                    </div>
+                    <div className="attrBox">
+                        <label>{t('canvasTechBg.startColor')}</label>
+                        <input type="color" value={techBg.startColor} onChange={(e) => useTechBg({ startColor: e.target.value })} />
+                    </div>
+                    <div className="attrBox">
+                        <label>{t('canvasTechBg.endColor')}</label>
+                        <input type="color" value={techBg.endColor} onChange={(e) => useTechBg({ endColor: e.target.value })} />
+                    </div>
+                    <div className="attrBox">
+                        <label>{t('canvasTechBg.gridEnabled')}</label>
+                        <select value={techBg.gridEnabled ? '2' : '1'} onChange={(e) => useTechBg({ gridEnabled: e.target.value === '2' })}>
+                            <option value="2">{t('auto.k0461')}</option>
+                            <option value="1">{t('auto.k0460')}</option>
+                        </select>
+                    </div>
+                    {techBg.gridEnabled && <>
+                        <div className="attrBox">
+                            <label>{t('canvasTechBg.gridSize')}</label>
+                            <input type="number" min="16" max="200" value={techBg.gridSize} onChange={(e) => useTechBg({ gridSize: Number(e.target.value) })} />
+                        </div>
+                        <div className="attrBox">
+                            <label>{t('canvasTechBg.gridColor')}</label>
+                            <input type="color" value={techBg.gridColor} onChange={(e) => useTechBg({ gridColor: e.target.value })} />
+                        </div>
+                    </>}
+                </div>
+            )}
             <button type="button" className="inspector-background-preview" aria-label={t('inspector.chooseImage')}
                 onClick={() => setshowImgBox(1)}>
                 {imgUrl && !imageFailed ? <img src={normalizeImageAssetSrc(imgUrl)} alt={imageName} onError={() => setImageFailed(true)} />

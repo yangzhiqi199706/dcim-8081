@@ -1,5 +1,6 @@
 import { normalizeDataSourceHost } from '../Assets/dataSource';
-import { normalizeProtocol } from './PreviewDeal';
+import { getAlarmMetricName, normalizeProtocol } from './PreviewDeal';
+import { alarmDeviceId } from './alarmListScope';
 
 const text = value => value == null ? '' : String(value);
 const list = value => Array.isArray(value) ? value.filter(Boolean) : [];
@@ -172,13 +173,16 @@ export const getDeviceDetailRows = (device, context = {}) => {
             const snmpDescriptions = snmp && typeof snmp.DataList === 'string' ? snmp.DataList.split('/') : [];
             const decoded = decodeEnum(packet.values[name], description ? description.keyDesc : snmpDescriptions, !description && Boolean(snmp));
             const formatted = splitValue(decoded, (snmp && snmp.Unit) || protocolUnits.get(JSON.stringify([text(packet.protocolCode), packet.cmdtype, name])));
-            const alarm = list(context.alarms).some(item => text(item.DevId) === text(device.id)
-                && (item.TypeName === name || text(item.TextMessage).split(/[:\uff1a]/)[0].trim() === name));
+            const metricName = text(name).trim();
+            const alarm = metricName && list(context.alarms).some(item => alarmDeviceId(item) === text(device.id).trim()
+                && (text(item.TypeName).trim() === metricName
+                    || getAlarmMetricName(item.TextMessage, item.TypeName) === metricName
+                    || text(item.TextMessage).split(/[:\uff1a]/)[0].trim() === metricName));
             rows.push({
                 id: JSON.stringify([text(device.id), packet.cmdtype, name]), name, deviceName: text(device.DeviceName || device.id),
-                cmdtype: packet.cmdtype, value: formatted.value, unit: formatted.unit,
+                cmdtype: packet.cmdtype, value: formatted.value, rawValue: packet.values[name], unit: formatted.unit,
                 updatedAt: packet.updatedAtByName[name] || null,
-                status: !formatted.available ? 'noData' : alarm ? 'alarm' : Array.isArray(context.alarms) ? 'normal' : 'unknown',
+                status: alarm ? 'alarm' : !formatted.available ? 'noData' : Array.isArray(context.alarms) ? 'normal' : 'unknown',
             });
         });
     });
@@ -294,14 +298,15 @@ export const loadDetailRows = async (mode, tab, request) => {
     const deviceSummaries = responses.flatMap(context => {
         const alarmCounts = new Map();
         list(context.alarms).forEach(alarm => {
-            const id = text(alarm.DevId);
+            const id = alarmDeviceId(alarm);
             alarmCounts.set(id, (alarmCounts.get(id) || 0) + 1);
         });
         return list(context.devices).map(device => ({
             id: text(device.id), sourceHost: context.host,
             online: text(device.DeviceStatus) === '1' ? 'online' : text(device.DeviceStatus) === '0' ? 'offline' : 'unknown',
+            commands: list(device.CommandData).filter(command => command && typeof command.value === 'string').map(command => command.value),
             parameterCount: getPackets(device, context.commands).reduce((count, packet) => count + Object.keys(packet.values).length, 0),
-            alarmCount: Array.isArray(context.alarms) ? alarmCounts.get(text(device.id)) || 0 : null,
+            alarmCount: Array.isArray(context.alarms) ? alarmCounts.get(text(device.id).trim()) || 0 : null,
         }));
     });
     return { rows, deviceSummaries, partial: responses.some(response => response.partial) };

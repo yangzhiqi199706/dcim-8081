@@ -97,6 +97,25 @@ describe('data source response isolation', () => {
       { DevID: 2, value: 'old-remote', __sourceHost: '192.168.0.60:8086' },
     ]);
   });
+
+  test('does not duplicate retained failed-host rows when merged repeatedly', () => {
+    const initial = {
+      code: 100,
+      data: [{ DevID: 2, value: 'old-remote', __sourceHost: '192.168.0.60:8086' }],
+    };
+    const failedPoll = {
+      code: 100,
+      data: [],
+      failedSourceHosts: ['192.168.0.60:8086'],
+    };
+    let merged = mergeDataSourceResponse(initial, failedPoll);
+    for (let i = 0; i < 10; i += 1) {
+      merged = mergeDataSourceResponse(merged, merged);
+      merged = mergeDataSourceResponse(merged, { ...merged });
+    }
+    expect(merged.data).toHaveLength(1);
+    expect(merged.data[0].DevID).toBe(2);
+  });
 });
 
 describe('preview data source groups', () => {

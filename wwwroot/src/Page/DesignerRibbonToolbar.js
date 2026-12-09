@@ -65,6 +65,7 @@ const COMMANDS = {
     preflight: { icon: SafetyCertificateOutlined, labelKey: 'ribbonToolbar.commands.preflight' },
     dataHealth: { icon: DatabaseOutlined, labelKey: 'ribbonToolbar.commands.dataHealth' },
     simulation: { icon: ExperimentOutlined, labelKey: 'ribbonToolbar.commands.simulation' },
+    batchBind: { icon: DatabaseOutlined, labelKey: 'ribbonToolbar.commands.batchBind' },
     replaceDevice: { icon: SwapOutlined, labelKey: 'ribbonToolbar.commands.replaceDevice' },
     replaceParameter: { icon: SwapOutlined, labelKey: 'ribbonToolbar.commands.replaceParameter' },
     replaceText: { icon: FontSizeOutlined, labelKey: 'ribbonToolbar.commands.replaceText' },

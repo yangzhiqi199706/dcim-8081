@@ -23,6 +23,9 @@ import DataSimulationModal from './DataSimulationModal';
 import DataSourceHealthModal from './DataSourceHealthModal';
 import RemoteSyncModal from './RemoteSyncModal';
 import GlobalDataSourceModal from './GlobalDataSourceModal';
+import BatchBindDialog from './BatchBindDialog';
+import { replaceDeviceAcrossShapes } from './dataEnhancements';
+import { isTechCanvasBackground } from './industrialWidgets';
 import { readGlobalDataSource } from '../Assets/globalDataSource';
 import { validatePageElements } from './pageValidation';
 import { validateDataBindingAvailability } from './dataBindingAvailability';
@@ -38,6 +41,11 @@ import {
     offsetMultiDragPositions,
 } from './multiDragRuntime';
 import {
+    LAYER_DIRECTIONS,
+    findFirstHtmlOverlayIndex,
+    reorderLayerShapes,
+} from './layerOrder';
+import {
     createParameterReplacementRequestGuard,
     createDeviceParameterOptions,
     createParameterReplacementContext,
@@ -52,6 +60,7 @@ import {
 } from './masterControlLibrary';
 import { getSelectAllSelectionState } from './designerSelection';
 import { isTextBoxShape } from './textBoxModel';
+import {cabinetBatchBindings, createCabinetBatch} from './cabinetBatch';
 import { captureTextStyle, applyTextStyleToSelection, readTextStyleClipboard, writeTextStyleClipboard } from './textStyleClipboard';
 import '../Assets/base.css';
 import '../Assets/designer.css';
@@ -154,6 +163,8 @@ function DesignerApp() {
     const [isOutOpen, setIsOutOpen] = useState(false);
     // Comment translated to English.
     const [resetBox, setresetBox] = useState(false);
+    const [batchBindOpen, setBatchBindOpen] = useState(false);
+    const batchBindScopeIdsRef = useRef(null);
     const [pagedevList, setpagedevList] = useState([]);// Comment translated to English.
     // F24 device-replace scope: when the user opens the dialog with a multi-selection,
     // we limit collection + replacement to those ids. null = whole canvas (legacy behaviour).
@@ -292,9 +303,18 @@ function DesignerApp() {
             shapeMap[shape.id] = shape;
         });
         if (newjson && newjson.children && newjson.children[0] && Array.isArray(newjson.children[0].children)) {
+            newjson.children[0].children = newjson.children[0].children.filter((element) => (
+                element && element.attrs && (
+                    element.attrs.id === 'canvasBackground'
+                    || Boolean(shapeMap[element.attrs.id])
+                )
+            ));
             newjson.children[0].children.forEach(element => {
                 if (element.attrs.id === 'canvasBackground') {
-                    if (backgroundImage && backgroundImage.indexOf('#') === -1) {
+                    if (isTechCanvasBackground(backgroundImage)) {
+                        element.attrs.fill = backgroundImage;
+                        delete element.attrs.fillPatternImage;
+                    } else if (backgroundImage && backgroundImage.indexOf('#') === -1) {
                         if (backgroundImage.indexOf('/public/') > 0) {
                             element.attrs.fillPatternImage = backgroundImage.split('/public/')[1];
                         } else {
@@ -680,7 +700,7 @@ function DesignerApp() {
         }
     }, [resetBox, useSlaveId]);
     const ondataDevOptionSearch = (value) => { };
-    const filterOption = (input, option) => (option && option.label).toLowerCase().includes(input.toLowerCase());
+    const filterOption = (input, option) => String((option && option.label) || '').toLowerCase().includes(String(input || '').toLowerCase());
     // Comment translated to English.
     // Comment translated to English.
     // const [showUrlBox, setshowUrlBox] = useState(false);
@@ -1100,8 +1120,9 @@ function DesignerApp() {
         if (!scroller) return { x: stageWidth / 2, y: stageHeight / 2 };
         const scrollLeft = scroller.scrollLeft || 0;
         const scrollTop = scroller.scrollTop || 0;
-        const centerX = (scrollLeft + scroller.clientWidth / 2) / (stageDimensions.scalex || 1);
-        const centerY = (scrollTop + scroller.clientHeight / 2) / (stageDimensions.scaley || 1);
+        const dims = stageDimensionsRef.current || stageDimensions;
+        const centerX = (scrollLeft + scroller.clientWidth / 2) / (dims.scalex || 1);
+        const centerY = (scrollTop + scroller.clientHeight / 2) / (dims.scaley || 1);
         return { x: centerX, y: centerY };
     };
 
@@ -1118,13 +1139,12 @@ function DesignerApp() {
     };
 
     const cutSelectionToClipboard = () => {
-        // \u5173\u952e：\u5148\u628a Konva \u8282\u70b9\u7684\u771f\u5b9e\u4f4d\u7f6e\u540c\u6b65\u56de imagesRef，\u907f\u514d\u526a\u5207\u540e\u7c98\u8d34\u4f4d\u7f6e\u9519\u4e71
         syncKonvaPositionsToImagesRef();
-        const selectionShapes = getClipboardSelectionShapes();
+        const selectionShapes = getClipboardSelectionShapes().filter((shape) => shape && shape.draggable !== false);
         if (selectionShapes.length === 0) return;
         writeClipboard(selectionShapes);
         const deleteIds = new Set(selectionShapes.map((shape) => shape.id));
-        const nextImages = imagesRef.current.filter((shape) => !deleteIds.has(shape.id));
+        const nextImages = imagesRef.current.filter((shape) => !deleteIds.has(shape.id) || shape.draggable === false);
         setImages(JSON.parse(JSON.stringify(nextImages)));
         imagesRef.current = JSON.parse(JSON.stringify(nextImages));
         history.push(JSON.parse(JSON.stringify(imagesRef.current)));
@@ -1185,13 +1205,22 @@ function DesignerApp() {
         imagesRef.current = JSON.parse(JSON.stringify(nextImages));
         history.push(JSON.parse(JSON.stringify(imagesRef.current)));
         setChart(imagesRef.current, selectedIdRef.current, null);
-        selectShapes(pastedIds);
-        selectedIdsRef.current = pastedIds;
-        if (pastedIds.length > 0) {
+        if (pastedIds.length === 1) {
+            selectShapes([]);
+            selectedIdsRef.current = [];
             setSelectedId(pastedIds[0]);
             selectedIdRef.current = pastedIds[0];
             const pastedShape = nextImages.find((shape) => shape.id === pastedIds[0]);
             setDragShape(pastedShape || null);
+        } else {
+            selectShapes(pastedIds);
+            selectedIdsRef.current = pastedIds;
+            if (pastedIds.length > 0) {
+                setSelectedId(pastedIds[0]);
+                selectedIdRef.current = pastedIds[0];
+                const pastedShape = nextImages.find((shape) => shape.id === pastedIds[0]);
+                setDragShape(pastedShape || null);
+            }
         }
         message.success(t('designer.pastedSelection').replace('{count}', pastedIds.length));
     };
@@ -1852,94 +1881,87 @@ function DesignerApp() {
         multiDragRef.current.pendingPositions = nextPositions;
     };
 
-    // Comment translated to English.
-    useEffect(() => {
-        // Comment translated to English.
-        const onKeyDown = (e) => {
-            // \u8f93\u5165\u6846 / \u6587\u672c\u57df / contenteditable \u7126\u70b9\u65f6，\u4e0d\u62e6\u622a\u4efb\u4f55\u6309\u952e（\u8ba9\u7528\u6237\u6b63\u5e38\u8f93\u5165）
-            const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
-            const isEditing = tag === 'input' || tag === 'textarea' || tag === 'select'
-                || (e.target && e.target.isContentEditable);
-            if (isEditing) return;
-            if (simulationEnabledRef.current) return;
-            const modifierPressed = e.ctrlKey || e.metaKey;
-            if (modifierPressed && (e.key === 'A' || e.key === 'a')) {
-                e.preventDefault();
-                selectAllElements();
-            } else if (e.ctrlKey && e.shiftKey && (e.key === 'J' || e.key === 'j')) {
-                e.preventDefault();
-                ungroupSelectedShapes();
-            } else if (e.ctrlKey && (e.key === 'G' || e.key === 'g')) {
-                e.preventDefault();
-                groupSelectedShapes();
-            } else if (e.ctrlKey && (e.key === 'C' || e.key === 'c')) {
-                copySelectionToClipboard();
-            } else if (e.ctrlKey && (e.key === 'X' || e.key === 'x')) {
-                cutSelectionToClipboard();
-            } else if (e.ctrlKey && (e.key === 'V' || e.key === 'v')) {
-                pasteClipboardSelection();
-            } else if (e.ctrlKey && e.key === 'ArrowUp') {
-                handleToolChange('up');
-            } else if (e.ctrlKey && (e.key === 'Z' || e.key === 'z')) {
-                handleToolChange('undo');
-            } else if (e.ctrlKey && e.key === 'ArrowDown') {
-                handleToolChange('down');
-            } else if (!e.ctrlKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-                // \u65b9\u5411\u952e\u79fb\u52a8\u9009\u4e2d\u5143\u7d20 / \u7ec4\u5408 / \u591a\u5143\u7d20 / \u591a\u7ec4\u5408
-                // Shift = 10px \u52a0\u901f，\u5426\u5219 1px \u7cbe\u7ec6\u5fae\u8c03（Figma / Photoshop \u6807\u51c6）
-                // Ctrl + \u65b9\u5411\u952e\u4e0d\u5728\u8fd9\u91cc\u5904\u7406（Ctrl+↑/↓ \u5df2\u88ab\u5c42\u7ea7\u8c03\u6574\u5360\u7528）
-                e.preventDefault();
-                const step = e.shiftKey ? 10 : 1;
-                let dx = 0, dy = 0;
-                if (e.key === 'ArrowUp') dy = -step;
-                else if (e.key === 'ArrowDown') dy = step;
-                else if (e.key === 'ArrowLeft') dx = -step;
-                else if (e.key === 'ArrowRight') dx = step;
-                moveSelectionByArrow(dx, dy);
-            } else if (e.ctrlKey && (e.key === 'E' || e.key === 'e')) {
-                handleToolChange('top');
-            } else if (e.ctrlKey && (e.key === 'B' || e.key === 'b')) {
-                handleToolChange('bottom');
-                // } else if (e.key === 'A') {
-                //     handleToolChange('alginleft');
-                // } else if (e.key === 'D') {
-                //     handleToolChange('alginright');
-                // } else if (e.key === 'W') {
-                //     handleToolChange('algintop');
-                // } else if (e.key === 'S') {
-                //     handleToolChange('alginbottom');
-                // } else if (e.key === 'Q') {
-                //     handleToolChange('algincenter');
-                // } else if (e.key === 'E') {
-                //     handleToolChange('alginvertical');
-            } else if (e.ctrlKey && e.shiftKey && (e.key === 'K' || e.key === 'k')) {
-                e.preventDefault();
-                unlockSelectedShapes();
-            } else if (e.ctrlKey && (e.key === 'K' || e.key === 'k')) {
-                e.preventDefault();
-                lockSelectedShapes();
-            } else if (e.ctrlKey && (e.key === 'L' || e.key === 'l')) {
-                handleToolChange('lock');
-            } else if (e.ctrlKey && (e.key === 'N' || e.key === 'n')) {
-                handleToolChange('unlock');
-            } else if (e.ctrlKey && (e.key === 'S' || e.key === 's')) {
-                if (savePageId !== '0' && savePageType === '1') {
-                    savePage('page')
-                }
-            } else if (e.ctrlKey && (e.key === 'H' || e.key === 'h')) {
-                e.preventDefault();
-                openTextReplaceDialog();
-            } else if (e.key === 'Delete') {
-                handleToolChange('del');
-            } else {
-                return;
+    // Keep the latest keyboard handler in a ref so window keydown never uses stale mount-time state.
+    const onKeyDownRef = useRef(null);
+    onKeyDownRef.current = (e) => {
+        const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
+        const isEditing = tag === 'input' || tag === 'textarea' || tag === 'select'
+            || (e.target && e.target.isContentEditable);
+        if (isEditing) return;
+        if (simulationEnabledRef.current) return;
+        const modifierPressed = e.ctrlKey || e.metaKey;
+        if (modifierPressed && (e.key === 'A' || e.key === 'a')) {
+            e.preventDefault();
+            selectAllElements();
+        } else if (e.ctrlKey && e.shiftKey && (e.key === 'J' || e.key === 'j')) {
+            e.preventDefault();
+            ungroupSelectedShapes();
+        } else if (e.ctrlKey && (e.key === 'G' || e.key === 'g')) {
+            e.preventDefault();
+            groupSelectedShapes();
+        } else if (e.ctrlKey && (e.key === 'C' || e.key === 'c')) {
+            copySelectionToClipboard();
+        } else if (e.ctrlKey && (e.key === 'X' || e.key === 'x')) {
+            cutSelectionToClipboard();
+        } else if (e.ctrlKey && (e.key === 'V' || e.key === 'v')) {
+            pasteClipboardSelection();
+        } else if (e.ctrlKey && e.key === 'ArrowUp') {
+            handleToolChange('up');
+        } else if (e.ctrlKey && (e.key === 'Z' || e.key === 'z')) {
+            handleToolChange('undo');
+        } else if (e.ctrlKey && e.key === 'ArrowDown') {
+            handleToolChange('down');
+        } else if (!e.ctrlKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+            e.preventDefault();
+            const step = e.shiftKey ? 10 : 1;
+            let dx = 0, dy = 0;
+            if (e.key === 'ArrowUp') dy = -step;
+            else if (e.key === 'ArrowDown') dy = step;
+            else if (e.key === 'ArrowLeft') dx = -step;
+            else if (e.key === 'ArrowRight') dx = step;
+            moveSelectionByArrow(dx, dy);
+        } else if (e.ctrlKey && (e.key === 'E' || e.key === 'e')) {
+            e.preventDefault();
+            handleToolChange('top');
+        } else if (e.ctrlKey && (e.key === 'B' || e.key === 'b')) {
+            e.preventDefault();
+            handleToolChange('bottom');
+        } else if (e.ctrlKey && e.shiftKey && (e.key === 'K' || e.key === 'k')) {
+            e.preventDefault();
+            unlockSelectedShapes();
+        } else if (e.ctrlKey && (e.key === 'K' || e.key === 'k')) {
+            e.preventDefault();
+            lockSelectedShapes();
+        } else if (e.ctrlKey && (e.key === 'L' || e.key === 'l')) {
+            e.preventDefault();
+            lockSelectedShapes();
+        } else if (e.ctrlKey && (e.key === 'N' || e.key === 'n')) {
+            e.preventDefault();
+            unlockSelectedShapes();
+        } else if (e.ctrlKey && (e.key === 'S' || e.key === 's')) {
+            e.preventDefault();
+            if (savePageId !== '0' && savePageType === '1') {
+                savePage('page');
             }
+        } else if (e.ctrlKey && (e.key === 'H' || e.key === 'h')) {
+            e.preventDefault();
+            openTextReplaceDialog();
+        } else if (e.key === 'Delete') {
+            handleToolChange('del');
+        } else {
+            return;
         }
-        window.addEventListener('keydown', onKeyDown);
-        return () => {
-            window.removeEventListener("keydown", onKeyDown);
+    };
+
+    useEffect(() => {
+        const listener = (e) => {
+            if (onKeyDownRef.current) onKeyDownRef.current(e);
         };
-    }, []);// Comment translated to English.
+        window.addEventListener('keydown', listener);
+        return () => {
+            window.removeEventListener('keydown', listener);
+        };
+    }, []);
 
     // Comment translated to English.
     useEffect(() => {
@@ -2058,23 +2080,38 @@ function DesignerApp() {
             selectedIdsRef.current = [];
             return;
         } else if (metaPressed && isSelected) {
-            // Ctrl + \u5df2\u9009：\u628a\u6574\u7ec4\u4ece\u9009\u533a\u4e2d\u6574\u4f53\u79fb\u9664
-            selectShapes((oldShapes) => {
-                const removeSet = new Set(clickedGroupIds);
-                const ids = oldShapes.filter((oldId) => !removeSet.has(oldId));
-                selectedIdsRef.current = ids;
-                return ids;
-            });
+            const removeSet = new Set(clickedGroupIds);
+            const nextIds = (selectedIdsRef.current || []).filter((oldId) => !removeSet.has(oldId));
+            selectedIdsRef.current = nextIds;
+            selectShapes(nextIds);
+            if (typeof setSelectedId === 'function') {
+                const shapeList = typeof imagesRef !== 'undefined' && imagesRef && Array.isArray(imagesRef.current)
+                    ? imagesRef.current
+                    : (typeof images !== 'undefined' && Array.isArray(images) ? images : []);
+                if (nextIds.length === 0) {
+                    setSelectedId(null);
+                    if (typeof selectedIdRef !== 'undefined' && selectedIdRef) selectedIdRef.current = null;
+                    if (typeof setDragShape === 'function') setDragShape(null);
+                } else {
+                    const nextPrimaryId = nextIds[0];
+                    setSelectedId(nextPrimaryId);
+                    if (typeof selectedIdRef !== 'undefined' && selectedIdRef) selectedIdRef.current = nextPrimaryId;
+                    if (typeof setDragShape === 'function') {
+                        setDragShape(shapeList.find((s) => s && s.id === nextPrimaryId) || null);
+                    }
+                }
+            }
         } else if (metaPressed && !isSelected) {
-            // Ctrl + \u672a\u9009：\u628a\u6574\u7ec4\u6210\u5458\u52a0\u5165\u9009\u533a，\u5e76\u4fdd\u7559\u4e4b\u524d\u7684 selectedId（\u82e5\u53ef\u62d6）
             selectShapes((oldShapes) => {
                 let resShapes = oldShapes;
+                const shapeList = typeof imagesRef !== 'undefined' && imagesRef && Array.isArray(imagesRef.current)
+                    ? imagesRef.current
+                    : (typeof images !== 'undefined' && Array.isArray(images) ? images : []);
                 if (selectedId && oldShapes.indexOf(selectedId) === -1) {
-                    const isDragIndex = images.findIndex((findid) => selectedId === findid.id);
+                    const isDragIndex = shapeList.findIndex((findid) => selectedId === findid.id);
                     if (isDragIndex !== -1) {
-                        const prevDraggable = images[isDragIndex].draggable;
-                        if (prevDraggable) {
-                            // \u4e4b\u524d\u7684 selectedId \u4e5f\u8981\u6309\u6574\u7ec4\u6269\u5c55
+                        const prevDraggable = shapeList[isDragIndex].draggable;
+                        if (prevDraggable !== false) {
                             const prevGroupIds = getUnlockedExpandedSelectionIds(selectedId);
                             prevGroupIds.forEach((id) => {
                                 if (!resShapes.includes(id)) resShapes = [...resShapes, id];
@@ -2179,9 +2216,21 @@ function DesignerApp() {
                 elements.push(elementNode);
             }
         });
-        let ids = elements.map((el) => el.attrs.id);
-        selectShapes(ids);
-        selectedIdsRef.current = ids;
+        const unlockedIdSet = new Set(
+            (imagesRef.current || []).filter((s) => s && s.draggable !== false).map((s) => s.id)
+        );
+        let ids = elements.map((el) => el.attrs.id).filter((id) => unlockedIdSet.has(id));
+        if (ids.length === 1) {
+            selectShapes([]);
+            selectedIdsRef.current = [];
+            setSelectedId(ids[0]);
+            selectedIdRef.current = ids[0];
+            const single = (imagesRef.current || []).find((s) => s && s.id === ids[0]) || null;
+            setDragShape(single);
+        } else {
+            selectShapes(ids);
+            selectedIdsRef.current = ids;
+        }
         setMarqueeHoverIds([]);
         updateSelectionRect('remove');
     };
@@ -2207,19 +2256,18 @@ function DesignerApp() {
         await performItemDragUrl(dragUrl, dragAttrs, type);
     };
 
-    // \u5b9e\u9645\u6267\u884c\u5207\u6362\u7684\u5185\u90e8\u51fd\u6570（\u88ab handleItemDragUrl \u548c\u786e\u8ba4\u5f39\u7a97\u6309\u94ae\u590d\u7528）
+    const pageLoadRequestIdRef = useRef(0);
     const performItemDragUrl = async (dragUrl, dragAttrs, type) => {
         setDragUrl(dragUrl);
         if (type) {
+            const reqId = ++pageLoadRequestIdRef.current;
             let conres = await httpsend.getDataLocal('imgData', { action: 'page', name: type.split('&')[0] });
+            if (reqId !== pageLoadRequestIdRef.current) return;
             if (conres) {
-                // seteditPageId(type.split('&')[3]);
-                // seteditPageName(type.split('&')[2]);
-                // seteditPageType(type.split('&')[4]);
                 setsavePageTxt(type.split('&')[0]);
                 setsavePageId(type.split('&')[3]);
                 setsavePageName(type.split('&')[2]);
-                setsavePageType(type.split('&')[4].toString());
+                setsavePageType(String(type.split('&')[4] || ''));
                 const hasPageData = conres.code === 100
                     && conres.data
                     && conres.data[0]
@@ -2229,7 +2277,6 @@ function DesignerApp() {
                     dealStringPage('');
                 } else {
                     setDragAttrs(conres.data[0].moduleJson);
-                    // Comment translated to English.
                     dealStringPage(conres.data[0].moduleJson);
                 }
             }
@@ -2270,8 +2317,11 @@ function DesignerApp() {
             });
             setcanvasScale(100);
             dargJson.children[0].children.forEach(element => {
+                if (!element || !element.attrs) return;
                 if (element.attrs.id !== 'canvasBackground') {
-                    tplimages.push(element.attrs);
+                    if (element.attrs.moduleJson) {
+                        tplimages.push(element.attrs);
+                    }
                 } else {
                     if (element.attrs.fillPatternImage) {
                         if (element.attrs.fillPatternImage.indexOf('/public/') > 0) {
@@ -2317,10 +2367,10 @@ function DesignerApp() {
     // Comment translated to English.
     const handleOnDrop = (e) => {
         if (simulationEnabledRef.current) return;
-        // Comment translated to English.
+        if (!dragAttrs || !stageRef.current) return;
         if (e) {
             e.preventDefault();
-            stageRef.current.setPointersPositions(e);// Comment translated to English.
+            stageRef.current.setPointersPositions(e);
         }
         if (isMasterControlDefinition(dragAttrs)) {
             const stage = stageRef.current;
@@ -2348,9 +2398,14 @@ function DesignerApp() {
             setImages(nextImages);
             imagesRef.current = nextImages;
             history.push(JSON.parse(JSON.stringify(nextImages)));
-            selectShapes(instance.ids);
-            selectedIdsRef.current = instance.ids;
             const firstShape = instance.shapes[0];
+            if (instance.ids.length === 1) {
+                selectShapes([]);
+                selectedIdsRef.current = [];
+            } else {
+                selectShapes(instance.ids);
+                selectedIdsRef.current = instance.ids;
+            }
             setSelectedId(firstShape.id);
             selectedIdRef.current = firstShape.id;
             setDragShape(firstShape);
@@ -2358,21 +2413,18 @@ function DesignerApp() {
             return;
         }
         if (typeof dragAttrs === 'string' || (dragAttrs && typeof dragAttrs === 'object' && dragAttrs.className === 'Stage')) {
-            // Comment translated to English.
             setsavePageType('1');
             dealStringPage(dragAttrs);
-            // Comment translated to English.
             setcanvasScale(100);
         } else {
-            let eleId = parseInt(new Date().getTime()).toString()// Comment translated to English.
-            // Comment translated to English.
-            // console.log(stageRef.current.getPointerPosition());
-            let newX = stageRef.current.getPointerPosition().x / stageDimensions.scalex;
-            let newY = stageRef.current.getPointerPosition().y / stageDimensions.scalex;
-            // console.log(newX)
-            // console.log(newY)
+            const pointer = stageRef.current.getPointerPosition ? stageRef.current.getPointerPosition() : null;
+            if (!pointer) return;
+            let eleId = parseInt(new Date().getTime()).toString();
+            const scaleX = Number(stageDimensions.scalex) || 1;
+            const scaleY = Number(stageDimensions.scaley) || scaleX;
+            let newX = pointer.x / scaleX;
+            let newY = pointer.y / scaleY;
             let shape = {
-                // ...stageRef.current.getPointerPosition(),
                 x: newX,
                 y: newY,
                 src: dragUrl,
@@ -2381,23 +2433,21 @@ function DesignerApp() {
                 draggable: true,
                 time: new Date().toLocaleString(),
                 width: dragAttrs.width,
-                height: dragAttrs.height
-            }
-            setImages(// Comment translated to English.
-                images.concat([shape])
-            );
-            imagesRef.current = images.concat([shape]);
-            history.push(JSON.parse(JSON.stringify(imagesRef.current)));
+                height: dragAttrs.height,
+            };
+            const nextImages = (imagesRef.current || []).concat([shape]);
+            setImages(nextImages);
+            imagesRef.current = nextImages;
+            history.push(JSON.parse(JSON.stringify(nextImages)));
 
             setSelectedId(null);
             setDragShape(null);
             setTimeout(() => {
-                // Comment translated to English.
                 setDragShape(shape);
-                setSelectedId(shape.id)// Comment translated to English.
+                setSelectedId(shape.id);
                 selectedIdRef.current = shape.id;
                 setChart(JSON.parse(JSON.stringify(imagesRef.current)), selectedIdRef.current, null);
-            })
+            });
         }
     };
     // Comment translated to English.
@@ -2408,8 +2458,7 @@ function DesignerApp() {
             pendingDragFollowerIdsRef.current.delete(newShapeProps.id);
             return;
         }
-        // F6 \u591a\u9009\u62d6\u52a8：\u5982\u679c\u5f53\u524d\u6b63\u5728\u591a\u9009\u62d6\u52a8，\u7531 commitMultiDragPositions \u7edf\u4e00\u63d0\u4ea4，\u5355\u70b9 onChange \u8df3\u8fc7
-        if (multiDragRef.current.active && multiDragRef.current.pendingPositions) {
+        if (multiDragRef.current.active) {
             const pending = multiDragRef.current.pendingPositions;
             multiDragRef.current = {
                 active: false,
@@ -2418,17 +2467,20 @@ function DesignerApp() {
                 pendingPositions: null,
             };
             pendingDragFollowerIdsRef.current = new Set();
-            commitMultiDragPositions(pending);
-            return;
+            if (typeof clearSnapGuides === 'function') clearSnapGuides();
+            if (pending) {
+                commitMultiDragPositions(pending);
+                return;
+            }
         }
-        let imagesToUpdate = images;
-        const findIndex = images.findIndex((img) => img.id === newShapeProps.id);
-        let singleImageToUpdate = imagesToUpdate[findIndex];
-        singleImageToUpdate = newShapeProps;
-        imagesToUpdate[findIndex] = singleImageToUpdate;
+        if (!newShapeProps || newShapeProps.id === undefined || newShapeProps.id === null) return;
+        const imagesToUpdate = JSON.parse(JSON.stringify(imagesRef.current || []));
+        const findIndex = imagesToUpdate.findIndex((img) => img && img.id === newShapeProps.id);
+        if (findIndex === -1) return;
+        imagesToUpdate[findIndex] = JSON.parse(JSON.stringify(newShapeProps));
         setImages(JSON.parse(JSON.stringify(imagesToUpdate)));
         imagesRef.current = JSON.parse(JSON.stringify(imagesToUpdate));
-        history.push(imagesToUpdate);
+        history.push(JSON.parse(JSON.stringify(imagesToUpdate)));
         setChart(imagesRef.current, selectedIdRef.current, null);
         if (selectedIdsRef.current.length === 0) {
             if (refreshInspector === true) {
@@ -2449,6 +2501,31 @@ function DesignerApp() {
         } else {
             selectShapes(selectedIdsRef.current)
         }
+    };
+    const handleCreateCabinets = request => {
+        if (simulationEnabledRef.current || selectedIdRef.current !== request.sourceId
+            || selectedIdsRef.current.some(id => id !== request.sourceId)) throw new Error('cabinetAssets.batchChanged');
+        syncKonvaPositionsToImagesRef();
+        const current = imagesRef.current;
+        const source = current.find(shape => shape.id === request.sourceId);
+        const result = createCabinetBatch(source, request.catalog, request.ids, request.options, {
+            stageWidth: safeStageWidth, stageHeight: safeStageHeight, existingCabinetIds: cabinetBatchBindings(current), existingShapeIds: current.map(shape => shape.id),
+        }, index => `cabinet_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 9)}`);
+        const next = current.concat(result.shapes), ids = result.shapes.map(shape => shape.id), first = result.shapes[0];
+        imagesRef.current = next;
+        setImages(next);
+        history.push(JSON.parse(JSON.stringify(next)));
+        if (ids.length === 1) {
+            selectShapes([]);
+            selectedIdsRef.current = [];
+        } else {
+            selectShapes(ids);
+            selectedIdsRef.current = ids;
+        }
+        setSelectedId(first.id);
+        selectedIdRef.current = first.id;
+        setDragShape(first);
+        setTimeout(() => setChart(imagesRef.current, first.id, null));
     };
     const handleBatchHostBindingChange = (binding) => {
         const selectionIds = Array.isArray(selectedIdsRef.current) ? selectedIdsRef.current : [];
@@ -2510,41 +2587,44 @@ function DesignerApp() {
     }, [images, selectedIds]);
     // Comment translated to English.
     const handleToolBack = async (newShapeProps, type) => {
+        if (!newShapeProps || !newShapeProps.id) {
+            settoolType(null);
+            return;
+        }
         switch (type) {
-            case 'copy':
-                if (newShapeProps !== null) {
-                    let eleId = parseInt(new Date().getTime()).toString()// Comment translated to English.
-                    let shape = {
-                        ...newShapeProps,
-                        x: newShapeProps.x + 5,
-                        y: newShapeProps.y + 5,
-                        id: eleId
-                    }
-                    let imagesToUpdate = images;
-                    imagesToUpdate.push(shape);
-                    setImages(JSON.parse(JSON.stringify(imagesToUpdate)));// Comment translated to English.
-                    imagesRef.current = JSON.parse(JSON.stringify(imagesToUpdate));
-                    history.push(imagesToUpdate);
-                    setChart(imagesRef.current, selectedIdRef.current, null);
+            case 'copy': {
+                let eleId = parseInt(new Date().getTime()).toString();// Comment translated to English.
+                let shape = {
+                    ...JSON.parse(JSON.stringify(newShapeProps)),
+                    x: (Number(newShapeProps.x) || 0) + 5,
+                    y: (Number(newShapeProps.y) || 0) + 5,
+                    id: eleId,
+                };
+                const nextImages = JSON.parse(JSON.stringify(imagesRef.current || []));
+                nextImages.push(shape);
+                setImages(JSON.parse(JSON.stringify(nextImages)));
+                imagesRef.current = JSON.parse(JSON.stringify(nextImages));
+                history.push(JSON.parse(JSON.stringify(nextImages)));
+                setChart(imagesRef.current, selectedIdRef.current, null);
 
-                    setSelectedId(null);
-                    setDragShape(null);
-                    setTimeout(() => {
-                        setDragShape(shape);// Comment translated to English.
-                        setSelectedId(shape.id)// Comment translated to English.
-                        selectedIdRef.current = shape.id;
-                    })
-                    console.log(t('auto.k0363'));
-                }
+                setSelectedId(null);
+                setDragShape(null);
+                setTimeout(() => {
+                    setDragShape(shape);// Comment translated to English.
+                    setSelectedId(shape.id);// Comment translated to English.
+                    selectedIdRef.current = shape.id;
+                });
+                console.log(t('auto.k0363'));
                 break;
+            }
             case 'del': {
-                // \u5220\u9664\u76ee\u6807\u5143\u7d20；\u82e5\u5c5e\u4e8e\u7ec4\u5408，\u5219\u6574\u7ec4\u4e00\u8d77\u5220
                 const delIds = new Set(getExpandedSelectionIds(newShapeProps.id));
                 if (delIds.size === 0) delIds.add(newShapeProps.id);
-                const delImageToUpdate = imagesRef.current.filter((img) => !delIds.has(img.id));
-                setImages(JSON.parse(JSON.stringify(delImageToUpdate)));
-                imagesRef.current = JSON.parse(JSON.stringify(delImageToUpdate));
-                history.push(delImageToUpdate);
+                const delImageToUpdate = (imagesRef.current || []).filter((img) => !delIds.has(img.id) || img.draggable === false);
+                const cloned = JSON.parse(JSON.stringify(delImageToUpdate));
+                setImages(cloned);
+                imagesRef.current = JSON.parse(JSON.stringify(cloned));
+                history.push(JSON.parse(JSON.stringify(cloned)));
                 setChart(imagesRef.current, selectedIdRef.current, null);
 
                 selectShapes([]);
@@ -2577,7 +2657,7 @@ function DesignerApp() {
                 settoolType(null);
                 return;
             }
-            const nextImages = imagesRef.current.filter((img) => !delIds.has(img.id));
+            const nextImages = imagesRef.current.filter((img) => !delIds.has(img.id) || img.draggable === false);
             setImages(JSON.parse(JSON.stringify(nextImages)));
             imagesRef.current = JSON.parse(JSON.stringify(nextImages));
             history.push(JSON.parse(JSON.stringify(imagesRef.current)));
@@ -2765,6 +2845,33 @@ function DesignerApp() {
         }
         settoolType(null);
     }
+    const applyLayerOrder = (direction) => {
+        if (!LAYER_DIRECTIONS.has(direction)) return;
+        syncKonvaPositionsToImagesRef();
+        let targetIds = [];
+        if (selectedIdsRef.current.length > 0) {
+            targetIds = [...selectedIdsRef.current];
+        } else if (selectedIdRef.current !== null && selectedIdRef.current !== undefined) {
+            const expanded = getExpandedSelectionIds(selectedIdRef.current);
+            targetIds = expanded.length > 0 ? expanded : [selectedIdRef.current];
+        }
+        if (targetIds.length === 0) {
+            settoolType(null);
+            return;
+        }
+        const currentImages = Array.isArray(imagesRef.current) ? imagesRef.current : [];
+        const { shapes: nextImages, changed } = reorderLayerShapes(currentImages, targetIds, direction);
+        if (!changed) {
+            settoolType(null);
+            return;
+        }
+        const cloned = JSON.parse(JSON.stringify(nextImages));
+        imagesRef.current = cloned;
+        setImages(cloned);
+        history.push(JSON.parse(JSON.stringify(cloned)));
+        setChart(imagesRef.current, selectedIdRef.current, null);
+        settoolType(null);
+    };
     // Comment translated to English.
     const handleToolChange = async (type) => {
         if (simulationEnabledRef.current) return;
@@ -2778,6 +2885,12 @@ function DesignerApp() {
             imagesRef.current = previous;
             onClickTap('handle');
             setChart(imagesRef.current, selectedIdRef.current, null);
+        } else if (LAYER_DIRECTIONS.has(type)) {
+            applyLayerOrder(type);
+        } else if (type === 'lock') {
+            lockSelectedShapes();
+        } else if (type === 'unlock') {
+            unlockSelectedShapes();
         } else {
             // Comment translated to English.
             if (selectedIdRef.current !== null || selectedIdsRef.current.length !== 0) {
@@ -2788,8 +2901,12 @@ function DesignerApp() {
                     } else {
                         handleMultiToolBack(type);
                     }
-                } else {
-                    settoolType(type);
+                } else if (type === 'copy' || type === 'del') {
+                    syncKonvaPositionsToImagesRef();
+                    const targetShape = (imagesRef.current || []).find((img) => img && img.id === selectedIdRef.current);
+                    if (targetShape && targetShape.draggable !== false) {
+                        handleToolBack(JSON.parse(JSON.stringify(targetShape)), type);
+                    }
                 }
             }
         }
@@ -2811,9 +2928,18 @@ function DesignerApp() {
             shapeMap[shape.id] = shape;
         });
         if (newjson && newjson.children && newjson.children[0] && Array.isArray(newjson.children[0].children)) {
+            newjson.children[0].children = newjson.children[0].children.filter((element) => (
+                element && element.attrs && (
+                    element.attrs.id === 'canvasBackground'
+                    || Boolean(shapeMap[element.attrs.id])
+                )
+            ));
             newjson.children[0].children.forEach(element => {// Comment translated to English.
                 if (element.attrs.id === 'canvasBackground') {
-                    if (backgroundImage && backgroundImage.indexOf('#') === -1) {
+                    if (isTechCanvasBackground(backgroundImage)) {
+                        element.attrs.fill = backgroundImage;
+                        delete element.attrs.fillPatternImage;
+                    } else if (backgroundImage && backgroundImage.indexOf('#') === -1) {
                         if (backgroundImage.indexOf('/public/') > 0) {
                             element.attrs.fillPatternImage = backgroundImage.split('/public/')[1];
                         } else {
@@ -3085,8 +3211,8 @@ function DesignerApp() {
                             copy: () => handleToolChange('copy'),
                             copyTextStyle: handleCopyTextStyle,
                             pasteTextStyle: handlePasteTextStyle,
-                            lock: () => handleToolChange('lock'),
-                            unlock: () => handleToolChange('unlock'),
+                            lock: lockSelectedShapes,
+                            unlock: unlockSelectedShapes,
                             delete: () => handleToolChange('del'),
                             group: groupSelectedShapes,
                             ungroup: ungroupSelectedShapes,
@@ -3109,6 +3235,13 @@ function DesignerApp() {
                             preflight: openPreflight,
                             dataHealth: openDataSourceHealth,
                             simulation: () => setSimulationOpen(true),
+                            batchBind: () => {
+                                const ids = Array.isArray(selectedIdsRef.current) && selectedIdsRef.current.length > 0
+                                    ? [...selectedIdsRef.current]
+                                    : (selectedIdRef.current ? [selectedIdRef.current] : null);
+                                batchBindScopeIdsRef.current = ids;
+                                setBatchBindOpen(true);
+                            },
                             replaceDevice: () => {
                                 const ids = Array.isArray(selectedIdsRef.current) && selectedIdsRef.current.length > 0
                                     ? [...selectedIdsRef.current]
@@ -3152,6 +3285,8 @@ function DesignerApp() {
                                 selectedShapes={selectedShapesForAttrPanel}
                                 onBatchHostBindingChange={handleBatchHostBindingChange}
                                 onBatchCommonAttributeChange={handleBatchCommonAttributeChange}
+                                cabinetBatchContext={{stageWidth: safeStageWidth, stageHeight: safeStageHeight, existingCabinetIds: cabinetBatchBindings(images)}}
+                                onCreateCabinets={handleCreateCabinets}
                                 onChange={(dragShape, clickEvnt) => {
                                     handleShapeChange(dragShape, clickEvnt);
                                 }} />}
@@ -3236,16 +3371,21 @@ function DesignerApp() {
                                         width={safeStageWidth}
                                         height={safeStageHeight} />
                                 )}
-                                {images.map((shape, index) => {
+                                {(() => {
+                                    const firstHtmlOverlayIndex = findFirstHtmlOverlayIndex(images);
+                                    return images.map((shape, index) => {
                                     const renderShape = renderImages[index] || shape;
                                     const isUnlocked = !simulationEnabled && shape.draggable !== false;
                                     const isPrimarySelected = isUnlocked && shape.id === selectedId && selectedIds.length === 0;
                                     const hasSelectionFrame = isUnlocked && (selectedIds.includes(shape.id) || marqueeHoverIds.includes(shape.id) || (shape.id === selectedId && selectedIds.length === 0));
                                     const isElementHover = hoverElementIds.includes(shape.id);
                                     const isAlignmentAnchor = alignmentAnchorIds.includes(shape.id);
+                                    const aboveHtmlOverlay = firstHtmlOverlayIndex >= 0 && index > firstHtmlOverlayIndex;
                                     return (<ConElement
                                         id={shape.id}
                                         key={shape.id}
+                                        layerIndex={index}
+                                        aboveHtmlOverlay={aboveHtmlOverlay}
                                         shapeProps={renderShape}
                                         isSimulationMode={simulationEnabled}
                                         onTextQuickEdit={quickTextEdit.open}
@@ -3325,24 +3465,27 @@ function DesignerApp() {
                                                 pendingDragFollowerIdsRef.current.delete(shape.id);
                                                 return;
                                             }
-                                            // \u591a\u9009\u62d6\u52a8：\u88ab\u62d6\u5143\u7d20\u7684 onChange \u4f18\u5148\u628a pendingPositions \u4e00\u6b21\u6027 commit，\u907f\u514d\u5355\u70b9 handleShapeChange \u628a\u6574\u7ec4\u5e26\u6b6a
-                                            if (multiDragRef.current.active && multiDragRef.current.draggedId === shape.id && multiDragRef.current.pendingPositions) {
-                                                commitMultiDragPositions(multiDragRef.current.pendingPositions);
+                                            if (multiDragRef.current.active && multiDragRef.current.draggedId === shape.id) {
+                                                const pending = multiDragRef.current.pendingPositions;
                                                 multiDragRef.current = {
                                                     active: false,
                                                     draggedId: null,
                                                     startPositions: {},
                                                     pendingPositions: null,
                                                 };
-                                                // \u88ab\u62d6\u5143\u7d20\u5df2 commit，\u5269\u4f59 follower \u4e0d\u9700\u8981\u518d\u4fdd\u7559\u8ffd\u8e2a
                                                 pendingDragFollowerIdsRef.current = new Set();
                                                 clearSnapGuides();
-                                                return;
+                                                if (pending) {
+                                                    commitMultiDragPositions(pending);
+                                                    return;
+                                                }
                                             }
+                                            clearSnapGuides();
                                             handleShapeChange(newShapeProps, shape.id);
                                         }} />
                                     );
-                                })}
+                                });
+                                })()}
                                 {/* \u78c1\u5438\u5f15\u5bfc\u7ebf：\u59cb\u7ec8\u6e32\u67d3，\u7531 ref imperative \u63a7\u5236 visible/points/\u6837\u5f0f，\u4e0d\u89e6\u53d1 React \u91cd\u6e32\u67d3 */}
                                 <Line
                                     ref={snapGuideVRef}
@@ -3448,9 +3591,13 @@ function DesignerApp() {
                         <div className="layui-layer-btn">
                             <Button type="primary" onClick={async () => {
                                 let savejson = await savePage('tpl');
+                                if (!savejson) return;
                                 let res = await httpsend.getDataLocal('saveTpl', { name: saveTplName, tplcon: savejson });
-                                if (res) {
-                                    message.success(t('auto.k0443')); setSavedStatus(savedStatus); dirtyRef.current = false;
+                                if (res && res.code === 100) {
+                                    message.success(t('auto.k0443'));
+                                } else {
+                                    message.error((res && res.msg) || t('auto.k0444'));
+                                    return;
                                 }
                                 setsaveTplName('');
                                 setshowsaveTplBox(0);
@@ -3503,7 +3650,7 @@ function DesignerApp() {
                             </div>
                             <div>
                                 <label>{t('auto.k0405')}</label>
-                                <Cascader options={savePagePidSel} onChange={(val) => setsavePagePid(val[val.length - 1])} changeOnSelect style={{ 'width': '167px' }} />
+                                <Cascader options={savePagePidSel} onChange={(val) => setsavePagePid(Array.isArray(val) && val.length ? val[val.length - 1] : undefined)} changeOnSelect style={{ 'width': '167px' }} />
                             </div>
                             <div>
                                 <label>{t('auto.k0406')}</label>
@@ -3549,8 +3696,8 @@ function DesignerApp() {
                                     PageTop: -1,
                                     PageTxt: savePageType === '3' ? savePageLink : savefilename,
                                 });
-                                if (res.code === 100) {
-                                    console.log(t('auto.k0413'))
+                                if (res && res.code === 100 && res.data) {
+                                    console.log(t('auto.k0413'));
                                     setStageDimensions({
                                         width: stageWidth,
                                         height: stageHeight,
@@ -3576,21 +3723,41 @@ function DesignerApp() {
                                     setHoverHighlightIds([]);
                                     setImages([]);
                                     setBackgroundImage(null);
-                                    setalarmCatch('1')
+                                    setalarmCatch('1');
                                     alarmCatchRef.current = '1';
                                     imagesRef.current = [];
-                                    setChart(JSON.parse(JSON.stringify(imagesRef.current)), null, null);
-                                    history = [];
-                                    if (savePageType === '1') {// Comment translated to English.
-                                        const pageJson = buildPageJson();
-                                        let fileres = await httpsend.getDataLocal('savePage', { name: savefilename, pagecon: JSON.stringify(pageJson) });
-                                        if (fileres.code === 100) {
-                                            message.success(t('auto.k0443')); setSavedStatus(savedStatus); dirtyRef.current = false;
+                                    setChart([], null, null);
+                                    history = [[]];
+                                    if (savePageType === '1') {
+                                        const cleanEmptyStage = JSON.stringify({
+                                            attrs: { width: safeStageWidth, height: safeStageHeight },
+                                            className: 'Stage',
+                                            children: [{
+                                                attrs: {},
+                                                className: 'Layer',
+                                                children: [{
+                                                    attrs: {
+                                                        x: 0,
+                                                        y: 0,
+                                                        width: safeStageWidth,
+                                                        height: safeStageHeight,
+                                                        fill: '#0b1420',
+                                                        id: 'canvasBackground',
+                                                        draggable: false,
+                                                        alarmCatch: '1',
+                                                    },
+                                                    className: 'Rect',
+                                                }],
+                                            }],
+                                        });
+                                        let fileres = await httpsend.getDataLocal('savePage', { name: savefilename, pagecon: JSON.stringify(cleanEmptyStage) });
+                                        if (fileres && fileres.code === 100) {
+                                            message.success(t('auto.k0443')); setSavedStatus(savedStatus); markPageLoaded();
                                         } else {
                                             message.error(t('auto.k0444'));
                                         }
                                     } else {
-                                        message.success(t('auto.k0443')); setSavedStatus(savedStatus); dirtyRef.current = false;
+                                        message.success(t('auto.k0443')); setSavedStatus(savedStatus); markPageLoaded();
                                     }
                                 } else {
                                     message.error(t('auto.k0445'));
@@ -3614,38 +3781,44 @@ function DesignerApp() {
                         </span>
                         <div className="layui-layer-btn">
                             <Button type="primary" onClick={async () => {
-                                let savejson = JSON.stringify(stagejson);
-                                // let savefilename = (new Date().getTime()).toString();
-                                // Comment translated to English.
-                                if (savePageId && savePageName) {
-                                    let params = {
-                                        id: savePageId
-                                    }
-                                    // if (savePageType === '1') params.PageTxt = savefilename;
-                                    let res = await httpsend.getData('ChangeDmpageKey', params);
-                                    if (res.code === 100) {
-                                        // Comment translated to English.
-                                        if (savePageType === '1') {
-                                            let res2 = await httpsend.getDataLocal('savePage', { name: savePageTxt, pagecon: savejson });
-                                            if (res2.code === 100) {
-                                                message.success(t('auto.k0443')); setSavedStatus(savedStatus); dirtyRef.current = false;
+                                let saveSucceeded = false;
+                                try {
+                                    const freshStageJson = buildPageJson() || stagejson;
+                                    let savejson = JSON.stringify(freshStageJson);
+                                    if (savePageId && savePageName) {
+                                        let params = {
+                                            id: savePageId,
+                                        };
+                                        let res = await httpsend.getData('ChangeDmpageKey', params);
+                                        if (res && res.code === 100) {
+                                            if (savePageType === '1') {
+                                                let res2 = await httpsend.getDataLocal('savePage', { name: savePageTxt, pagecon: savejson });
+                                                if (res2 && res2.code === 100) {
+                                                    message.success(t('auto.k0443')); setSavedStatus(savedStatus); dirtyRef.current = false;
+                                                    saveSucceeded = true;
+                                                } else {
+                                                    message.error(t('auto.k0444'));
+                                                }
                                             } else {
-                                                message.error(t('auto.k0444'));
+                                                message.success(t('auto.k0443')); setSavedStatus(savedStatus); dirtyRef.current = false;
+                                                saveSucceeded = true;
                                             }
                                         } else {
-                                            message.success(t('auto.k0443')); setSavedStatus(savedStatus); dirtyRef.current = false;
+                                            message.error(t('auto.k0445'));
                                         }
                                     } else {
-                                        message.error(t('auto.k0445'));
+                                        message.error(t('auto.k0446'));
                                     }
-                                } else {
-                                    message.error(t('auto.k0446'));
+                                } catch (error) {
+                                    message.error(t('auto.k0444'));
                                 }
-                                if (editModalOpen) {
-                                    newPage()
+                                if (saveSucceeded) {
+                                    if (editModalOpen) {
+                                        newPage();
+                                    }
+                                    setIsModalOpen(false);
+                                    seteditModalOpen(false);
                                 }
-                                setIsModalOpen(false);
-                                seteditModalOpen(false);
                             }}>{t('auto.k0202')}</Button>
                         </div>
                     </div>
@@ -3662,6 +3835,22 @@ function DesignerApp() {
                             }}>{t('auto.k0202')}</Button>
                         </div>
                     </div>
+                    <BatchBindDialog
+                        open={batchBindOpen}
+                        shapes={images}
+                        scopeIds={batchBindScopeIdsRef.current}
+                        sourceHost={globalDataSource.enabled ? globalDataSource.host : ''}
+                        onClose={() => {
+                            batchBindScopeIdsRef.current = null;
+                            setBatchBindOpen(false);
+                        }}
+                        onApply={(nextShapes) => {
+                            setImages(nextShapes);
+                            imagesRef.current = nextShapes;
+                            setChart(JSON.parse(JSON.stringify(nextShapes)), null, null);
+                            history.push(JSON.parse(JSON.stringify(nextShapes)));
+                        }}
+                    />
                     {/* Comment translated to English. */}
                     <div className="layui-layer" style={resetBox ? { 'display': 'block' } : { 'display': 'none' }}>
                         <div className="layui-layer-title">{t('auto.k0419')}</div>
@@ -3679,7 +3868,9 @@ function DesignerApp() {
                                             optionFilterProp="children"
                                             onChange={(val) => {
                                                 if (val) {
-                                                    el.newid = val
+                                                    el.newid = val;
+                                                } else {
+                                                    delete el.newid;
                                                 }
                                             }}
                                             onSearch={ondataDevOptionSearch}
@@ -3705,24 +3896,20 @@ function DesignerApp() {
                                     // F24 scope filter: limit replacement to the captured selection (if any),
                                     // otherwise apply across the whole canvas as before.
                                     const scopeIds = resetScopeIdsRef.current;
-                                    const inScope = (id) => !Array.isArray(scopeIds) || scopeIds.length === 0 || scopeIds.includes(id);
-                                    let newimags = [];
-                                    imagesRef.current.forEach(shapeProps => {
-                                        if (inScope(shapeProps.id) && shapeProps.moduleJson && shapeProps.moduleJson.attrs.dataKey) {
-                                            let dataKey = shapeProps.moduleJson.attrs.dataKey;
-                                            if (dataKey && dataKey.length === 1) {
-                                                dataKey.forEach((el) => {
-                                                    // Comment translated to English.
-                                                    let findpagedevindex = pagedevList.findIndex(v => String(v.value) === String(el.key || el.deveventskey))
-                                                    if (findpagedevindex !== -1 && pagedevList[findpagedevindex]['newid']) {
-                                                        if (el.key) el.key = pagedevList[findpagedevindex]['newid'];
-                                                        if (el.deveventskey) el.deveventskey = pagedevList[findpagedevindex]['newid'];
-                                                    }
-                                                })
-                                            }
-                                        }
-                                        newimags.push(shapeProps);
-                                    })
+                                    const replacements = pagedevList
+                                        .filter((item) => item && item.newid)
+                                        .map((item) => {
+                                            const matchedOpt = Array.isArray(item.children)
+                                                ? item.children.find((opt) => String(opt.value) === String(item.newid))
+                                                : null;
+                                            return {
+                                                oldId: item.value,
+                                                newId: item.newid,
+                                                newName: matchedOpt ? matchedOpt.label : '',
+                                            };
+                                        });
+                                    const replacedResult = replaceDeviceAcrossShapes(imagesRef.current, replacements, scopeIds);
+                                    const newimags = replacedResult.shapes;
 
                                     setImages(newimags);
                                     imagesRef.current = newimags;

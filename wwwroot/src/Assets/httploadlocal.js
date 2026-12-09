@@ -24,43 +24,44 @@ function hideLoading() {
   }
 }
 
-let tempConfig = {};
 http.interceptors.request.use(
   (config) => {
-    tempConfig = config;
-    tempConfig.url = decodeURI(encodeURI(tempConfig.url).replace('%E2%80%8B', ''));
+    if (config && typeof config.url === 'string') {
+      config.url = decodeURI(encodeURI(config.url).replace('%E2%80%8B', ''));
+    }
     return config;
   },
   (err) => {
-    if (tempConfig.headers && tempConfig.headers.showLoading !== false) {
+    const errConfig = err && err.config ? err.config : {};
+    if (errConfig.headers && errConfig.headers.showLoading !== false) {
       hideLoading();
     }
     message.error(t('http.requestTimeout'));
-    return Promise.resolve(err);
+    return Promise.reject(err);
   }
 );
 
 http.interceptors.response.use(
   (response) => {
-    if (response.config.headers.showLoading !== false) {
+    if (response.config && response.config.headers && response.config.headers.showLoading !== false) {
       hideLoading();
     }
-    if (response.data.code === 300) {
+    if (response.data && response.data.code === 300) {
       message.error(t('auth.sessionExpired'));
       return null;
     }
-    if (response.data.code === 100 || response.data.code === 400) {
+    if (response.data && (response.data.code === 100 || response.data.code === 400)) {
       return response.data;
     }
-    message.error(response.data.msg || t('http.requestFailed'));
+    message.error((response.data && response.data.msg) || t('http.requestFailed'));
     return null;
   },
   (error) => {
     hideLoading();
-    if (error.response && error.response.status) {
+    if (error && error.response && error.response.status) {
       return Promise.reject(error.response);
     }
-    return Promise.reject(error.response);
+    return Promise.reject(error || new Error(t('http.requestFailed')));
   }
 );
 

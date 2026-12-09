@@ -3,6 +3,9 @@ import { normalizeAlarmDetails, filterAlarmDetails } from './alarmDetails';
 export const normalizeAlarmListTools = value => ({
     quickFilter: Boolean(value && (value.quickFilter === true || value.quickFilter === '2')),
     severeFirst: Boolean(value && (value.severeFirst === true || value.severeFirst === '2')),
+    ...(value && (value.compactCard === true || value.compactCard === '2') ? { compactCard: true } : {}),
+    ...(value && (value.showCountBadge === true || value.showCountBadge === '2') ? { showCountBadge: true } : {}),
+    ...(value && typeof value.emptyNormalText === 'string' && value.emptyNormalText ? { emptyNormalText: value.emptyNormalText } : {}),
     ...(value && /^#[0-9a-f]{6}$/i.test(value.backgroundColor) ? { backgroundColor: value.backgroundColor } : {}),
 });
 

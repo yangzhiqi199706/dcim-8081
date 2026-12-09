@@ -1,5 +1,5 @@
 <IfModule mod_headers.c>
-  <FilesMatch "^(index\.html|service-worker\.js|precache-manifest\..+\.js)$">
+  <FilesMatch "^(index\.html|login\.html|runtime-endpoints\.js|service-worker\.js|precache-manifest\..+\.js)$">
     Header always set Cache-Control "no-cache, no-store, must-revalidate, max-age=0"
     Header always set Pragma "no-cache"
     Header always set Expires "0"

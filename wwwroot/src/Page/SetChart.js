@@ -1,6 +1,7 @@
 import * as echarts from "echarts";
 import { t } from '../i18n';
 import { selectDataSourceResponse } from '../Assets/dataSource';
+import { applyBarThresholdColors } from './dataEnhancements';
 // Comment translated to English.
 // import * as echarts from 'echarts/lib/echarts';
 // import { LineChart, BarChart, PieChart } from 'echarts/charts';
@@ -71,18 +72,47 @@ const buildAxisLabel = (color, show) => ({
     textStyle: { color }
 });
 
-const buildValueAxis = (chartInfo, axisName) => ({
-    axisLine: buildAxisLine(chartInfo[`${axisName}show`], chartInfo[`${axisName}axisLine`]),
-    axisTick: buildAxisTick(chartInfo.markColor),
-    axisLabel: buildAxisLabel(chartInfo[`${axisName}Color`], axisName === 'x' ? chartInfo.xTextShow === '2' : undefined),
-    splitLine: {
-        show: chartInfo.splitSwitch === '2',
-        lineStyle: {
-            color: chartInfo.splitColor
-        }
-    },
-    type: 'value'
-});
+const buildValueAxis = (chartInfo, axisName) => {
+    const parseBound = (raw) => {
+        if (raw === undefined || raw === null || String(raw).trim() === '') return undefined;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : undefined;
+    };
+    const minVal = parseBound(chartInfo.valueAxisMin);
+    const maxVal = parseBound(chartInfo.valueAxisMax);
+    return {
+        axisLine: buildAxisLine(chartInfo[`${axisName}show`], chartInfo[`${axisName}axisLine`]),
+        axisTick: buildAxisTick(chartInfo.markColor),
+        axisLabel: buildAxisLabel(chartInfo[`${axisName}Color`], axisName === 'x' ? chartInfo.xTextShow === '2' : undefined),
+        splitLine: {
+            show: chartInfo.splitSwitch === '2',
+            lineStyle: {
+                color: chartInfo.splitColor
+            }
+        },
+        ...(chartInfo.valueAxisScale ? { scale: true } : {}),
+        ...(minVal !== undefined ? { min: minVal } : {}),
+        ...(maxVal !== undefined ? { max: maxVal } : {}),
+        type: 'value'
+    };
+};
+
+const buildChartMarkLineOption = (chartInfo) => {
+    const list = Array.isArray(chartInfo && chartInfo.markLines) ? chartInfo.markLines : [];
+    const axisKey = chartInfo && chartInfo.barDirection === 'horizontal' ? 'xAxis' : 'yAxis';
+    const items = list.map((ml) => {
+        const val = Number(ml && ml.value);
+        if (!Number.isFinite(val)) return null;
+        return {
+            [axisKey]: val,
+            name: (ml && ml.label) || String(val),
+            lineStyle: { color: (ml && ml.color) || '#FF5C72', type: 'dashed', width: 1.5 },
+            label: { show: true, formatter: (ml && ml.label) ? `${ml.label}: ${val}` : String(val), color: (ml && ml.color) || '#FF5C72', fontSize: 11 },
+        };
+    }).filter(Boolean);
+    if (!items.length) return null;
+    return { silent: true, symbol: ['none', 'none'], data: items };
+};
 
 const buildCategoryAxis = (chartInfo, axisName, categories) => ({
     axisLine: buildAxisLine(chartInfo[`${axisName}show`], chartInfo[`${axisName}axisLine`]),
@@ -493,14 +523,30 @@ export const buildWaterBallOption = (chartInfo = {}) => {
                     }
                 ]
             },
+            ...(chartInfo.subtitleText ? [{
+                name: 'water-ball-subtitle',
+                type: 'text',
+                z: 5,
+                style: {
+                    text: String(chartInfo.subtitleText),
+                    x: cx,
+                    y: cy + Math.max(16, getPositiveNumber(chartInfo.dataFontSize, 24) * 0.9),
+                    fill: tokens.labelColor,
+                    opacity: 0.78,
+                    fontSize: Math.max(11, Math.round(getPositiveNumber(chartInfo.dataFontSize, 24) * 0.48)),
+                    fontFamily: chartInfo.dataFontFamily || chartInfo.fontFamily || 'Arial',
+                    textAlign: 'center',
+                    textVerticalAlign: 'middle'
+                }
+            }] : []),
             {
                 name: 'water-ball-label',
                 type: 'text',
                 z: 5,
                 style: {
-                    text: labelText,
+                    text: chartInfo.valueUnit ? `${getFirstWaterBallValue(chartInfo)}${chartInfo.valueUnit}` : labelText,
                     x: cx,
-                    y: cy,
+                    y: chartInfo.subtitleText ? cy - 6 : cy,
                     fill: tokens.labelColor,
                     fontSize: getPositiveNumber(chartInfo.dataFontSize, 24),
                     fontFamily: chartInfo.dataFontFamily || chartInfo.fontFamily || 'Arial',
@@ -522,7 +568,14 @@ const bindChartAutoResize = (chart, element) => {
     if (!chart || !element || chartResizeObserverMap.has(element)) return;
     const resizeChart = () => {
         try {
-            chart.resize();
+            const liveChart = echarts.getInstanceByDom(element);
+            if (liveChart && !liveChart.isDisposed()) {
+                liveChart.resize();
+            } else {
+                const entry = chartResizeObserverMap.get(element);
+                if (entry && typeof entry.disconnect === 'function') entry.disconnect();
+                chartResizeObserverMap.delete(element);
+            }
         } catch (e) {
             // Ignore resize races while the chart is being disposed.
         }
@@ -1140,7 +1193,7 @@ const buildBarMotionKeyframes = (mode, dataIndex) => {
 const buildBarFlowHighlight = (shape, isHorizontal, glowColor, dataIndex) => {
     const highlightSize = Math.max(12, (isHorizontal ? shape.width : shape.height) * 0.28);
     const startOffset = 0;
-    const endOffset = isHorizontal ? shape.width + highlightSize : -highlightSize;
+    const endOffset = isHorizontal ? shape.width + highlightSize : -(shape.height + highlightSize);
     const sweepShape = isHorizontal ? {
         x: shape.x - highlightSize,
         y: shape.y,
@@ -1185,8 +1238,8 @@ const buildBarFlowHighlight = (shape, isHorizontal, glowColor, dataIndex) => {
                 { percent: 1, x: endOffset, style: { opacity: 0 } }
             ] : [
                 { percent: 0, y: startOffset, style: { opacity: 0 } },
-                { percent: 0.18, y: shape.height * 0.72, style: { opacity: 0.76 } },
-                { percent: 0.82, y: shape.height * 0.15, style: { opacity: 0.76 } },
+                { percent: 0.18, y: -(shape.height * 0.15), style: { opacity: 0.76 } },
+                { percent: 0.82, y: -(shape.height * 0.72), style: { opacity: 0.76 } },
                 { percent: 1, y: endOffset, style: { opacity: 0 } }
             ]
         }
@@ -2326,7 +2379,7 @@ const getAlarmData = async (element, chartInfo, alarmDataList) => {
                 color: chartInfo.iconColor
             },
             orient: chartInfo.orient,
-            algin: chartInfo.algin
+            align: chartInfo.align || chartInfo.algin
         },
         series: data
     };
@@ -2422,7 +2475,7 @@ function echart(images, selectedId,alarmData, options = {}) {
                                 },
                                 detail: {
                                     valueAnimation: true,
-                                    formatter: '{value}',
+                                    formatter: chartInfo.valueUnit ? `{value}${chartInfo.valueUnit}` : '{value}',
                                     color: chartInfo.dataColor,
                                     fontSize: chartInfo.dataFontSize,
                                     offsetCenter: [0, '70%']
@@ -2430,7 +2483,7 @@ function echart(images, selectedId,alarmData, options = {}) {
                                 data: [
                                     {
                                         value: chartInfo.data,
-                                        name: chartInfo.titleSwitch === '2' ? chartInfo.title : ""
+                                        name: chartInfo.subtitleText || (chartInfo.titleSwitch === '2' ? chartInfo.title : "")
                                     }
                                 ]
                             }
@@ -2441,35 +2494,33 @@ function echart(images, selectedId,alarmData, options = {}) {
                     var lineChart = initChart(element);
                     bindChartAutoResize(lineChart, element);
                     let top = 20;
-                    let data = chartInfo.data;
+                    let data = Array.isArray(chartInfo.data)
+                        ? chartInfo.data.map((seriesItem) => (seriesItem && typeof seriesItem === 'object' ? { ...seriesItem } : seriesItem))
+                        : [];
                     let legenddata = [];
-                    if (data) {
-                        data.forEach(element => {
-                            legenddata.push(element.name)
+                    if (data.length > 0) {
+                        data.forEach(item => {
+                            if (item) legenddata.push(item.name);
                         });
                     }
                     if (chartInfo.titleSwitch === '2') top = 50;
                     if (chartInfo.iconSwitch === '2') top = 50;
-                    // Comment translated to English.
                     if (chartInfo.dataSwitch === '2') {
-                        if (data) {
-                            data.forEach(element => {
-                                element['label'] = {
-                                    show: true,
-                                    position: 'top',
-                                    color: chartInfo.dataColor,
-                                    fontSize: chartInfo.dataFontSize
-                                }
-                            });
-                        }
+                        data.forEach(item => {
+                            if (!item || typeof item !== 'object') return;
+                            item.label = {
+                                show: true,
+                                position: 'top',
+                                color: chartInfo.dataColor,
+                                fontSize: chartInfo.dataFontSize
+                            };
+                        });
                     }
-                    // Comment translated to English.
                     if (chartInfo.areaSwitch === '2') {
-                        if (data) {
-                            data.forEach(element => {
-                                element['areaStyle'] = {}
-                            });
-                        }
+                        data.forEach(item => {
+                            if (!item || typeof item !== 'object') return;
+                            item.areaStyle = {};
+                        });
                     }
                     var lineoption = {
                         grid: {
@@ -2597,6 +2648,15 @@ function echart(images, selectedId,alarmData, options = {}) {
                     if (chartInfo.titleSwitch === '2') top = 50;
                     if (chartInfo.iconSwitch === '2') top = 50;
                     // Comment translated to English.
+                    if (Array.isArray(chartInfo.barThresholds) && chartInfo.barThresholds.length > 0 && data) {
+                        data.forEach(ele => {
+                            ele.data = applyBarThresholdColors(ele.data, chartInfo.barThresholds);
+                        });
+                    }
+                    const barMarkLine = buildChartMarkLineOption(chartInfo);
+                    if (barMarkLine && data && data[0]) {
+                        data[0].markLine = barMarkLine;
+                    }
                     if (chartInfo.dataSwitch === '2') {
                         if (data) {
                             data.forEach(ele => {
@@ -2604,7 +2664,8 @@ function echart(images, selectedId,alarmData, options = {}) {
                                     show: true,
                                     position: getBarDataLabelPosition(chartInfo),
                                     color: chartInfo.dataColor,
-                                    fontSize: chartInfo.dataFontSize
+                                    fontSize: chartInfo.dataFontSize,
+                                    ...(chartInfo.valueUnit ? { formatter: `{c}${chartInfo.valueUnit}` } : {})
                                 }
                             })
                         }
@@ -2704,7 +2765,7 @@ function echart(images, selectedId,alarmData, options = {}) {
                                 color: chartInfo.iconColor
                             },
                             orient: chartInfo.orient,
-                            algin: chartInfo.algin
+                            align: chartInfo.align || chartInfo.algin
                         },
                         series: [
                             {
@@ -2718,7 +2779,7 @@ function echart(images, selectedId,alarmData, options = {}) {
                                 emphasis: {
                                     label: {
                                         show: chartInfo.dataSwitch === '2' ? true : false,
-                                        fontSize: chartInfo.datafontSize,
+                                        fontSize: chartInfo.dataFontSize || chartInfo.datafontSize,
                                         fontWeight: 'bold',
                                         color: chartInfo.dataColor
                                     }
@@ -2844,11 +2905,9 @@ function echart(images, selectedId,alarmData, options = {}) {
 }
 // Comment translated to English.
 function getImgIndex(images, element) {
-    if (images && element) {
-        return images.findIndex(v => 'Echart' + v.id === element.getAttribute('id'));
-    } else {
-        return null
+    if (Array.isArray(images) && element) {
+        return images.findIndex(v => v && 'Echart' + v.id === element.getAttribute('id'));
     }
-
+    return -1;
 }
 export default echart;

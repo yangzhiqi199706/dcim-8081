@@ -14,6 +14,17 @@ const shape = (overrides = {}) => ({
 });
 
 describe('validatePageElements', () => {
+    test('empty optional event selectors on static text are not required telemetry bindings', () => {
+        const text = shape({moduleJson: {attrs: {dataKey: [], moduleAttr: [{attrGroupContent: [{attrCode: 'eventKey', attrType: 'hardwareInputNew'}]}]},
+            children: [{className: 'Text', attrs: {text: 'Title'}}]}});
+        expect(validatePageElements([text])).toEqual([]);
+    });
+
+    test('alarm list bounds use its rendered child dimensions rather than stale wrapper dimensions', () => {
+        const alarm = shape({y: 808.5, width: 378, height: 330, moduleJson: {attrs: {}, children: [{className: 'alarmList', attrs: {width: 420, height: 200}}]}});
+        expect(validatePageElements([alarm], {stageWidth: 1920, stageHeight: 1080})).toEqual([]);
+        expect(validatePageElements([{...alarm, y: 1000}], {stageWidth: 1920, stageHeight: 1080}).map(f => f.code)).toEqual(['out-of-bounds']);
+    });
     test('reports duplicate ids before geometry findings', () => {
         const findings = validatePageElements([
             shape({ id: 'meter', x: 1900, width: 80 }),

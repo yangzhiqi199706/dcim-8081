@@ -1,5 +1,19 @@
 import WetHtml2 from './WetHtml2';
 import TextBox from './TextBox';
+import RegulatorControl from './RegulatorControl';
+import CabinetAssetsControl from './CabinetAssetsControl';
+import DoorAttendanceControl from './DoorAttendanceControl';
+import DoorStatusCardControl from './DoorStatusCardControl';
+import DoorRemoteControlWidget from './DoorRemoteControlWidget';
+import DoorStatsChartControl from './DoorStatsChartControl';
+import PageCarouselControl from './PageCarouselControl';
+import AssetCapacityChart from './AssetCapacityChart';
+import AssetCapacityOverview from './AssetCapacityOverview';
+import IndustrialWidgetView, { EnhancedRectView, FormattedDataTextView, StatusBadgeView } from './IndustrialWidgetRenderer';
+import { hasEnhancedRectStyle, isIndustrialWidgetClass } from './industrialWidgets';
+import { hasCustomUnitStyle } from './dataEnhancements';
+import { normalizeAlarmListTools } from './alarmListQuery';
+import { resizeCabinetAssetsShape } from './cabinetAssets';
 import useTextQuickEditGestures from './useTextQuickEditGestures';
 import { isTextBoxShape, resizeTextBox } from './textBoxModel';
 import React, { useRef, useState, useEffect, Fragment } from 'react';
@@ -12,17 +26,17 @@ import { t } from '../i18n';
 import { normalizeImageAssetSrc } from '../Assets/imageSource';
 // import httpsend from '../Assets/httpsend';
 // import * as echarts from "echarts";
-const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmentAnchor, isHoverHighlighted, isElementHover, onHoverEnter, onHoverLeave, onSelect, onChange, onDragStart: onDragStartProp, onDragMove, toolType, onToolBack, isSimulationMode = false, onTextQuickEdit, inlineEditor }) => {
+const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, isSelected, showSelectionFrame, isAlignmentAnchor, isHoverHighlighted, isElementHover, onHoverEnter, onHoverLeave, onSelect, onChange, onDragStart: onDragStartProp, onDragMove, isSimulationMode = false, onTextQuickEdit, inlineEditor }) => {
 
     const isFirefox = typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent || '');
+    const htmlZIndex = 10 + Number(layerIndex || 0);
+    const htmlOverlayDivProps = { style: { pointerEvents: 'none', zIndex: htmlZIndex } };
     
-    if (!shapeProps.moduleJson) {
-        return false
-    }
-    const moduleChildren = Array.isArray(shapeProps.moduleJson.children) ? shapeProps.moduleJson.children : [];
+    const hasModuleJson = Boolean(shapeProps && shapeProps.moduleJson);
+    const moduleChildren = hasModuleJson && Array.isArray(shapeProps.moduleJson.children) ? shapeProps.moduleJson.children : [];
     const firstModuleChild = moduleChildren.length > 0 ? moduleChildren[0] : null;
-    const canEdit = shapeProps.draggable !== false && !isSimulationMode;
-    const quickEditGestures = useTextQuickEditGestures(shapeProps, canEdit, (shapeId, action) => {
+    const canEdit = Boolean(shapeProps) && shapeProps.draggable !== false && !isSimulationMode;
+    const quickEditGestures = useTextQuickEditGestures(shapeProps || {}, canEdit, (shapeId, action) => {
         if (!onTextQuickEdit) return;
         const text = groupRef.current && groupRef.current.findOne && groupRef.current.findOne('Text');
         if (text) onTextQuickEdit(shapeId, action, { width: text.width(), height: text.height() });
@@ -30,7 +44,7 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
     });
     const imageSource = (firstModuleChild && (firstModuleChild.className === 'Image' || firstModuleChild.className === 'videoSwiper') && firstModuleChild.attrs)
         ? firstModuleChild.attrs.image
-        : shapeProps.src;
+        : (shapeProps && shapeProps.src);
     const [imgurl] = useImage(
         normalizeImageAssetSrc(imageSource)
     );
@@ -38,7 +52,6 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
     const transformRef = useRef();
     const hoverTransformRef = useRef();
     const elementHoverTransformRef = useRef();
-    const [newshapeProps, setnewshapeProps] = useState(null);
     const textBoxTransformRef = useRef(null);
     const [textBoxTransform, setTextBoxTransform] = useState(null);
     const [hoverPulseTick, setHoverPulseTick] = useState(0);
@@ -96,12 +109,19 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
         const height = attrs.height !== undefined ? toPositiveNumber(attrs.height, 1) : undefined;
         const wrap = attrs.wrap || 'word';
         const align = attrs.align || 'left';
+        const verticalAlign = attrs.verticalAlign || 'top';
+        const fontStyleStr = String(attrs.fontStyle || 'normal');
+        const fontWeight = /bold/i.test(fontStyleStr) ? 'bold' : 'normal';
+        const fontStyle = /italic/i.test(fontStyleStr) ? 'italic' : 'normal';
 
         const textStyle = {
             fontFamily: attrs.fontFamily || 'Arial',
             fontSize: fontSize + 'px',
-            fontStyle: attrs.fontStyle || 'normal',
+            fontWeight,
+            fontStyle,
             lineHeight: lineHeight,
+            letterSpacing: attrs.letterSpacing ? `${attrs.letterSpacing}px` : undefined,
+            textDecoration: attrs.textDecoration || undefined,
             textAlign: align === 'justify' ? 'justify' : align,
             color: attrs.fill || '#000',
             whiteSpace: wrap === 'none' ? 'pre' : 'pre-wrap',
@@ -111,6 +131,9 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
             boxSizing: 'border-box',
             width: width ? (width + 'px') : 'auto',
             height: height ? (height + 'px') : 'auto',
+            display: height ? 'flex' : 'block',
+            flexDirection: 'column',
+            justifyContent: { top: 'flex-start', middle: 'center', bottom: 'flex-end' }[verticalAlign] || 'flex-start',
             opacity: attrs.opacity !== undefined ? attrs.opacity : 1,
         };
 
@@ -126,9 +149,9 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                 skewX: Number.isFinite(Number(attrs.skewX)) ? Number(attrs.skewX) : 0,
                 skewY: Number.isFinite(Number(attrs.skewY)) ? Number(attrs.skewY) : 0,
             }}
-            divProps={{ style: { pointerEvents: "none" } }}
+            divProps={htmlOverlayDivProps}
         >
-            <div style={textStyle}>{textValue}</div>
+            <div style={textStyle}><span>{textValue}</span></div>
         </Html>;
     };
 
@@ -136,7 +159,6 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
         if ((isSelected || showSelectionFrame) && transformRef.current) {
             transformRef.current.nodes([groupRef.current]);
             transformRef.current.getLayer().batchDraw();
-            setnewshapeProps(shapeProps);
         }
     }, [isSelected, showSelectionFrame, shapeProps]);
 
@@ -165,7 +187,6 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
             x: e.target.x(),
             y: e.target.y(),
         });
-        setnewshapeProps(shapeProps);
     };
 
     const handleTextBoxTransform = () => {
@@ -208,10 +229,10 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
             skewY: skewY
         }
         newshapeProps = resizeTextBox(newshapeProps);
+        newshapeProps = resizeCabinetAssetsShape(newshapeProps);
         group.scaleX(newshapeProps.scaleX);
         group.scaleY(newshapeProps.scaleY);
         onChange(newshapeProps);
-        setnewshapeProps(newshapeProps);
         textBoxTransformRef.current = null;
         setTextBoxTransform(null);
     }
@@ -231,29 +252,16 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
         return [rotation, node.x() + dx, node.y() + dy]
     }
 
-    const handleToolChange = (toolType) => {
-        if (toolType !== null && isSelected && canEdit) {
-            const node = groupRef.current;
-            switch (toolType) {
-                case 'copy': onToolBack(newshapeProps, 'copy'); break;
-                case 'del': onToolBack(newshapeProps, 'del'); break;
-                case 'lock': onToolBack({ ...newshapeProps, draggable: false }, 'lock'); break;
-                case 'unlock': onToolBack({ ...newshapeProps, draggable: true }, 'unlock'); break;
-                case 'up': onToolBack('', 'up'); node.moveUp(); break;
-                case 'down': onToolBack('', 'down'); node.moveDown(); break
-                case 'top': onToolBack('', 'top'); node.moveToTop(); break;
-                case 'bottom': onToolBack('', 'bottom'); node.moveToBottom(); node.moveUp(); break;
-                default: break;
-            }
-        }
-    }
-
     // const debounceHandleInfo = debounce((newBox) => {
     //     if (transformRef.current) {
     //         transformRef.current.forceUpdate();
     //         handeleGroupTransformEnd(newBox)
     //     }
     // }, 100)
+
+    if (!hasModuleJson) {
+        return false;
+    }
 
     return (
         <Fragment>
@@ -266,7 +274,6 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                 onMouseLeave={() => { if (onHoverLeave) onHoverLeave(shapeProps); }}
                 onClick={event => { if (!quickEditGestures.consumeClick(event)) onSelect(event); }}
                 onTap={onSelect}
-                handleTool={isSelected && canEdit && handleToolChange(toolType)}
                 {...shapeProps}
                 draggable={canEdit && !inlineEditor}
                 ref={groupRef}
@@ -282,6 +289,25 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                     if (Ele === 'Image' || Ele === 'videoSwiper') {
                         // console.log(imgurl);
                         if (imgurl) {
+                            if (aboveHtmlOverlay && imgurl && imgurl.src) {
+                                return <Fragment key={i}>
+                                    <Html divProps={htmlOverlayDivProps}>
+                                        <img
+                                            src={imgurl.src}
+                                            width={img.attrs.width}
+                                            height={img.attrs.height}
+                                            style={{
+                                                display: 'block',
+                                                width: img.attrs.width,
+                                                height: img.attrs.height,
+                                                opacity: img.attrs.opacity !== undefined ? img.attrs.opacity : 1,
+                                            }}
+                                            alt=""
+                                        />
+                                    </Html>
+                                    <Rect width={img.attrs.width} height={img.attrs.height} opacity={0} />
+                                </Fragment>;
+                            }
                             return <Image
                                 key={i}
                                 {...img.attrs}
@@ -290,7 +316,7 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                         } else {
                             
                             return <Fragment key={i}>
-                                <Html divProps={{ style: { pointerEvents: "none" } }}>
+                                <Html divProps={htmlOverlayDivProps}>
                                     <img src="Images/icon/error.png" width={img.attrs.width} height={img.attrs.height} alt=""/>
                                 </Html>
                                 <Rect width={img.attrs.width} height={img.attrs.height} />
@@ -299,7 +325,7 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                     } else if (Ele === 'Echart') {
                         let htmlId = 'Echart' + id;
                         return <Fragment key={i}>
-                            <Html divProps={{ style: { pointerEvents: "none" } }}>
+                            <Html divProps={htmlOverlayDivProps}>
                                 <div className="chart" id={htmlId} style={{ width: img.attrs.width, height: img.attrs.height }}></div>
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
@@ -307,14 +333,14 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                     } else if (Ele === 'wetHtml') {
                         if (img.attrs.hoverOnly) {
                             return <Fragment key={i}>
-                                <Html divProps={{ style: { pointerEvents: "none", zIndex: isElementHover ? 20 : 10 } }}>
+                                <Html divProps={{ style: { pointerEvents: "none", zIndex: isElementHover ? 500 : htmlZIndex } }}>
                                     <WetHtml2 attrs={img.attrs} hovered={!!isElementHover} />
                                 </Html>
                                 <Rect width={img.attrs.width} height={img.attrs.height} />
                             </Fragment>;
                         }
                         return <Fragment key={i}>
-                            <Html divProps={{ style: { pointerEvents: "none" } }}>
+                            <Html divProps={htmlOverlayDivProps}>
                                 <div className="numstatus">
                                     <div>{img.attrs.text}</div>
                                     <span>23.3</span>
@@ -326,27 +352,37 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
                     } else if (Ele === 'leakWater') {
-                        let alarmPos=0;
-                        let ropeAlarmRange=1;
-                        let realarmPos=0;
-                        let ropeAlarmRangeTxt ='';
-                        
-                        if(img.attrs.data>=img.attrs.ropeStart && img.attrs.data<=img.attrs.ropeEnd){
-                            let totalW = parseFloat(img.attrs.ropeEnd)-parseFloat(img.attrs.ropeStart);
-                            let zuW = parseFloat(img.attrs.width);
-                            let newData = parseFloat(img.attrs.data)-parseFloat(img.attrs.ropeStart);
-                            let calcW = zuW/totalW 
-                            ropeAlarmRange=calcW*img.attrs.ropeAlarmRange;
-                            alarmPos = (newData/totalW)*totalW*ropeAlarmRange - ropeAlarmRange/2;
+                        let alarmPos = 0;
+                        let ropeAlarmRange = 1;
+                        let realarmPos = 0;
+                        let ropeAlarmRangeTxt = '';
+                        const dataNum = Number(img.attrs.data);
+                        const startNum = Number(img.attrs.ropeStart);
+                        const endNum = Number(img.attrs.ropeEnd);
+                        const rangeNum = Number(img.attrs.ropeAlarmRange);
+                        const totalW = endNum - startNum;
+                        const zuW = parseFloat(img.attrs.width);
+                        if (
+                            Number.isFinite(dataNum)
+                            && Number.isFinite(startNum)
+                            && Number.isFinite(endNum)
+                            && Number.isFinite(zuW)
+                            && totalW > 0
+                            && dataNum >= startNum
+                            && dataNum <= endNum
+                        ) {
+                            const newData = dataNum - startNum;
+                            const calcW = zuW / totalW;
+                            ropeAlarmRange = calcW * (Number.isFinite(rangeNum) ? rangeNum : 1);
+                            alarmPos = newData * calcW - ropeAlarmRange / 2;
                             realarmPos = zuW - alarmPos;
-                            let ropeAlarmRangeS = Number(Number(img.attrs.data) - Number(img.attrs.ropeAlarmRange)/2).toFixed(2).toString();
-                            let ropeAlarmRangeE = Number(Number(img.attrs.data) + Number(img.attrs.ropeAlarmRange)/2).toFixed(2).toString();
-                            ropeAlarmRangeTxt = ropeAlarmRangeS +'-'+ ropeAlarmRangeE;
-                            // console.log(ropeAlarmRange)
-                            // console.log(alarmPos)
+                            const safeRange = Number.isFinite(rangeNum) ? rangeNum : 0;
+                            const ropeAlarmRangeS = Number(dataNum - safeRange / 2).toFixed(2).toString();
+                            const ropeAlarmRangeE = Number(dataNum + safeRange / 2).toFixed(2).toString();
+                            ropeAlarmRangeTxt = ropeAlarmRangeS + '-' + ropeAlarmRangeE;
                         }
                         return <Fragment key={i}>
-                            <Html divProps={{ style: { pointerEvents: "none" } }}>
+                            <Html divProps={htmlOverlayDivProps}>
                                 <div className="rope" style={{ width: img.attrs.width, height: img.attrs.height }}>
                                     
                                     {img.attrs.ropeDirection === '2' && <div className="ropeRed ropeRev" style={{ width: ropeAlarmRange,right:alarmPos}}>
@@ -441,9 +477,81 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                             </Html>
                             <Rect width={img.attrs.width+400} height={img.attrs.height+160} />
                         </Fragment>
+                    } else if (Ele === 'assetCapacityChart') {
+                        const ChartWidget = img.attrs.kind === 'overview' ? AssetCapacityOverview : AssetCapacityChart;
+                        return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <ChartWidget designMode kind={img.attrs.kind} config={shapeProps.moduleJson.attrs.assetCapacityChart}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'doorAttendance') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <DoorAttendanceControl designMode config={shapeProps.moduleJson.attrs.doorAttendance}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'doorStatusCard') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <DoorStatusCardControl designMode config={shapeProps.moduleJson.attrs.doorStatusCard}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'doorRemoteControl') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <DoorRemoteControlWidget designMode config={shapeProps.moduleJson.attrs.doorRemoteControl}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'doorStatsChart') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <DoorStatsChartControl designMode config={shapeProps.moduleJson.attrs.doorStatsChart}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'pageCarousel') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <PageCarouselControl designMode config={shapeProps.moduleJson.attrs.pageCarousel}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'cabinetAssets') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <CabinetAssetsControl designMode config={shapeProps.moduleJson.attrs.cabinetAssets}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (isIndustrialWidgetClass(Ele)) {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <IndustrialWidgetView className={Ele} shapeProps={shapeProps} childAttrs={img.attrs} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'setpointRegulator') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <RegulatorControl designMode kind={img.attrs.kind} config={shapeProps.moduleJson.attrs.regulator}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
                     } else if (Ele === 'paoHtml') {
                         return <Fragment key={i}>
-                            <Html divProps={{ style: { pointerEvents: "none" } }}>
+                            <Html divProps={htmlOverlayDivProps}>
                                 <div className="tipstxt" style={{ width: img.attrs.width, height: img.attrs.height }}>{img.attrs.text}</div>
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
@@ -451,14 +559,14 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                     } else if (Ele === 'pueHtml') {
                         let chartId = 'Echart' + id;
                         return <Fragment key={i}>
-                            <Html divProps={{ style: { pointerEvents: "none" } }}>
+                            <Html divProps={htmlOverlayDivProps}>
                                 <div className="chart" id={chartId} style={{ width: img.attrs.width, height: img.attrs.height }}></div>
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
                     } else if (Ele === 'paraHtml') {
                         return <Fragment key={i}>
-                            <Html divProps={{ style: { pointerEvents: "none" } }}>
+                            <Html divProps={htmlOverlayDivProps}>
                                 <div className="param-status" style={{ width: img.attrs.width, height: img.attrs.height, opacity: img.attrs.opacity, backgroundColor: img.attrs.background }}>
                                     <div className="param-statustitle" style={{ fontSize: img.attrs.tabSize, color: img.attrs.tabColor }}>
                                         {img.attrs.dataSwitch === '2' && <div className={divTab === 0 ? "param-statustitle-check" : ""} onClick={() => setdivTab(0)} style={{ borderColor: img.attrs.tabshadowColor, boxShadow: "0 0 8px 5px " + img.attrs.tabshadowColor + " inset" }}><label>{t('preview.parameter')}</label></div>}
@@ -529,27 +637,55 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
                     } else if (Ele === 'alarmList') {
+                        const alarmTools = normalizeAlarmListTools(shapeProps.moduleJson.attrs && shapeProps.moduleJson.attrs.alarmListTools);
+                        const sampleRows = Array.isArray(img.attrs.data) ? img.attrs.data : [];
                         return <Fragment key={i}>
-                            <Html divProps={{ style: { pointerEvents: "none" } }}>
-                                <div className="alarmList" style={{ width: img.attrs.width, height: img.attrs.height, backgroundColor: 'transparent' }}>
-                                    <table>
-                                        <thead style={{ fontSize: img.attrs.theadSize, color: img.attrs.theadColor, lineHeight: img.attrs.theadlineHeight ,backgroundColor: img.attrs.theadbgColor}}>
-                                            <tr style={{ backgroundImage: img.attrs.theadbgColor ? 'none' : undefined }}>
-                                                <th>{t('preview.alarmEvent')}</th>
-                                                <th>{t('preview.alarmLevel')}</th>
-                                                <th>{t('preview.alarmTime')}</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody style={{ fontSize: img.attrs.tbodySize, lineHeight: img.attrs.lineHeight }}>
-                                            {img.attrs.data && img.attrs.data.map((val, n) => {
-                                                return <tr key={i + n + 0} className={val.colorName}>
-                                                    <td>{val.AlarmName}</td>
-                                                    <td>{val.LevelName}</td>
-                                                    <td>{val.AlarmTime}</td>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <div className={'alarmList' + (alarmTools.compactCard ? ' alarm-list-compact' : '')} style={{ width: img.attrs.width, height: img.attrs.height, backgroundColor: 'transparent' }}>
+                                    {alarmTools.showCountBadge && (
+                                        <span className={'alarm-list-count-badge ' + (sampleRows.length > 0 ? 'is-alert' : 'is-normal')}>
+                                            {sampleRows.length > 0
+                                                ? t('alarmListTools.badgeCount').replace('{count}', String(sampleRows.length))
+                                                : t('alarmListTools.badgeNormal')}
+                                        </span>
+                                    )}
+                                    {alarmTools.compactCard ? (
+                                        <div className="alarm-list-compact-list" style={{ fontSize: img.attrs.tbodySize || 12 }}>
+                                            {sampleRows.length > 0 ? sampleRows.slice(0, 4).map((val, n) => (
+                                                <div key={i + n} className={'alarm-list-compact-item ' + (val.colorName || '')}>
+                                                    <span className="alarm-list-compact-name">{val.AlarmName}</span>
+                                                    <span className="alarm-list-compact-meta">
+                                                        {val.LevelName && <span className="alarm-list-compact-level">{val.LevelName}</span>}
+                                                        {val.AlarmTime && <span>{String(val.AlarmTime).slice(-8)}</span>}
+                                                    </span>
+                                                </div>
+                                            )) : (
+                                                <div className="alarm-list-normal-empty">
+                                                    <span className="alarm-list-normal-dot" />
+                                                    <span>{alarmTools.emptyNormalText || t('alarmListTools.emptyNormalDefault')}</span>
+                                                </div>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <table>
+                                            <thead style={{ fontSize: img.attrs.theadSize, color: img.attrs.theadColor, lineHeight: img.attrs.theadlineHeight ,backgroundColor: img.attrs.theadbgColor}}>
+                                                <tr style={{ backgroundImage: img.attrs.theadbgColor ? 'none' : undefined }}>
+                                                    <th>{t('preview.alarmEvent')}</th>
+                                                    <th>{t('preview.alarmLevel')}</th>
+                                                    <th>{t('preview.alarmTime')}</th>
                                                 </tr>
-                                            })}
-                                        </tbody>
-                                    </table>
+                                            </thead>
+                                            <tbody style={{ fontSize: img.attrs.tbodySize, lineHeight: img.attrs.lineHeight }}>
+                                                {sampleRows.map((val, n) => {
+                                                    return <tr key={i + n + 0} className={val.colorName}>
+                                                        <td>{val.AlarmName}</td>
+                                                        <td>{val.LevelName}</td>
+                                                        <td>{val.AlarmTime}</td>
+                                                    </tr>
+                                                })}
+                                            </tbody>
+                                        </table>
+                                    )}
                                 </div>
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
@@ -569,12 +705,63 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                                 default: break;
                             }
                         }
+                        if (Ele === 'Text' && img.attrs.name === 'complexTextValue' && shapeProps.moduleJson.attrs && shapeProps.moduleJson.attrs.statusBadge && shapeProps.moduleJson.attrs.statusBadge.enabled) {
+                            const badgeW = nextAttrs.width || shapeProps.width || 120;
+                            const badgeH = nextAttrs.height || shapeProps.height || 32;
+                            return <Fragment key={i}>
+                                <Html divProps={htmlOverlayDivProps}>
+                                    <StatusBadgeView textAttrs={nextAttrs} statusStyle={shapeProps.moduleJson.attrs.statusBadge} width={badgeW} height={badgeH} />
+                                </Html>
+                                <Rect width={badgeW} height={badgeH} />
+                            </Fragment>;
+                        }
+                        if (Ele === 'Rect' && img.attrs.name === 'myShape' && shapeProps.moduleJson.attrs && hasEnhancedRectStyle(shapeProps.moduleJson.attrs.rectStyle)) {
+                            return <Fragment key={i}>
+                                <Html divProps={htmlOverlayDivProps}>
+                                    <EnhancedRectView rectAttrs={nextAttrs} rectStyle={shapeProps.moduleJson.attrs.rectStyle} />
+                                </Html>
+                                <Rect width={nextAttrs.width} height={nextAttrs.height} />
+                            </Fragment>;
+                        }
+                        if (Ele === 'Text' && isTextBoxShape(shapeProps) && !inlineEditor && shapeProps.moduleJson.attrs && hasCustomUnitStyle(shapeProps.moduleJson.attrs.dataFormat)) {
+                            const activeShape = textBoxTransform || shapeProps;
+                            return <Fragment key={i}>
+                                <Html divProps={htmlOverlayDivProps}>
+                                    <FormattedDataTextView shape={activeShape} textAttrs={nextAttrs} dataFormat={shapeProps.moduleJson.attrs.dataFormat} />
+                                </Html>
+                                <Rect width={nextAttrs.width || activeShape.width || 120} height={nextAttrs.height || activeShape.height || 38} />
+                            </Fragment>;
+                        }
                         if (Ele === 'Text' && isTextBoxShape(shapeProps) && shapeProps.moduleJson.attrs && shapeProps.moduleJson.attrs.textBox) {
-                            return <TextBox key={i} shape={textBoxTransform || shapeProps} attrs={nextAttrs} isFirefox={isFirefox} isEditing={!!inlineEditor} />;
+                            return <TextBox key={i} shape={textBoxTransform || shapeProps} attrs={nextAttrs} isFirefox={isFirefox} isEditing={!!inlineEditor} renderAsHtmlOverlay={aboveHtmlOverlay} htmlZIndex={htmlZIndex} />;
                         }
                         if (inlineEditor && Ele === 'Text' && isTextBoxShape(shapeProps)) return null;
-                        if (isFirefox && (Ele === 'Text' || Ele === 'TextPath')) {
-                            return renderFirefoxTextFallback(nextAttrs, i, nextAttrs.text);
+                        if ((isFirefox || aboveHtmlOverlay) && (Ele === 'Text' || Ele === 'TextPath')) {
+                            return <Fragment key={i}>
+                                {renderFirefoxTextFallback(nextAttrs, `${i}-html`, nextAttrs.text)}
+                                <Ele {...nextAttrs} opacity={0} />
+                            </Fragment>;
+                        }
+                        if (aboveHtmlOverlay && Ele === 'Rect') {
+                            const rectW = toPositiveNumber(nextAttrs.width, 100);
+                            const rectH = toPositiveNumber(nextAttrs.height, 60);
+                            const sw = toNonNegativeNumber(nextAttrs.strokeWidth, 0);
+                            return <Fragment key={i}>
+                                <Html divProps={htmlOverlayDivProps}>
+                                    <div style={{
+                                        width: rectW,
+                                        height: rectH,
+                                        boxSizing: 'border-box',
+                                        backgroundColor: nextAttrs.fill || 'transparent',
+                                        border: sw > 0 && nextAttrs.stroke ? `${sw}px solid ${nextAttrs.stroke}` : 'none',
+                                        borderRadius: Array.isArray(nextAttrs.cornerRadius)
+                                            ? nextAttrs.cornerRadius.map((r) => `${r}px`).join(' ')
+                                            : (nextAttrs.cornerRadius ? `${nextAttrs.cornerRadius}px` : 0),
+                                        opacity: nextAttrs.opacity !== undefined ? nextAttrs.opacity : 1,
+                                    }} />
+                                </Html>
+                                <Rect width={rectW} height={rectH} opacity={0} />
+                            </Fragment>;
                         }
                         return <Ele
                             key={i}
@@ -584,7 +771,7 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
 
                 })}
                 {inlineEditor && <Html groupProps={{ x: firstModuleChild.attrs.x || 0, y: firstModuleChild.attrs.y || 0,
-                    rotation: firstModuleChild.attrs.rotation || 0 }} divProps={{ style: { pointerEvents: 'auto', zIndex: 20 } }}>
+                    rotation: firstModuleChild.attrs.rotation || 0 }} divProps={{ style: { pointerEvents: 'auto', zIndex: Math.max(1000, htmlZIndex + 10) } }}>
                     {inlineEditor}
                 </Html>}
             </Group>
@@ -610,7 +797,7 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                     listening={false}
                 />
             )}
-            {(isSelected && shapeProps.draggable) && (
+            {(isSelected && shapeProps.draggable !== false) && (
                 <Transformer
                     ref={transformRef}
                     flipEnabled={false}
@@ -623,7 +810,7 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                     }}
                 />
             )}
-            {(!isSelected && showSelectionFrame && shapeProps.draggable) && (
+            {(!isSelected && showSelectionFrame && shapeProps.draggable !== false) && (
                 <Transformer
                     ref={transformRef}
                     borderStroke={isAlignmentAnchor ? "#9254de" : "#52c41a"}
@@ -635,7 +822,7 @@ const ConElement = ({ shapeProps, id, isSelected, showSelectionFrame, isAlignmen
                     flipEnabled={false}
                 />
             )}
-            {(isSelected && !shapeProps.draggable) && (
+            {(isSelected && shapeProps.draggable === false) && (
                 <Transformer
                     borderStroke='#CCC'
                     borderStrokeWidth={5}

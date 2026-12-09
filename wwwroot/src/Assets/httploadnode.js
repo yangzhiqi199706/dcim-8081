@@ -12,4 +12,21 @@ const http = createHttpClient({
   withProgress: false,
 });
 
+http.interceptors.request.use((config) => {
+  try {
+    const token = typeof window !== 'undefined' && window.localStorage
+      ? (window.localStorage.getItem('wl') || '').trim()
+      : '';
+    if (token) {
+      config.headers = config.headers || {};
+      if (!config.headers.Authorization) {
+        config.headers.Authorization = `Bearer ${token}`;
+      }
+    }
+  } catch (error) {
+    // Ignore storage access errors in restricted contexts.
+  }
+  return config;
+});
+
 export default http;

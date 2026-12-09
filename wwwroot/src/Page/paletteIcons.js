@@ -26,7 +26,26 @@ export const getPaletteIcon = item => {
     if (child.className === 'Echart') {
         if (attrs.cat === 'bar') icon = attrs.barDirection === 'horizontal' ? 'bar-horizontal' : attrs.sortEnable === '2' ? 'bar-sort' : 'bar';
         else icon = ({ gauge: 'gauge', line: 'line', pie: 'pie', huan: 'ring', waterBall: 'water-ball', alarmpie: 'alarm-statistics' })[attrs.cat] || 'bar';
-    } else if (attrs.name === 'wetHtml') icon = attrs.hoverOnly ? 'temperature-humidity-2' : 'temperature-humidity';
+    } else if (child.className === 'assetCapacityChart') return item.iconBase64;
+    else if (child.className === 'doorAttendance') icon = 'door-attendance';
+    else if (child.className === 'doorStatusCard') icon = 'door-status-card';
+    else if (child.className === 'doorRemoteControl') icon = 'door-remote-control';
+    else if (child.className === 'doorStatsChart') icon = 'door-stats-chart';
+    else if (child.className === 'pageCarousel') icon = 'page-carousel';
+    else if (child.className === 'cabinetAssets') icon = 'cabinet-assets';
+    else if (child.className === 'flowLine') icon = 'flow-line';
+    else if (child.className === 'dataMatrix') icon = 'data-matrix';
+    else if (child.className === 'signalGrid') icon = 'signal-grid';
+    else if (child.className === 'kpiCard') icon = 'kpi-card';
+    else if (child.className === 'progressBar') icon = 'progress-bar';
+    else if (child.className === 'headerBar') icon = 'header-bar';
+    else if (child.className === 'panelCard') icon = 'panel-card';
+    else if (child.className === 'cellArray') icon = 'cell-array';
+    else if (child.className === 'deviceCard') icon = 'device-card';
+    else if (child.className === 'topoNode') icon = 'topo-node';
+    else if (child.className === 'tabPanel') icon = 'tab-panel';
+    else if (child.className === 'setpointRegulator') icon = attrs.kind === 'humidity' ? 'humidity-regulator' : 'temperature-regulator';
+    else if (attrs.name === 'wetHtml') icon = attrs.hoverOnly ? 'temperature-humidity-2' : 'temperature-humidity';
     else if (attrs.name === 'description') icon = hasDataBinding ? 'data-text' : 'text';
     else if (attrs.name === 'myImage') icon = hasDataBinding ? 'animation' : 'image';
     else icon = ({

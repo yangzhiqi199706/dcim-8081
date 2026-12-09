@@ -1,0 +1,777 @@
+export const RULE_OPERATORS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'range', 'default'];
+
+export const AGGREGATE_MODES = ['single', 'sum', 'max', 'avg', 'min', 'countEq'];
+
+export const parseNumericCandidate = (value) => {
+    if (value === null || value === undefined || value === '') return null;
+    if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+    const trimmed = String(value).trim();
+    if (!trimmed) return null;
+    const direct = Number(trimmed);
+    if (Number.isFinite(direct)) return direct;
+    const stripped = trimmed.replace(/\([^)]*\)/g, '').trim();
+    const numStripped = Number(stripped);
+    if (Number.isFinite(numStripped)) return numStripped;
+    const match = stripped.match(/^-?\d+(?:\.\d+)?/);
+    if (!match) return null;
+    const parsed = Number(match[0]);
+    return Number.isFinite(parsed) ? parsed : null;
+};
+
+export const evaluateOperator = (rawValue, operator, targetValue, maxValue) => {
+    const op = RULE_OPERATORS.includes(operator) ? operator : 'eq';
+    if (op === 'default') return true;
+    const numVal = parseNumericCandidate(rawValue);
+    const numTarget = parseNumericCandidate(targetValue);
+    const strVal = rawValue === null || rawValue === undefined ? '' : String(rawValue).trim();
+    const strTarget = targetValue === null || targetValue === undefined ? '' : String(targetValue).trim();
+
+    if (op === 'eq') {
+        if (numVal !== null && numTarget !== null) return numVal === numTarget;
+        return strVal === strTarget;
+    }
+    if (op === 'ne') {
+        if (numVal !== null && numTarget !== null) return numVal !== numTarget;
+        return strVal !== strTarget;
+    }
+    if (numVal === null || numTarget === null) return false;
+    if (op === 'gt') return numVal > numTarget;
+    if (op === 'gte') return numVal >= numTarget;
+    if (op === 'lt') return numVal < numTarget;
+    if (op === 'lte') return numVal <= numTarget;
+    if (op === 'range') {
+        const numMax = parseNumericCandidate(maxValue);
+        if (numMax === null) return numVal >= numTarget;
+        return numVal >= Math.min(numTarget, numMax) && numVal <= Math.max(numTarget, numMax);
+    }
+    return false;
+};
+
+const toRuleResult = (rule, rawValue) => ({
+    matched: true,
+    rule,
+    text: rule.conditionText !== undefined && rule.conditionText !== ''
+        ? rule.conditionText
+        : (rule.text !== undefined && rule.text !== '' ? rule.text : (rawValue === null || rawValue === undefined ? '' : String(rawValue))),
+    color: rule.statusSelectColor || rule.color || '',
+    bgColor: rule.bgColor || '',
+    borderColor: rule.borderColor || '',
+    dotColor: rule.dotColor || rule.statusSelectColor || rule.color || '',
+    blink: Boolean(rule.blink),
+});
+
+export const matchWhereRule = (rawValue, rules, fallbackValue) => {
+    if (!Array.isArray(rules) || rules.length === 0) return null;
+    let defaultRule = null;
+    const candidates = [rawValue];
+    if (fallbackValue !== undefined && fallbackValue !== rawValue) {
+        candidates.push(fallbackValue);
+    }
+
+    for (let i = 0; i < rules.length; i += 1) {
+        const rule = rules[i];
+        if (!rule || typeof rule !== 'object') continue;
+        const op = RULE_OPERATORS.includes(rule.operator) ? rule.operator : 'eq';
+        if (op === 'default') {
+            if (!defaultRule) defaultRule = rule;
+            continue;
+        }
+        const target = rule.conditionNum !== undefined ? rule.conditionNum : rule.value;
+        const maxVal = rule.conditionMax !== undefined ? rule.conditionMax : rule.maxValue;
+        for (let c = 0; c < candidates.length; c += 1) {
+            if (evaluateOperator(candidates[c], op, target, maxVal)) {
+                return toRuleResult(rule, candidates[c]);
+            }
+        }
+    }
+
+    // Also match when backend protocol already translated an enum code to the exact rule label.
+    for (let i = 0; i < rules.length; i += 1) {
+        const rule = rules[i];
+        if (!rule || typeof rule !== 'object') continue;
+        const op = RULE_OPERATORS.includes(rule.operator) ? rule.operator : 'eq';
+        if (op !== 'eq') continue;
+        const label = rule.conditionText !== undefined ? String(rule.conditionText).trim() : '';
+        if (!label) continue;
+        for (let c = 0; c < candidates.length; c += 1) {
+            const valStr = candidates[c] === null || candidates[c] === undefined ? '' : String(candidates[c]).trim();
+            if (valStr && valStr === label) {
+                return toRuleResult(rule, candidates[c]);
+            }
+        }
+    }
+
+    if (defaultRule) {
+        return toRuleResult(defaultRule, fallbackValue !== undefined ? fallbackValue : rawValue);
+    }
+    return null;
+};
+
+export const evaluateNumericThresholds = (rawValue, thresholds) => {
+    if (!Array.isArray(thresholds) || thresholds.length === 0) return null;
+    for (let i = 0; i < thresholds.length; i += 1) {
+        const item = thresholds[i];
+        if (!item || typeof item !== 'object') continue;
+        const op = RULE_OPERATORS.includes(item.operator) ? item.operator : 'gte';
+        if (evaluateOperator(rawValue, op, item.value, item.maxValue)) {
+            return {
+                color: item.color || '',
+                bgColor: item.bgColor || '',
+                label: item.label || '',
+            };
+        }
+    }
+    return null;
+};
+
+export const normalizeDataFormatConfig = (config) => {
+    const src = config && typeof config === 'object' ? config : {};
+    const decimalsRaw = src.decimals;
+    const decimals = decimalsRaw === '' || decimalsRaw === null || decimalsRaw === undefined
+        ? null
+        : (Number.isFinite(Number(decimalsRaw)) ? Math.max(0, Math.min(6, Math.round(Number(decimalsRaw)))) : null);
+    const aggregateMode = AGGREGATE_MODES.includes(src.aggregateMode) ? src.aggregateMode : 'single';
+    const thresholds = Array.isArray(src.thresholds)
+        ? src.thresholds.filter(Boolean).map((item, idx) => ({
+            id: item.id || `th_${idx + 1}`,
+            operator: RULE_OPERATORS.includes(item.operator) ? item.operator : 'gte',
+            value: item.value === undefined || item.value === null ? '' : String(item.value),
+            maxValue: item.maxValue === undefined || item.maxValue === null ? '' : String(item.maxValue),
+            color: item.color || '#ff4d4f',
+        }))
+        : [];
+    const unitFontSizeRaw = src.unitFontSize;
+    const unitFontSize = unitFontSizeRaw === '' || unitFontSizeRaw === null || unitFontSizeRaw === undefined
+        ? null
+        : (Number.isFinite(Number(unitFontSizeRaw)) && Number(unitFontSizeRaw) > 0 ? Math.max(8, Math.min(72, Math.round(Number(unitFontSizeRaw)))) : null);
+    return {
+        prefix: typeof src.prefix === 'string' ? src.prefix : '',
+        suffix: typeof src.suffix === 'string' ? src.suffix : '',
+        decimals,
+        emptyText: typeof src.emptyText === 'string' ? src.emptyText : '--',
+        unitFontSize,
+        unitColor: typeof src.unitColor === 'string' ? src.unitColor : '',
+        aggregateMode,
+        countTarget: src.countTarget === undefined || src.countTarget === null ? '1' : String(src.countTarget),
+        thresholds,
+    };
+};
+
+export const hasCustomUnitStyle = (formatConfig) => {
+    if (!formatConfig || typeof formatConfig !== 'object') return false;
+    const cfg = normalizeDataFormatConfig(formatConfig);
+    return Boolean(cfg.suffix && (cfg.unitFontSize !== null || Boolean(cfg.unitColor)));
+};
+
+export const formatDataTextParts = (rawValue, formatConfig) => {
+    const cfg = normalizeDataFormatConfig(formatConfig);
+    const isMissing = rawValue === null || rawValue === undefined || String(rawValue).trim() === '';
+    if (isMissing) {
+        return {
+            prefix: '',
+            valueText: cfg.emptyText || '--',
+            suffix: '',
+            text: cfg.emptyText || '--',
+            color: '',
+            unitFontSize: cfg.unitFontSize,
+            unitColor: cfg.unitColor,
+            isMissing: true,
+        };
+    }
+    const numVal = parseNumericCandidate(rawValue);
+    let coreText = String(rawValue).trim();
+    if (numVal !== null && cfg.decimals !== null) {
+        coreText = numVal.toFixed(cfg.decimals);
+    }
+    const thresholdHit = evaluateNumericThresholds(numVal !== null ? numVal : rawValue, cfg.thresholds);
+    const prefix = cfg.prefix || '';
+    const suffix = cfg.suffix ? (cfg.suffix.startsWith(' ') || cfg.suffix === '%' ? cfg.suffix : ` ${cfg.suffix}`) : '';
+    return {
+        prefix,
+        valueText: coreText,
+        suffix,
+        text: `${prefix}${coreText}${suffix}`,
+        color: thresholdHit ? thresholdHit.color : '',
+        unitFontSize: cfg.unitFontSize,
+        unitColor: cfg.unitColor,
+        isMissing: false,
+    };
+};
+
+export const formatDataTextValue = (rawValue, formatConfig) => {
+    const parts = formatDataTextParts(rawValue, formatConfig);
+    return {
+        text: parts.text,
+        color: parts.color,
+        isMissing: parts.isMissing,
+    };
+};
+
+export const computeAggregateValue = (rawValues, aggregateMode = 'single', countTarget = '1') => {
+    const list = Array.isArray(rawValues) ? rawValues : [rawValues];
+    const mode = AGGREGATE_MODES.includes(aggregateMode) ? aggregateMode : 'single';
+    if (mode === 'single') {
+        return list.length > 0 ? list[0] : null;
+    }
+    if (mode === 'countEq') {
+        return list.reduce((acc, item) => (
+            evaluateOperator(item, 'eq', countTarget) ? acc + 1 : acc
+        ), 0);
+    }
+    const nums = list.map(parseNumericCandidate).filter((v) => v !== null);
+    if (nums.length === 0) return null;
+    if (mode === 'sum') return nums.reduce((a, b) => a + b, 0);
+    if (mode === 'max') return Math.max(...nums);
+    if (mode === 'min') return Math.min(...nums);
+    if (mode === 'avg') return nums.reduce((a, b) => a + b, 0) / nums.length;
+    return nums[0];
+};
+
+export const resolveChartPointLabel = (binding, index, defaultLabel, chartAliases) => {
+    if (binding && typeof binding.alias === 'string' && binding.alias.trim()) {
+        return binding.alias.trim();
+    }
+    if (Array.isArray(chartAliases) && typeof chartAliases[index] === 'string' && chartAliases[index].trim()) {
+        return chartAliases[index].trim();
+    }
+    if (chartAliases && typeof chartAliases === 'object' && binding && binding.name && typeof chartAliases[binding.name] === 'string' && chartAliases[binding.name].trim()) {
+        return chartAliases[binding.name].trim();
+    }
+    return defaultLabel;
+};
+
+export const buildGroupedBarSeriesData = (entries, fallbackSeriesName = '') => {
+    const list = Array.isArray(entries) ? entries : [];
+    const hasGroups = list.some((e) => e && typeof e.seriesName === 'string' && e.seriesName.trim());
+    if (!hasGroups) {
+        return {
+            isGrouped: false,
+            categories: list.map((e) => e.category),
+            series: [{
+                name: fallbackSeriesName,
+                type: 'bar',
+                data: list.map((e) => e.value),
+            }],
+        };
+    }
+    const categories = [];
+    const seriesNames = [];
+    const valueMap = new Map();
+    list.forEach((entry) => {
+        const cat = String(entry.category || '');
+        const sName = String(entry.seriesName || fallbackSeriesName || 'Series').trim();
+        if (!categories.includes(cat)) categories.push(cat);
+        if (!seriesNames.includes(sName)) seriesNames.push(sName);
+        valueMap.set(`${sName}::${cat}`, entry.value);
+    });
+    const series = seriesNames.map((sName) => ({
+        name: sName,
+        type: 'bar',
+        data: categories.map((cat) => {
+            const key = `${sName}::${cat}`;
+            return valueMap.has(key) ? valueMap.get(key) : 0;
+        }),
+    }));
+    return { isGrouped: true, categories, series };
+};
+
+export const applyBarThresholdColors = (seriesData, thresholds, fallbackColor) => {
+    if (!Array.isArray(seriesData) || !Array.isArray(thresholds) || thresholds.length === 0) {
+        return seriesData;
+    }
+    return seriesData.map((entry) => {
+        const isObj = entry && typeof entry === 'object' && !Array.isArray(entry);
+        const val = isObj ? entry.value : entry;
+        const hit = evaluateNumericThresholds(val, thresholds);
+        if (!hit || !hit.color) {
+            return fallbackColor && isObj ? entry : entry;
+        }
+        if (isObj) {
+            return {
+                ...entry,
+                itemStyle: {
+                    ...(entry.itemStyle || {}),
+                    color: hit.color,
+                },
+            };
+        }
+        return {
+            value: val,
+            itemStyle: { color: hit.color },
+        };
+    });
+};
+
+const normalizePointKey = (value) => String(value || '').trim().toLowerCase().replace(/\s+/g, '');
+
+const buildPointLookup = (devicePoints) => {
+    const exact = new Map();
+    const norm = new Map();
+    (Array.isArray(devicePoints) ? devicePoints : []).forEach((pt) => {
+        if (!pt || !pt.name) return;
+        const raw = String(pt.name).trim();
+        if (!exact.has(raw)) exact.set(raw, pt);
+        const k = normalizePointKey(raw);
+        if (!norm.has(k)) norm.set(k, pt);
+    });
+    return { exact, norm, list: Array.isArray(devicePoints) ? devicePoints : [] };
+};
+
+const findDevicePoint = (lookup, pointName) => {
+    const raw = String(pointName || '').trim();
+    if (!raw) return null;
+    if (lookup.exact.has(raw)) return lookup.exact.get(raw);
+    const k = normalizePointKey(raw);
+    if (lookup.norm.has(k)) return lookup.norm.get(k);
+    return null;
+};
+
+const buildBindingRecord = (device, point, isMultiChart = false, alias = '', seriesName = '') => {
+    const devId = String(device.id);
+    const devName = device.DeviceName || device.name || devId;
+    const type = String(device.LinkMode || device.type || '1');
+    const src = device.SlaveID && device.ServerIP
+        ? `${device.ServerIP}@${device.SlaveID}`
+        : (device.src || '1');
+    const cmdtype = point.cmdtype || point.CommandType || '';
+    const sourceHost = device.sourceHost || '';
+    const base = isMultiChart
+        ? {
+            devkey: devId,
+            dev: devName,
+            cmdtype,
+            name: point.name,
+            type,
+            src,
+        }
+        : {
+            key: devId,
+            name: point.name,
+            type,
+            src,
+            cmdtype,
+        };
+    if (sourceHost) base.sourceHost = sourceHost;
+    if (alias) base.alias = alias;
+    if (seriesName) base.seriesName = seriesName;
+    return base;
+};
+
+export const collectTemplateBindTargets = (shapes) => {
+    const targets = [];
+    (Array.isArray(shapes) ? shapes : []).forEach((shape) => {
+        if (!shape || !shape.moduleJson) return;
+        const mAttrs = shape.moduleJson.attrs || {};
+        const firstChild = Array.isArray(shape.moduleJson.children) ? shape.moduleJson.children[0] : null;
+        const className = firstChild ? firstChild.className : '';
+        const shapeName = shape.moduleJson.moduleName || shape.id;
+
+        const singlePoint = mAttrs.bindTemplatePoint || mAttrs.mr33PointName || shape.bindTemplatePoint || shape.mr33PointName;
+        const multiPoints = mAttrs.bindTemplatePoints || mAttrs.mr33MultiBindings || shape.bindTemplatePoints || shape.mr33MultiBindings;
+
+        if (Array.isArray(multiPoints) && multiPoints.length > 0) {
+            targets.push({
+                shapeId: shape.id,
+                shapeName,
+                kind: className === 'Echart' ? 'chartMulti' : 'multi',
+                points: multiPoints.map((p) => (typeof p === 'string' ? p : (p && p.name) || '')).filter(Boolean),
+            });
+        } else if (typeof singlePoint === 'string' && singlePoint.trim()) {
+            targets.push({
+                shapeId: shape.id,
+                shapeName,
+                kind: className === 'Echart' ? 'chartSingle' : 'single',
+                points: [singlePoint.trim()],
+            });
+        }
+
+        if (className === 'dataMatrix' && mAttrs.dataMatrix && Array.isArray(mAttrs.dataMatrix.rows)) {
+            mAttrs.dataMatrix.rows.forEach((row) => {
+                (row.cells || []).forEach((cell) => {
+                    if (cell && cell.templatePoint) {
+                        targets.push({
+                            shapeId: shape.id,
+                            shapeName: `${shapeName} / ${row.label || row.id}`,
+                            kind: 'matrixCell',
+                            rowId: row.id,
+                            cellId: cell.id,
+                            points: [cell.templatePoint],
+                        });
+                    }
+                });
+            });
+        }
+
+        if (className === 'signalGrid' && mAttrs.signalGrid && Array.isArray(mAttrs.signalGrid.items)) {
+            mAttrs.signalGrid.items.forEach((item) => {
+                if (item && item.templatePoint) {
+                    targets.push({ shapeId: shape.id, shapeName: `${shapeName} / ${item.label || item.id}`, kind: 'signalItem', itemId: item.id, points: [item.templatePoint] });
+                }
+                if (item && item.subTemplatePoint) {
+                    targets.push({ shapeId: shape.id, shapeName: `${shapeName} / ${item.label || item.id} (sub)`, kind: 'signalSub', itemId: item.id, points: [item.subTemplatePoint] });
+                }
+            });
+        }
+        if (className === 'cellArray' && mAttrs.cellArray && Array.isArray(mAttrs.cellArray.items)) {
+            mAttrs.cellArray.items.forEach((item) => {
+                if (!item) return;
+                const pts = [item.primaryTemplatePoint, item.secondaryTemplatePoint, item.statusTemplatePoint, ...(item.extraMetrics || []).map((m) => m && m.templatePoint)].filter(Boolean);
+                if (pts.length) targets.push({ shapeId: shape.id, shapeName: `${shapeName} / ${item.code || item.id}`, kind: 'cellArrayItem', points: pts });
+            });
+        }
+        if (className === 'deviceCard' && mAttrs.deviceCard) {
+            const pts = [mAttrs.deviceCard.statusTemplatePoint, ...(mAttrs.deviceCard.metrics || []).map((m) => m && m.templatePoint)].filter(Boolean);
+            if (pts.length) targets.push({ shapeId: shape.id, shapeName, kind: 'deviceCard', points: pts });
+        }
+        if (className === 'topoNode' && mAttrs.topoNode) {
+            const pts = [mAttrs.topoNode.statusTemplatePoint, ...(mAttrs.topoNode.metrics || []).map((m) => m && m.templatePoint)].filter(Boolean);
+            if (pts.length) targets.push({ shapeId: shape.id, shapeName, kind: 'topoNode', points: pts });
+        }
+        if (className === 'tabPanel' && mAttrs.tabPanel && Array.isArray(mAttrs.tabPanel.tabs)) {
+            mAttrs.tabPanel.tabs.forEach((tab) => {
+                if (tab && tab.matrixConfig && Array.isArray(tab.matrixConfig.rows)) {
+                    tab.matrixConfig.rows.forEach((r) => (r.cells || []).forEach((c) => {
+                        if (c && c.templatePoint) targets.push({ shapeId: shape.id, shapeName: `${shapeName} / ${tab.label}`, kind: 'tabMatrixCell', points: [c.templatePoint] });
+                    }));
+                }
+                if (tab && tab.signalConfig && Array.isArray(tab.signalConfig.items)) {
+                    tab.signalConfig.items.forEach((it) => {
+                        if (it && it.templatePoint) targets.push({ shapeId: shape.id, shapeName: `${shapeName} / ${tab.label}`, kind: 'tabSignal', points: [it.templatePoint] });
+                    });
+                }
+            });
+        }
+
+        if (className === 'kpiCard' && mAttrs.kpiCard && mAttrs.kpiCard.secondaryTemplatePoint) {
+            targets.push({
+                shapeId: shape.id,
+                shapeName: `${shapeName} (secondary)`,
+                kind: 'kpiSecondary',
+                points: [mAttrs.kpiCard.secondaryTemplatePoint],
+            });
+        }
+        if (className === 'Echart' && firstChild && firstChild.attrs && firstChild.attrs.secondaryTemplatePoint) {
+            targets.push({
+                shapeId: shape.id,
+                shapeName: `${shapeName} (subtitle)`,
+                kind: 'chartSecondary',
+                points: [firstChild.attrs.secondaryTemplatePoint],
+            });
+        }
+
+        if (className === 'panelCard' && mAttrs.panelCard && mAttrs.panelCard.badgeTemplatePoint) {
+            targets.push({
+                shapeId: shape.id,
+                shapeName: `${shapeName} (badge)`,
+                kind: 'panelBadge',
+                points: [mAttrs.panelCard.badgeTemplatePoint],
+            });
+        }
+
+        if (className === 'flowLine' && mAttrs.flowLine && Array.isArray(mAttrs.flowLine.templatePoints) && mAttrs.flowLine.templatePoints.length > 0) {
+            targets.push({
+                shapeId: shape.id,
+                shapeName,
+                kind: 'flowPoints',
+                points: mAttrs.flowLine.templatePoints.filter(Boolean),
+            });
+        }
+    });
+    return targets;
+};
+
+export const applyBatchDeviceBinding = (shapes, targetDevice, devicePoints, options = {}) => {
+    const scopeIds = Array.isArray(options.scopeIds) && options.scopeIds.length > 0 ? new Set(options.scopeIds) : null;
+    const lookup = buildPointLookup(devicePoints);
+    let matchedCount = 0;
+    let unmatchedCount = 0;
+    const unmatchedNames = [];
+
+    const nextShapes = (Array.isArray(shapes) ? shapes : []).map((rawShape) => {
+        if (!rawShape || !rawShape.moduleJson) return rawShape;
+        if (scopeIds && !scopeIds.has(rawShape.id)) return rawShape;
+
+        const shape = JSON.parse(JSON.stringify(rawShape));
+        const mAttrs = shape.moduleJson.attrs || {};
+        shape.moduleJson.attrs = mAttrs;
+        const firstChild = Array.isArray(shape.moduleJson.children) ? shape.moduleJson.children[0] : null;
+        const className = firstChild ? firstChild.className : '';
+        const isMultiChart = className === 'Echart' && firstChild && firstChild.attrs && ['bar', 'line', 'pie', 'huan', 'waterBall'].includes(firstChild.attrs.cat);
+
+        const singlePoint = mAttrs.bindTemplatePoint || mAttrs.mr33PointName || shape.bindTemplatePoint || shape.mr33PointName;
+        const multiPoints = mAttrs.bindTemplatePoints || mAttrs.mr33MultiBindings || shape.bindTemplatePoints || shape.mr33MultiBindings;
+
+        if (Array.isArray(multiPoints) && multiPoints.length > 0) {
+            const bound = [];
+            multiPoints.forEach((entry) => {
+                const name = typeof entry === 'string' ? entry : (entry && entry.name) || '';
+                const alias = typeof entry === 'object' && entry && entry.alias ? entry.alias : '';
+                const seriesName = typeof entry === 'object' && entry && entry.seriesName ? entry.seriesName : '';
+                const hit = findDevicePoint(lookup, name);
+                if (hit) {
+                    bound.push(buildBindingRecord(targetDevice, hit, isMultiChart, alias, seriesName));
+                    matchedCount += 1;
+                } else if (name) {
+                    unmatchedCount += 1;
+                    unmatchedNames.push(name);
+                }
+            });
+            if (bound.length > 0) {
+                mAttrs.dataKey = bound;
+            }
+        } else if (typeof singlePoint === 'string' && singlePoint.trim()) {
+            const hit = findDevicePoint(lookup, singlePoint);
+            if (hit) {
+                mAttrs.dataKey = [buildBindingRecord(targetDevice, hit, isMultiChart)];
+                matchedCount += 1;
+            } else {
+                unmatchedCount += 1;
+                unmatchedNames.push(singlePoint.trim());
+            }
+        }
+
+        if (className === 'dataMatrix' && mAttrs.dataMatrix && Array.isArray(mAttrs.dataMatrix.rows)) {
+            mAttrs.dataMatrix.rows.forEach((row) => {
+                (row.cells || []).forEach((cell) => {
+                    if (!cell || !cell.templatePoint) return;
+                    const hit = findDevicePoint(lookup, cell.templatePoint);
+                    if (hit) {
+                        cell.dataKey = buildBindingRecord(targetDevice, hit, false);
+                        matchedCount += 1;
+                    } else {
+                        unmatchedCount += 1;
+                        unmatchedNames.push(cell.templatePoint);
+                    }
+                });
+            });
+        }
+
+        const bindOnePoint = (pointName, assign) => {
+            if (!pointName) return;
+            const hit = findDevicePoint(lookup, pointName);
+            if (hit) {
+                assign(buildBindingRecord(targetDevice, hit, false));
+                matchedCount += 1;
+            } else {
+                unmatchedCount += 1;
+                unmatchedNames.push(pointName);
+            }
+        };
+
+        if (className === 'signalGrid' && mAttrs.signalGrid && Array.isArray(mAttrs.signalGrid.items)) {
+            mAttrs.signalGrid.items.forEach((item) => {
+                if (!item) return;
+                bindOnePoint(item.templatePoint, (rec) => { item.dataKey = rec; });
+                bindOnePoint(item.subTemplatePoint, (rec) => { item.subDataKey = rec; });
+            });
+        }
+        if (className === 'cellArray' && mAttrs.cellArray && Array.isArray(mAttrs.cellArray.items)) {
+            mAttrs.cellArray.items.forEach((item) => {
+                if (!item) return;
+                bindOnePoint(item.primaryTemplatePoint, (rec) => { item.primaryDataKey = rec; });
+                bindOnePoint(item.secondaryTemplatePoint, (rec) => { item.secondaryDataKey = rec; });
+                bindOnePoint(item.statusTemplatePoint, (rec) => { item.statusDataKey = rec; });
+                (item.extraMetrics || []).forEach((m) => { if (m) bindOnePoint(m.templatePoint, (rec) => { m.dataKey = rec; }); });
+            });
+        }
+        if (className === 'deviceCard' && mAttrs.deviceCard) {
+            bindOnePoint(mAttrs.deviceCard.statusTemplatePoint, (rec) => { mAttrs.deviceCard.statusDataKey = rec; });
+            (mAttrs.deviceCard.metrics || []).forEach((m) => { if (m) bindOnePoint(m.templatePoint, (rec) => { m.dataKey = rec; }); });
+        }
+        if (className === 'topoNode' && mAttrs.topoNode) {
+            bindOnePoint(mAttrs.topoNode.statusTemplatePoint, (rec) => { mAttrs.topoNode.statusDataKey = rec; });
+            (mAttrs.topoNode.metrics || []).forEach((m) => { if (m) bindOnePoint(m.templatePoint, (rec) => { m.dataKey = rec; }); });
+        }
+        if (className === 'tabPanel' && mAttrs.tabPanel && Array.isArray(mAttrs.tabPanel.tabs)) {
+            mAttrs.tabPanel.tabs.forEach((tab) => {
+                if (tab && tab.matrixConfig && Array.isArray(tab.matrixConfig.rows)) {
+                    tab.matrixConfig.rows.forEach((r) => (r.cells || []).forEach((c) => {
+                        if (c) bindOnePoint(c.templatePoint, (rec) => { c.dataKey = rec; });
+                    }));
+                }
+                if (tab && tab.signalConfig && Array.isArray(tab.signalConfig.items)) {
+                    tab.signalConfig.items.forEach((it) => {
+                        if (!it) return;
+                        bindOnePoint(it.templatePoint, (rec) => { it.dataKey = rec; });
+                        bindOnePoint(it.subTemplatePoint, (rec) => { it.subDataKey = rec; });
+                    });
+                }
+            });
+        }
+
+        if (className === 'kpiCard' && mAttrs.kpiCard && mAttrs.kpiCard.secondaryTemplatePoint) {
+            const hit = findDevicePoint(lookup, mAttrs.kpiCard.secondaryTemplatePoint);
+            if (hit) {
+                mAttrs.kpiCard.secondaryDataKey = buildBindingRecord(targetDevice, hit, false);
+                matchedCount += 1;
+            } else {
+                unmatchedCount += 1;
+                unmatchedNames.push(mAttrs.kpiCard.secondaryTemplatePoint);
+            }
+        }
+        if (className === 'Echart' && firstChild && firstChild.attrs && firstChild.attrs.secondaryTemplatePoint) {
+            const hit = findDevicePoint(lookup, firstChild.attrs.secondaryTemplatePoint);
+            if (hit) {
+                firstChild.attrs.secondaryDataKey = buildBindingRecord(targetDevice, hit, false);
+                matchedCount += 1;
+            } else {
+                unmatchedCount += 1;
+                unmatchedNames.push(firstChild.attrs.secondaryTemplatePoint);
+            }
+        }
+
+        if (className === 'panelCard' && mAttrs.panelCard && mAttrs.panelCard.badgeTemplatePoint) {
+            const hit = findDevicePoint(lookup, mAttrs.panelCard.badgeTemplatePoint);
+            if (hit) {
+                mAttrs.panelCard.badgeDataKey = buildBindingRecord(targetDevice, hit, false);
+                matchedCount += 1;
+            } else {
+                unmatchedCount += 1;
+                unmatchedNames.push(mAttrs.panelCard.badgeTemplatePoint);
+            }
+        }
+
+        if (className === 'flowLine' && mAttrs.flowLine && Array.isArray(mAttrs.flowLine.templatePoints) && mAttrs.flowLine.templatePoints.length > 0) {
+            const bound = [];
+            mAttrs.flowLine.templatePoints.forEach((ptName) => {
+                const hit = findDevicePoint(lookup, ptName);
+                if (hit) {
+                    bound.push(buildBindingRecord(targetDevice, hit, false));
+                    matchedCount += 1;
+                } else if (ptName) {
+                    unmatchedCount += 1;
+                    unmatchedNames.push(ptName);
+                }
+            });
+            if (bound.length > 0) {
+                mAttrs.dataKey = bound;
+            }
+        }
+
+        if (className === 'alarmList' && options.bindAlarmScope && targetDevice && targetDevice.id) {
+            const prevScope = mAttrs.alarmListFilter || {};
+            mAttrs.alarmListFilter = {
+                ...prevScope,
+                enabled: true,
+                deviceIds: [String(targetDevice.id)],
+            };
+        }
+
+        return shape;
+    });
+
+    return {
+        shapes: nextShapes,
+        matchedCount,
+        unmatchedCount,
+        unmatchedNames: [...new Set(unmatchedNames)],
+    };
+};
+
+const replaceBindingDeviceId = (binding, replaceMap) => {
+    if (!binding || typeof binding !== 'object') return false;
+    const oldId = String(binding.key || binding.devkey || binding.deveventskey || '');
+    if (!oldId || !replaceMap.has(oldId)) return false;
+    const target = replaceMap.get(oldId);
+    if (binding.key !== undefined) binding.key = target.id;
+    if (binding.devkey !== undefined) binding.devkey = target.id;
+    if (binding.deveventskey !== undefined) binding.deveventskey = target.id;
+    if (target.name && binding.dev !== undefined) binding.dev = target.name;
+    return true;
+};
+
+export const replaceDeviceAcrossShapes = (shapes, replacements, scopeIds = null) => {
+    const replaceMap = new Map();
+    (Array.isArray(replacements) ? replacements : []).forEach((item) => {
+        if (!item || !item.oldId || !item.newId) return;
+        replaceMap.set(String(item.oldId), {
+            id: String(item.newId),
+            name: item.newName || '',
+        });
+    });
+    if (replaceMap.size === 0) return { shapes, updatedCount: 0 };
+
+    const scopeSet = Array.isArray(scopeIds) && scopeIds.length > 0 ? new Set(scopeIds) : null;
+    let updatedCount = 0;
+
+    const nextShapes = (Array.isArray(shapes) ? shapes : []).map((rawShape) => {
+        if (!rawShape || !rawShape.moduleJson) return rawShape;
+        if (scopeSet && !scopeSet.has(rawShape.id)) return rawShape;
+        const shape = JSON.parse(JSON.stringify(rawShape));
+        const mAttrs = shape.moduleJson.attrs || {};
+
+        if (Array.isArray(mAttrs.dataKey)) {
+            mAttrs.dataKey.forEach((b) => {
+                if (replaceBindingDeviceId(b, replaceMap)) updatedCount += 1;
+            });
+        }
+        if (mAttrs.dataMatrix && Array.isArray(mAttrs.dataMatrix.rows)) {
+            mAttrs.dataMatrix.rows.forEach((row) => {
+                (row.cells || []).forEach((cell) => {
+                    if (cell && replaceBindingDeviceId(cell.dataKey, replaceMap)) updatedCount += 1;
+                });
+            });
+        }
+        if (mAttrs.signalGrid && Array.isArray(mAttrs.signalGrid.items)) {
+            mAttrs.signalGrid.items.forEach((item) => {
+                if (item && replaceBindingDeviceId(item.dataKey, replaceMap)) updatedCount += 1;
+                if (item && replaceBindingDeviceId(item.subDataKey, replaceMap)) updatedCount += 1;
+            });
+        }
+        if (mAttrs.cellArray && Array.isArray(mAttrs.cellArray.items)) {
+            mAttrs.cellArray.items.forEach((item) => {
+                if (!item) return;
+                if (replaceBindingDeviceId(item.primaryDataKey, replaceMap)) updatedCount += 1;
+                if (replaceBindingDeviceId(item.secondaryDataKey, replaceMap)) updatedCount += 1;
+                if (replaceBindingDeviceId(item.statusDataKey, replaceMap)) updatedCount += 1;
+                (item.extraMetrics || []).forEach((m) => { if (m && replaceBindingDeviceId(m.dataKey, replaceMap)) updatedCount += 1; });
+            });
+        }
+        if (mAttrs.deviceCard) {
+            if (replaceBindingDeviceId(mAttrs.deviceCard.statusDataKey, replaceMap)) updatedCount += 1;
+            (mAttrs.deviceCard.metrics || []).forEach((m) => { if (m && replaceBindingDeviceId(m.dataKey, replaceMap)) updatedCount += 1; });
+        }
+        if (mAttrs.topoNode) {
+            if (replaceBindingDeviceId(mAttrs.topoNode.statusDataKey, replaceMap)) updatedCount += 1;
+            (mAttrs.topoNode.metrics || []).forEach((m) => { if (m && replaceBindingDeviceId(m.dataKey, replaceMap)) updatedCount += 1; });
+        }
+        if (mAttrs.tabPanel && Array.isArray(mAttrs.tabPanel.tabs)) {
+            mAttrs.tabPanel.tabs.forEach((tab) => {
+                if (tab && tab.matrixConfig && Array.isArray(tab.matrixConfig.rows)) {
+                    tab.matrixConfig.rows.forEach((r) => (r.cells || []).forEach((c) => {
+                        if (c && replaceBindingDeviceId(c.dataKey, replaceMap)) updatedCount += 1;
+                    }));
+                }
+                if (tab && tab.signalConfig && Array.isArray(tab.signalConfig.items)) {
+                    tab.signalConfig.items.forEach((it) => {
+                        if (it && replaceBindingDeviceId(it.dataKey, replaceMap)) updatedCount += 1;
+                        if (it && replaceBindingDeviceId(it.subDataKey, replaceMap)) updatedCount += 1;
+                    });
+                }
+            });
+        }
+        if (mAttrs.kpiCard && replaceBindingDeviceId(mAttrs.kpiCard.secondaryDataKey, replaceMap)) {
+            updatedCount += 1;
+        }
+        if (mAttrs.panelCard && replaceBindingDeviceId(mAttrs.panelCard.badgeDataKey, replaceMap)) {
+            updatedCount += 1;
+        }
+        const firstChild = Array.isArray(shape.moduleJson.children) ? shape.moduleJson.children[0] : null;
+        if (firstChild && firstChild.className === 'Echart' && firstChild.attrs && replaceBindingDeviceId(firstChild.attrs.secondaryDataKey, replaceMap)) {
+            updatedCount += 1;
+        }
+        if (mAttrs.alarmListFilter && Array.isArray(mAttrs.alarmListFilter.deviceIds)) {
+            mAttrs.alarmListFilter.deviceIds = mAttrs.alarmListFilter.deviceIds.map((id) => {
+                const key = String(id);
+                if (replaceMap.has(key)) {
+                    updatedCount += 1;
+                    return replaceMap.get(key).id;
+                }
+                return id;
+            });
+        }
+        return shape;
+    });
+
+    return { shapes: nextShapes, updatedCount };
+};

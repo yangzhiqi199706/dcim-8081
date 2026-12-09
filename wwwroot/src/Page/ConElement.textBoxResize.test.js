@@ -5,6 +5,7 @@ import basic from './Data/BasicComponents.json';
 import { updateTextBox, readTextBox } from './textBoxModel';
 
 let mockNode, mockHandlers;
+jest.mock('../Assets/httpsend', () => ({ getData: jest.fn(), getDataFrom: jest.fn(), getDataLocal: jest.fn(), getDataVideo: jest.fn() }));
 jest.mock('use-image', () => () => [null]);
 jest.mock('./WetHtml2', () => () => null);
 jest.mock('react-konva-utils', () => ({ Html: ({ children }) => <div>{children}</div> }));

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
     CheckCircleOutlined,
     CloseOutlined,
@@ -19,8 +19,10 @@ const GlobalDataSourceModal = ({ open, onClose, config, onChange }) => {
     const [verifiedHost, setVerifiedHost] = useState('');
     const [busy, setBusy] = useState('');
     const [notice, setNotice] = useState(null);
+    const testReqIdRef = useRef(0);
 
     useEffect(() => {
+        testReqIdRef.current += 1;
         if (!open) return;
         const enabled = Boolean(config && config.enabled && config.host);
         setMode(enabled ? 'remote' : 'local');
@@ -29,6 +31,10 @@ const GlobalDataSourceModal = ({ open, onClose, config, onChange }) => {
         setBusy('');
         setNotice(null);
     }, [open, config]);
+
+    useEffect(() => () => {
+        testReqIdRef.current += 1;
+    }, []);
 
     if (!open) return null;
 
@@ -47,10 +53,12 @@ const GlobalDataSourceModal = ({ open, onClose, config, onChange }) => {
     const testConnection = async () => {
         const candidateHost = resolveCandidateHost();
         if (!candidateHost) return;
+        const reqId = ++testReqIdRef.current;
         setBusy('test');
         setNotice(null);
         try {
             const response = await httpsend.getDataFrom(candidateHost, 'GetDeviceListKey', { ComboBox: 'all' });
+            if (reqId !== testReqIdRef.current) return;
             if (!response || !Array.isArray(response.data)) throw new Error('invalidDataSourceResponse');
             setDraft(candidateHost);
             setVerifiedHost(candidateHost);
@@ -59,10 +67,13 @@ const GlobalDataSourceModal = ({ open, onClose, config, onChange }) => {
                 text: t('globalDataSource.connectionSuccess').replace('{count}', String(response.data.length)),
             });
         } catch (error) {
+            if (reqId !== testReqIdRef.current) return;
             setVerifiedHost('');
             setNotice({ type: 'error', text: t('globalDataSource.connectionFailed') });
         } finally {
-            setBusy('');
+            if (reqId === testReqIdRef.current) {
+                setBusy('');
+            }
         }
     };
 
@@ -108,7 +119,7 @@ const GlobalDataSourceModal = ({ open, onClose, config, onChange }) => {
                             type="button"
                             className={mode === 'local' ? 'isActive' : ''}
                             aria-pressed={mode === 'local'}
-                            onClick={() => { setMode('local'); setNotice(null); }}
+                            onClick={() => { testReqIdRef.current += 1; setBusy(''); setMode('local'); setNotice(null); }}
                         >
                             <DatabaseOutlined />
                             <span>{t('globalDataSource.local')}</span>
@@ -117,7 +128,7 @@ const GlobalDataSourceModal = ({ open, onClose, config, onChange }) => {
                             type="button"
                             className={mode === 'remote' ? 'isActive' : ''}
                             aria-pressed={mode === 'remote'}
-                            onClick={() => { setMode('remote'); setNotice(null); }}
+                            onClick={() => { testReqIdRef.current += 1; setBusy(''); setMode('remote'); setNotice(null); }}
                         >
                             <CloudServerOutlined />
                             <span>{t('globalDataSource.remote')}</span>
@@ -132,7 +143,7 @@ const GlobalDataSourceModal = ({ open, onClose, config, onChange }) => {
                                 spellCheck={false}
                                 autoComplete="off"
                                 placeholder={t('globalDataSource.addressPlaceholder')}
-                                onChange={(event) => { setDraft(event.target.value); setVerifiedHost(''); setNotice(null); }}
+                                onChange={(event) => { testReqIdRef.current += 1; setBusy(''); setDraft(event.target.value); setVerifiedHost(''); setNotice(null); }}
                             />
                             <small>{t('globalDataSource.defaultPort')}</small>
                         </label>

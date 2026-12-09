@@ -33,6 +33,20 @@ afterEach(() => { act(() => root.unmount()); container.remove(); jest.useRealTim
 const config = { mode: 'devices', devices: [{ id: '1', name: 'UPS' }, { id: '2', name: 'AC' }] };
 const row = name => ({ id: name, name, value: '22', unit: 'A', status: 'normal', deviceName: 'UPS' });
 
+test('renders the active comma-message alarm instead of normal using the real detail loader', async () => {
+    const request = async (host, route) => ({ code: 100, data: route === 'GetDeviceListKey'
+        ? [{ id: '1', DeviceLastData: { Current: 16.8, Load: 68 } }]
+        : route === 'GetAlarmListKey' ? [{ DevID: '1', TypeName: 'High', TextMessage: 'Room,UPS,CurrentHigh,Level,time' }] : [] });
+    loadDetailRows.mockImplementation((mode, tab) => jest.requireActual('./dataDetails').loadDetailRows(mode, tab, request));
+    await act(async () => root.render(<DataDetailsDialog config={config} onClose={() => {}} />));
+    const current = Array.from(container.querySelectorAll('tbody tr')).find(item => item.textContent.includes('Current'));
+    const load = Array.from(container.querySelectorAll('tbody tr')).find(item => item.textContent.includes('Load'));
+    expect(current.querySelector('.data-details-status-alarm').textContent).toBe(t('dataDetails.statusLabels.alarm'));
+    expect(current.querySelector('.data-details-status-normal')).toBeNull();
+    expect(load.querySelector('.data-details-status-normal').textContent).toBe(t('dataDetails.statusLabels.normal'));
+    expect(container.querySelectorAll('.data-details-overview strong')[2].textContent).toBe('1');
+});
+
 test('history inherits its parent popup color while legacy dialogs keep the default theme', async () => {
     loadDetailRows.mockResolvedValue({ rows: [{ ...row('Current'), history: { kind: 'device', deviceId: '1', name: 'Current' } }], partial: false });
     await act(async () => root.render(<DataDetailsDialog config={config} backgroundColor="#245640" onClose={() => {}} />));

@@ -1,11 +1,24 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Rect } from 'react-konva';
 import useImage from 'use-image';
 import { normalizeImageAssetSrc } from '../Assets/imageSource';
+import {
+  buildTechBackgroundSvgDataUri,
+  isTechCanvasBackground,
+  parseCanvasTechBackground,
+} from './industrialWidgets';
 
 function SvgBackground({ backgroundUrl, width, height}) {
-  const normalizedBackgroundUrl = normalizeImageAssetSrc(backgroundUrl);
-  if(normalizedBackgroundUrl.indexOf('#')>-1){// Comment translated to English.
+  const isTechBg = isTechCanvasBackground(backgroundUrl);
+  const techBgUri = useMemo(() => {
+    if (!isTechBg) return '';
+    return buildTechBackgroundSvgDataUri(parseCanvasTechBackground(backgroundUrl), width, height);
+  }, [isTechBg, backgroundUrl, width, height]);
+  const normalizedBackgroundUrl = isTechBg ? techBgUri : normalizeImageAssetSrc(backgroundUrl);
+  const isSolidColor = !isTechBg && normalizedBackgroundUrl.indexOf('#') > -1;
+  const [background] = useImage(isSolidColor ? '' : normalizedBackgroundUrl);
+
+  if (isSolidColor) {// Comment translated to English.
     return (
       <Rect
         x={0}
@@ -19,9 +32,7 @@ function SvgBackground({ backgroundUrl, width, height}) {
         >
       </Rect>
     )
-  }else{// Comment translated to English.
-    // create image of image src
-    const [background] = useImage(normalizedBackgroundUrl);
+  } else {// Comment translated to English.
     let widthRatio = 1, heightRatio = 1;
     if(background !== undefined) {
       widthRatio = width / background.width;

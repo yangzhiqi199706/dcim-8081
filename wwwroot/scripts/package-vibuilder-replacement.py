@@ -44,7 +44,9 @@ def main():
         path.mkdir(parents=True, exist_ok=True)
         if list(path.iterdir()):
             raise ValueError(f'Site directory must be empty: {directory}')
-    if len(list((payload / 'Images/icon/palette').glob('*.svg'))) != 40:
+    palette = {path.name for path in (payload / 'Images/icon/palette').glob('*.svg')}
+    source_palette = {path.name for path in (Path(__file__).parents[1] / 'public/Images/icon/palette').glob('*.svg')}
+    if not source_palette or palette != source_palette:
         raise ValueError('Palette icon inventory is incomplete')
     archives = []
     for suffix in ['.tar.gz', '.zip']:
@@ -70,7 +72,7 @@ def main():
         encoding='ascii', newline='\n')
     shutil.copyfile(args.readme, stage.with_name(args.name + '-使用说明.md'))
     metadata = {'archiveRoot': 'VIBuilder/', 'deploymentMode': 'rename old directory and upload complete new directory',
-                'systemFiles': len(expected), 'paletteIcons': 40, 'siteDirectories': SITE_DIRECTORIES,
+                'systemFiles': len(expected), 'paletteIcons': len(palette), 'siteDirectories': SITE_DIRECTORIES,
                 'siteDataPolicy': 'empty in package; migrate from the renamed production directory',
                 'archives': archives}
     stage.with_name(args.name + '.json').write_text(json.dumps(metadata, indent=2), encoding='utf-8')

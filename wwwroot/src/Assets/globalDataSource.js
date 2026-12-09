@@ -1,4 +1,5 @@
 import { normalizeDataSourceHost } from './dataSource';
+import { collectIndustrialWidgetBindings } from '../Page/industrialWidgets';
 
 export const GLOBAL_DATA_SOURCE_STORAGE_KEY = 'vibuilder_global_data_source_v1';
 export const DISABLED_GLOBAL_DATA_SOURCE = Object.freeze({ enabled: false, host: '' });
@@ -46,13 +47,24 @@ const withHostOnModuleJson = (moduleJson, host) => {
   const bindings = attrs && Array.isArray(attrs.dataKey) ? attrs.dataKey : null;
   const isAlarmList = moduleJson && Array.isArray(moduleJson.children)
     && moduleJson.children[0] && moduleJson.children[0].className === 'alarmList';
-  if ((!bindings || bindings.length === 0) && !isAlarmList) return moduleJson;
+  const hasIndustrialBindings = collectIndustrialWidgetBindings({ moduleJson }).length > 0;
+  if ((!bindings || bindings.length === 0) && !isAlarmList && !hasIndustrialBindings) return moduleJson;
+  const baseModuleJson = hasIndustrialBindings ? JSON.parse(JSON.stringify(moduleJson)) : moduleJson;
+  if (hasIndustrialBindings) {
+    collectIndustrialWidgetBindings({ moduleJson: baseModuleJson }).forEach((binding) => {
+      if (binding && typeof binding === 'object') {
+        binding.sourceHost = host;
+      }
+    });
+  }
+  const baseAttrs = baseModuleJson.attrs || {};
+  const baseBindings = Array.isArray(baseAttrs.dataKey) ? baseAttrs.dataKey : null;
   return {
-    ...moduleJson,
+    ...baseModuleJson,
     attrs: {
-      ...attrs,
-      ...(isAlarmList ? { alarmListFilter: { ...attrs.alarmListFilter, sourceHost: host } } : {}),
-      ...(bindings ? { dataKey: bindings.map(binding => (
+      ...baseAttrs,
+      ...(isAlarmList ? { alarmListFilter: { ...baseAttrs.alarmListFilter, sourceHost: host } } : {}),
+      ...(baseBindings ? { dataKey: baseBindings.map(binding => (
         binding && typeof binding === 'object' ? { ...binding, sourceHost: host } : binding
       )) } : {}),
     },

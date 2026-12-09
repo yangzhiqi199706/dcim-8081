@@ -78,7 +78,15 @@ export default function DataDetailsHistoryDialog({ target, view: displayView, on
                     {['1h', '24h', '7d', 'custom'].map(value => <button key={value} type="button" data-range={value} aria-pressed={preset === value}
                         onClick={() => chooseRange(value)}>{t('dataDetails.history.ranges.' + value)}</button>)}
                 </div>
-                <button type="button" className="data-details-refresh data-details-history-refresh" disabled={state.loading} onClick={() => setReload(value => value + 1)}>↻ {t(state.loading ? 'dataDetails.refreshing' : 'dataDetails.refresh')}</button>
+                <button type="button" className="data-details-refresh data-details-history-refresh" disabled={state.loading} onClick={() => {
+                    if (preset !== 'custom') {
+                        const freshRange = createHistoryRange(preset);
+                        setRange(freshRange);
+                        setStartInput(localInputTime(freshRange.start));
+                        setEndInput(localInputTime(freshRange.end));
+                    }
+                    setReload(value => value + 1);
+                }}>↻ {t(state.loading ? 'dataDetails.refreshing' : 'dataDetails.refresh')}</button>
                 <button type="button" className="data-details-refresh data-details-history-export" disabled={state.loading || !data || !data.samples.length} title={t('dataDetails.export.historyHint')}
                     onClick={exportHistory}>{t('dataDetails.export.history')}</button>
             </div>
