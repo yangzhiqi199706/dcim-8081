@@ -989,6 +989,7 @@
 }
 
 .ribbonGroup-quality .ribbonCommandLabel,
+.ribbonGroup-textStyle .ribbonCommandLabel,
 .ribbonGroup-replace .ribbonCommandLabel,
 .ribbonGroup-workspace .ribbonCommandLabel,
 .ribbonGroup-save .ribbonCommandLabel,
@@ -1378,7 +1379,7 @@
 
 .designerShell .left,
 .designerShell .eleAttrs {
-    height: calc(100vh - 64px);
+    height: calc(100vh - var(--designer-header-height, var(--designer-ribbon-height)));
     border-color: var(--designer-border);
     background: var(--designer-surface);
 }
@@ -1388,13 +1389,13 @@
 }
 
 .designerShell .left > ul {
-    padding-top: 12px;
+    padding-top: 8px;
     background: #202428;
 }
 
 .designerShell .left > ul li {
-    width: 76px;
-    height: 64px;
+    width: 100%;
+    height: 56px;
     color: var(--designer-muted);
     white-space: nowrap;
     word-break: keep-all;
@@ -1440,6 +1441,27 @@
     background: #2d403d;
 }
 
+.designerShell .left .paletteComponentRow.itmeOne {
+    border-color: #3c4655;
+    background: linear-gradient(110deg, #293344, #252d38);
+    color: #d1dbea;
+}
+
+.designerShell .left .paletteComponentRow.itmeOne:hover,
+.designerShell .left .paletteComponentRow.itmeOne:focus-visible {
+    border-color: #568ad1;
+    background: linear-gradient(110deg, #204578, #223b60);
+    color: #f0f6ff;
+}
+
+.designerShell .left .paletteComponentIconFrame { background: #192839; }
+.designerShell .left .paletteComponentRow img.paletteComponentIcon { border: 0; background: transparent; }
+.designerShell .left .paletteComponentAction { color: #8294ab; }
+.designerShell .left .paletteComponentAction:hover,
+.designerShell .left .paletteComponentAction:focus-visible { background: #ffffff12; color: #cae2ff; }
+.designerShell .left .paletteComponentAction.active { color: #efc16a; }
+.designerShell .left .paletteComponentAction.removing { color: #ff8090; }
+
 .designerShell .canvasBody,
 .designerShell .designerCanvasBody {
     width: calc(100% - 572px);
@@ -1448,7 +1470,7 @@
 
 .designerShell .canvasStage {
     width: calc(100vw - 596px);
-    height: calc(100vh - 104px);
+    height: calc(100vh - var(--designer-header-height, var(--designer-ribbon-height)) - 40px);
 }
 
 .designerShell .canvasStage2 {
@@ -1709,7 +1731,7 @@
 
     .designerShell .canvasStage {
         width: 100vw;
-        height: calc(100vh - 56px);
+        height: calc(100vh - var(--designer-header-height, var(--designer-ribbon-height)) - 40px);
     }
 }
 

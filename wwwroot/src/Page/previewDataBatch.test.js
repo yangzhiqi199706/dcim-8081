@@ -145,3 +145,15 @@ describe('createNonOverlappingRunner', () => {
         await expect(background).resolves.toEqual({ started: true, value: 'background' });
     });
 });
+test('skips general monitoring only when every page shape is known to be asset-only or decorative', () => {
+    const { isAssetOnlyPreview } = require('./previewDataBatch');
+    const shape = (className, attrs = {}, dataKey = []) => ({
+        className: 'Group', attrs: { moduleJson: { attrs: { dataKey }, children: [{ className, attrs }] } }
+    });
+    const page = [shape('cabinetAssets'), shape('assetCapacityChart'), shape('Text', { name: 'description' }), shape('Rect'),
+        { className: 'Line', attrs: { points: [0, 0, 25, 0] } }, { className: 'Transformer', attrs: {} }];
+    expect(isAssetOnlyPreview(page)).toBe(true);
+    expect(isAssetOnlyPreview([...page, shape('alarmList')])).toBe(false);
+    expect(isAssetOnlyPreview([...page, shape('Text', { name: 'description' }, [{ key: '12' }])])).toBe(false);
+    expect(isAssetOnlyPreview([shape('Rect')])).toBe(false);
+});

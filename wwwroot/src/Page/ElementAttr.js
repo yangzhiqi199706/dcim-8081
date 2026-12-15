@@ -1,8 +1,66 @@
 ﻿import React, { memo, useState, useEffect, useReducer, useRef, useCallback } from 'react';
-import { Close, Lock, PermMedia } from '@mui/icons-material';
+import Close from '@mui/icons-material/Close';
+import Lock from '@mui/icons-material/Lock';
+import PermMedia from '@mui/icons-material/PermMedia';
 import httpsend from '../Assets/httpsend';
 import { Select, Button } from 'antd';
 import { t } from '../i18n';
+import WetRowsEditor from './WetRowsEditor';
+import GeometryInput from './GeometryInput';
+import { hasCommandPassword, prepareCommandPassword } from './commandPassword';
+import './CommandPassword.css';
+import { AttributeSections, PropertySection } from './PropertySection';
+import DataDetailsEditor from './DataDetailsEditor';
+import AlarmListScopeEditor from './AlarmListScopeEditor';
+import AlarmListPlaybackEditor from './AlarmListPlaybackEditor';
+import { AlarmListToolsEditor } from './AlarmListTools';
+import { ensureDataTextInfoCardControl, isDataTextShape } from './dataTextInfoCard';
+import PopupAppearanceEditor from './PopupAppearanceEditor';
+import TextBoxEditor from './TextBoxEditor';
+import {
+    ChartEnhanceEditor,
+    DataMatrixEditor,
+    DataTextEnhanceEditor,
+    EnhancedRectEditor,
+    FlowLineEditor,
+    HeaderBarEditor,
+    KpiCardEditor,
+    PanelCardEditor,
+    ProgressBarEditor,
+    SignalGridEditor,
+    StatusBadgeEnhanceEditor,
+    StatusImageTemplateEditor,
+} from './IndustrialWidgetEditors';
+import {
+    CellArrayEditor,
+    DeviceCardEditor,
+    TabPanelEditor,
+    TopoNodeEditor,
+} from './IndustrialWidgetsV4Editors';
+import SetpointRegulatorEditor from './SetpointRegulatorEditor';
+import CabinetAssetsEditor from './CabinetAssetsEditor';
+import DoorAttendanceEditor from './DoorAttendanceEditor';
+import { DoorRemoteControlEditor, DoorStatsChartEditor, DoorStatusCardEditor } from './DoorAccessEditors';
+import PageCarouselEditor from './PageCarouselEditor';
+import { resizeCarouselShape } from './pageCarousel';
+import AssetCapacityChartEditor from './AssetCapacityChartEditor';
+import { normalizeCabinetConfig, resizeCabinetAssetsShape } from './cabinetAssets';
+import { isTextBoxShape } from './textBoxModel';
+import { normalizeDetailConfig, validateDetailConfig } from './dataDetails';
+import {
+    MAX_MODAL_HEIGHT,
+    MAX_MODAL_WIDTH,
+    MIN_MODAL_HEIGHT,
+    MIN_MODAL_WIDTH,
+    PAGE_SWITCH_MODE_MODAL,
+    PAGE_SWITCH_MODE_NEW_TAB,
+    PAGE_SWITCH_MODE_REPLACE,
+    buildWeblinkEventEntry,
+    isBackPageEvent,
+    normalizeWeblinkEvent,
+} from './pageNavigation';
+import { initializeWetRows } from './wetRows';
+import { WET_HOVER_ANIMATIONS, WET_ALWAYS_ANIMATIONS } from './wetAnimations';
 import { createLatestDataSourceRequestGuard, normalizeDataSourceHost } from '../Assets/dataSource';
 import { ensureChartAttributeControls } from './chartAttributeControls';
 // import { Select, Button, message } from 'antd';
@@ -263,8 +321,7 @@ const BatchHostAttributes = memo((props) => {
 
     if (!bindingState.available) return null;
 
-    return <>
-        <div className="attrTitle">{t('designer.batchHost.title')}</div>
+    return <PropertySection title={t('designer.batchHost.title')}>
         <div className="attrBox batchHostSelectionCount">{t('designer.batchHost.selectedElements').replace('{count}', String(selectedShapes.length))}</div>
         <div className="attrBox">
             <label>{t('designer.batchHost.host')}</label>
@@ -287,7 +344,7 @@ const BatchHostAttributes = memo((props) => {
                 }}
             >{t('designer.batchHost.apply')}</Button>
         </div>
-    </>;
+    </PropertySection>;
 });
 
 const getBatchSelectOptions = (attributeType) => {
@@ -380,7 +437,7 @@ const BatchCommonAttributeControl = memo((props) => {
             <label>{attribute.attrName}</label>
             <input
                 type="color"
-                defaultValue={state.value || '#000000'}
+                value={state.value || '#000000'}
                 onChange={(event) => applyValue(event.target.value)}
             />
         </div>;
@@ -403,19 +460,17 @@ const BatchCommonAttributes = memo((props) => {
     const selectedShapes = Array.isArray(props.selectedShapes) ? props.selectedShapes : [];
     const groups = getBatchCommonAttributeGroups(selectedShapes);
     if (groups.length === 0) return null;
-    return <>
-        <div className="attrTitle">{t('designer.batchAttributes.title')}</div>
+    return <PropertySection title={t('designer.batchAttributes.title')}>
         <div className="attrBox batchHostSelectionCount">{t('designer.batchHost.selectedElements').replace('{count}', String(selectedShapes.length))}</div>
-        {groups.map((group, groupIndex) => <React.Fragment key={`${group.name || 'group'}-${groupIndex}`}>
-            <div className="attrTitle">{group.name}</div>
+        {groups.map((group, groupIndex) => <PropertySection key={`${group.name || 'group'}-${groupIndex}`} title={group.name}>
             {group.attributes.map((attribute) => <BatchCommonAttributeControl
                 key={getAttributeIdentity(attribute)}
                 attribute={attribute}
                 selectedShapes={selectedShapes}
                 onApply={props.onBatchCommonAttributeChange}
             />)}
-        </React.Fragment>)}
-    </>;
+        </PropertySection>)}
+    </PropertySection>;
 });
 
 const BatchAttributes = memo((props) => {
@@ -446,6 +501,7 @@ const ElementAttr = memo((props) => {
         return <BatchAttributes
             selectedShapes={props.selectedShapes}
             useSlaveId={useSlaveId}
+            globalDataSourceHost={props.globalDataSourceHost}
             onBatchHostBindingChange={props.onBatchHostBindingChange}
             onBatchCommonAttributeChange={props.onBatchCommonAttributeChange}
         />;
@@ -474,6 +530,7 @@ const ElementAttr = memo((props) => {
     let shapeAttr = dragShape.moduleJson;// Comment translated to English.
     if (!shapeAttr.attrs) shapeAttr.attrs = {};
     if (!Array.isArray(shapeAttr.children)) shapeAttr.children = [];
+    shapeAttr.attrs.moduleAttr = ensureDataTextInfoCardControl(dragShape);
     const isEchartComponent = !!(shapeAttr.children && shapeAttr.children.some((v) => v.className === 'Echart'));
     if (isEchartComponent) {
         const echartChild = shapeAttr.children.find((v) => v.className === 'Echart');
@@ -494,6 +551,11 @@ const ElementAttr = memo((props) => {
     let newparamDevId = null;
     let newparam = null;
     let initialDataSourceHost = '';
+    const isAlarmListComponent = shapeAttr.children.some(child => child.className === 'alarmList');
+    if (isAlarmListComponent && shapeAttr.attrs.alarmListFilter) {
+        try { initialDataSourceHost = normalizeDataSourceHost(shapeAttr.attrs.alarmListFilter.sourceHost || ''); }
+        catch (error) { initialDataSourceHost = ''; }
+    }
     if (shapeAttr.attrs.dataKey && shapeAttr.attrs.dataKey.length > 0 && shapeAttr.attrs.dataKey[0].hasOwnProperty('key')) {
         newparamDevId = shapeAttr.attrs.dataKey[0].key + '&' + shapeAttr.attrs.dataKey[0].type + '/' + shapeAttr.attrs.dataKey[0].src
         // Comment translated to English.
@@ -501,7 +563,7 @@ const ElementAttr = memo((props) => {
             newparam = shapeAttr.attrs.dataKey[0].name + '~' + shapeAttr.attrs.dataKey[0].type + '%' + shapeAttr.attrs.dataKey[0].cmdtype + '|' + shapeAttr.attrs.dataKey[0].src
         }
     }
-    if (shapeAttr.attrs.dataKey && shapeAttr.attrs.dataKey.length > 0) {
+    if (!isAlarmListComponent && shapeAttr.attrs.dataKey && shapeAttr.attrs.dataKey.length > 0) {
         try {
             initialDataSourceHost = normalizeDataSourceHost(shapeAttr.attrs.dataKey[0].sourceHost || '');
         } catch (error) {
@@ -567,6 +629,12 @@ const ElementAttr = memo((props) => {
         if (dragShape.clickEvnt[0].hasOwnProperty('videoChannel')) {
             newclicktype = 'videoChannel';
         }
+        if (dragShape.clickEvnt[0].hasOwnProperty('dataDetails')) {
+            newclicktype = 'dataDetails';
+        }
+        if (isBackPageEvent(dragShape.clickEvnt[0])) {
+            newclicktype = 'backPage';
+        }
         // if (dragShape.clickEvnt[0].hasOwnProperty('full')) {
         //     newclicktype = 'full';
         // }
@@ -589,6 +657,13 @@ const ElementAttr = memo((props) => {
     const [commandList, setcommandList] = useState([]);// Comment translated to English.
     const [videoList, setvideoList] = useState([]);// Comment translated to English.
     const [command, setcommand] = useState(newcommand);// Comment translated to English.
+    const [commandPasswordDraft, setCommandPasswordDraft] = useState('');
+    const [commandPasswordCleared, setCommandPasswordCleared] = useState(false);
+    const [commandPasswordSaving, setCommandPasswordSaving] = useState(false);
+    const [commandPasswordError, setCommandPasswordError] = useState('');
+    const commandPasswordSaveRef = useRef(0);
+    const commandPasswordBusyRef = useRef(false);
+    useEffect(() => () => { commandPasswordSaveRef.current += 1; }, []);
     const [clickDesc, setclickDesc] = useState(dragShape.clickEvnt ? JSON.stringify(dragShape.clickEvnt) : null);// Comment translated to English.
     const [tipsVal, settipsVal] = useState(dragShape.tipsVal ? dragShape.tipsVal : 1);// Comment translated to English.
 
@@ -617,6 +692,17 @@ const ElementAttr = memo((props) => {
 
     const [showDevBox, setshowDevBox] = useState(0);// Comment translated to English.
     const [showParamBox, setshowParamBox] = useState(0);// Comment translated to English.
+    const [wetBindingRow, setWetBindingRow] = useState(null);
+    const consumedBindingEditRef = useRef(null);
+    const bindingEditRequest = props.bindingEditRequest;
+    useEffect(() => {
+        if (!bindingEditRequest || bindingEditRequest.id !== shapeId || !isDataTextShape(dragShape)
+            || consumedBindingEditRef.current === bindingEditRequest.serial) return;
+        consumedBindingEditRef.current = bindingEditRequest.serial;
+        setWetBindingRow(null);
+        setshowParamBox(1);
+        if (props.onBindingEditHandled) props.onBindingEditHandled(bindingEditRequest);
+    }, [bindingEditRequest, shapeId, dragShape, props.onBindingEditHandled]);
     const [showParamsBox, setshowParamsBox] = useState(0);// Comment translated to English.
     const [showPagesBox, setshowPagesBox] = useState(0);// Comment translated to English.
     const [showEventsBox, setshowEventsBox] = useState(0);// Comment translated to English.
@@ -800,12 +886,25 @@ const ElementAttr = memo((props) => {
     };
 
     const [clickType, setclickType] = useState(newclicktype);// Comment translated to English.
+    const [detailConfig, setDetailConfig] = useState(() => normalizeDetailConfig(dragShape.clickEvnt && dragShape.clickEvnt[0] && dragShape.clickEvnt[0].dataDetails));
     const [eleLink, seteleLink] = useState((dragShape.clickEvnt && dragShape.clickEvnt.length > 0 && dragShape.clickEvnt[0].hasOwnProperty('link')) ? dragShape.clickEvnt[0]['link'] : null);// Comment translated to English.
     const [neweleLink, setneweleLink] = useState((dragShape.clickEvnt && dragShape.clickEvnt.length > 0 && dragShape.clickEvnt[0].hasOwnProperty('newlink')) ? dragShape.clickEvnt[0]['newlink'] : null);// Comment translated to English.
+    const initialWeblinkConfig = normalizeWeblinkEvent(
+        dragShape.clickEvnt && dragShape.clickEvnt.length > 0 && dragShape.clickEvnt[0].hasOwnProperty('weblink')
+            ? dragShape.clickEvnt[0]
+            : null
+    );
     const [savePagePidSel, setsavePagePidSel] = useState();// Comment translated to English.
-    const [savePagePid, setsavePagePid] = useState((dragShape.clickEvnt && dragShape.clickEvnt.length > 0 && dragShape.clickEvnt[0].hasOwnProperty('weblink')) ? dragShape.clickEvnt[0]['weblink'] : null);// Comment translated to English.
+    const [savePagePid, setsavePagePid] = useState(initialWeblinkConfig.weblink || null);// Comment translated to English.
     const [savePagePname, setsavePagePname] = useState();// Comment translated to English.
-    const [videoChannel, setvideoChannel] = useState((dragShape.clickEvnt && dragShape.clickEvnt.length > 0 && dragShape.clickEvnt[0].hasOwnProperty('videoChannel')) ? dragShape.clickEvnt[0]['videoChannel'] : null);// Comment translated to English.
+    const [pageSwitchMode, setPageSwitchMode] = useState(initialWeblinkConfig.openMode);
+    const [pageModalWidth, setPageModalWidth] = useState(initialWeblinkConfig.modalWidth);
+    const [pageModalHeight, setPageModalHeight] = useState(initialWeblinkConfig.modalHeight);
+    const [videoChannel, setvideoChannel] = useState(
+        Array.isArray(dragShape.clickEvnt)
+            ? dragShape.clickEvnt.map((item) => item && item.videoChannel).filter(Boolean)
+            : []
+    );
 
     // Comment translated to English.
 
@@ -1000,8 +1099,7 @@ const ElementAttr = memo((props) => {
         let pname = '';
         if (res && Array.isArray(res.data)) {
             res.data.forEach((el) => {
-                // Comment translated to English.
-                if (savePagePid === el.id) pname = el.PageName;
+                if (savePagePid !== null && savePagePid !== undefined && String(savePagePid) === String(el.id)) pname = el.PageName;
                 const firstChildren = Array.isArray(el.children) ? el.children : [];
                 let firstop = {
                     value: el.id + '-' + el.PageName,
@@ -1009,7 +1107,7 @@ const ElementAttr = memo((props) => {
                 }
                 if (firstChildren.length !== 0) {
                     firstChildren.forEach((y) => {
-                        if (savePagePid === y.id) pname = y.PageName;
+                        if (savePagePid !== null && savePagePid !== undefined && String(savePagePid) === String(y.id)) pname = y.PageName;
                         const secondChildren = Array.isArray(y.children) ? y.children : [];
                         let secop = {
                             value: y.id + '-' + y.PageName,
@@ -1017,7 +1115,7 @@ const ElementAttr = memo((props) => {
                         }
                         if (secondChildren.length !== 0) {
                             secondChildren.forEach((m) => {
-                                if (savePagePid === m.id) pname = m.PageName;
+                                if (savePagePid !== null && savePagePid !== undefined && String(savePagePid) === String(m.id)) pname = m.PageName;
                                 let throp = {
                                     value: m.id + '-' + m.PageName,
                                     label: m.PageName
@@ -1038,42 +1136,34 @@ const ElementAttr = memo((props) => {
 
     // Comment translated to English.
     const getVideoListData = async () => {
-        let videoList = [];
-        // Comment translated to English.
-        let resLogin = await httpsend.getDataVideo('api/user/login?username=admin&password=551c76780e34e1c1fab9ff85dfc79947', {});
-        if (resLogin) {
-            // Comment translated to English.
-            let resDev = await httpsend.getDataVideo('api/device/query/devices?page=1&count=100', {});
-            if (resDev && resDev.data && Array.isArray(resDev.data.list)) {
-                if (resDev.data.list.length !== 0) {
-                    resDev.data.list.forEach(async (n) => {
-                        // Comment translated to English.
-                        let channelurl = 'api/device/query/tree/' + n.deviceId + '?page=1&count=100&parentId=' + n.deviceId + '&onlyCatalog=false';
-                        let resChannel = await httpsend.getDataVideo(channelurl, {});
-                        if (resChannel && resChannel.data && Array.isArray(resChannel.data.list)) {
-                            if (resChannel.data.list.length !== 0) {
-                                resChannel.data.list.forEach(async (y) => {
-                                    videoList.push({
-                                        label: n.name + '[' + y.name + ']',
-                                        value: n.deviceId + '_' + y.id
-                                    })
-                                });
-                                setvideoList(videoList);
-                            } else {
-                                setvideoList([]);
-                            }
-                        } else {
-                            setvideoList([]);
-                        }
-                    });
-                } else {
-                    setvideoList([]);
-                }
-            } else {
+        try {
+            const resLogin = await httpsend.getDataVideo('api/user/login?username=admin&password=551c76780e34e1c1fab9ff85dfc79947', {});
+            if (!resLogin) return;
+            const resDev = await httpsend.getDataVideo('api/device/query/devices?page=1&count=100', {});
+            if (!resDev || !resDev.data || !Array.isArray(resDev.data.list) || resDev.data.list.length === 0) {
                 setvideoList([]);
+                return;
             }
+            const channelLists = await Promise.all(resDev.data.list.map(async (n) => {
+                try {
+                    const channelurl = 'api/device/query/tree/' + n.deviceId + '?page=1&count=100&parentId=' + n.deviceId + '&onlyCatalog=false';
+                    const resChannel = await httpsend.getDataVideo(channelurl, {});
+                    if (resChannel && resChannel.data && Array.isArray(resChannel.data.list)) {
+                        return resChannel.data.list.map((y) => ({
+                            label: n.name + '[' + y.name + ']',
+                            value: n.deviceId + '_' + y.id,
+                        }));
+                    }
+                } catch (err) {
+                    return [];
+                }
+                return [];
+            }));
+            setvideoList(channelLists.flat());
+        } catch (err) {
+            setvideoList([]);
         }
-    }
+    };
     useEffect(() => {
         const hasOpenLayer = showDevBox === 1 || showParamBox === 1 || showParamsBox === 1 || showClickBox === 1 || showPagesBox === 1 || showEventsBox === 1;
         if (hasOpenLayer) {
@@ -1271,8 +1361,15 @@ const ElementAttr = memo((props) => {
     const onEventsOptionSearch = (value) => { };
     // Comment translated to English.
     const onLinkOptionChange = (value) => {
-        setsavePagePid(splitToken(value, '-', 0));
-        setsavePagePname(splitToken(value, '-', 1))
+        const raw = String(value || '');
+        const sepIdx = raw.indexOf('-');
+        if (sepIdx === -1) {
+            setsavePagePid(raw);
+            setsavePagePname('');
+        } else {
+            setsavePagePid(raw.slice(0, sepIdx));
+            setsavePagePname(raw.slice(sepIdx + 1));
+        }
     };
     const onlinkOptionSearch = (value) => { };
     // Comment translated to English.
@@ -1282,6 +1379,10 @@ const ElementAttr = memo((props) => {
     const filterOption = (input, option) => (option && option.label).toLowerCase().includes(input.toLowerCase());
     // Comment translated to English.
     const onClickOptionChange = (value) => {
+        commandPasswordSaveRef.current += 1;
+        commandPasswordBusyRef.current = false;
+        setCommandPasswordSaving(false);
+        setCommandPasswordError('');
         setclickType(value);
     };
 
@@ -1309,6 +1410,189 @@ const ElementAttr = memo((props) => {
         }
     }
     // Comment translated to English.
+    const hoverSensor = shapeAttr.children.find(child => child.className === 'wetHtml' && child.attrs.hoverOnly);
+    if (hoverSensor) {
+        attrList.push(<WetRowsEditor key={'wet-rows-' + shapeId} moduleJson={shapeAttr}
+            onChange={moduleJson => props.onChange({ ...dragShape, moduleJson })}
+            onBind={rowId => {
+                setWetBindingRow(rowId);
+                setparam(null);
+                setcusparam(null);
+                setshowParamBox(1);
+            }} />);
+        attrList.push(<div className="attrBox" key="temperature-humidity-label-display">
+            <label>{t('temperatureHumidity2.labelDisplay')}</label>
+            <select value={hoverSensor.attrs.labelDisplay || 'hover'}
+                onChange={(event) => handleValChange({ target: {
+                    value: event.target.value,
+                    dataset: { ...event.target.dataset }
+                } })}
+                data-attrcode="labelDisplay"
+                data-attrtype="labelDisplay"
+                data-attrwhere={hoverSensor.attrs.name}>
+                <option value="always">{t('temperatureHumidity2.always')}</option>
+                <option value="hover">{t('temperatureHumidity2.hover')}</option>
+            </select>
+        </div>);
+        const alwaysVisible = hoverSensor.attrs.labelDisplay === 'always';
+        const animationField = alwaysVisible ? 'alwaysAnimation' : 'hoverAnimation';
+        const animationOptions = alwaysVisible ? WET_ALWAYS_ANIMATIONS : WET_HOVER_ANIMATIONS;
+        attrList.push(<div className="attrBox" key="temperature-humidity-animation">
+            <label>{t('temperatureHumidity2.' + animationField)}</label>
+            <select aria-label={t('temperatureHumidity2.' + animationField)}
+                value={hoverSensor.attrs[animationField] || (alwaysVisible ? 'none' : 'fade')}
+                onChange={event => {
+                    hoverSensor.attrs[animationField] = event.target.value;
+                    props.onChange({ ...dragShape });
+                }}>
+                {animationOptions.map(value => <option key={value} value={value}>
+                    {t('temperatureHumidity2.animations.' + value)}
+                </option>)}
+            </select>
+        </div>);
+    }
+    if (isTextBoxShape(dragShape)) {
+        attrList.push(<TextBoxEditor key={`text-box:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (isDataTextShape(dragShape)) {
+        attrList.push(<DataTextEnhanceEditor key={`data-text-enhance:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    const firstChildNode = shapeAttr.children && shapeAttr.children[0] ? shapeAttr.children[0] : null;
+    if (firstChildNode && firstChildNode.className === 'Text' && firstChildNode.attrs && firstChildNode.attrs.name === 'complexTextValue') {
+        attrList.push(<StatusBadgeEnhanceEditor key={`status-badge:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'Image' && firstChildNode.attrs && firstChildNode.attrs.name === 'statusImage') {
+        attrList.push(<StatusImageTemplateEditor key={`status-image-tpl:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'Echart') {
+        attrList.push(<ChartEnhanceEditor key={`chart-enhance:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'Rect' && firstChildNode.attrs && firstChildNode.attrs.name === 'myShape') {
+        attrList.push(<EnhancedRectEditor key={`rect-enhance:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'flowLine') {
+        attrList.push(<FlowLineEditor key={`flow-line:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'dataMatrix') {
+        attrList.push(<DataMatrixEditor key={`data-matrix:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'signalGrid') {
+        attrList.push(<SignalGridEditor key={`signal-grid:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'kpiCard') {
+        attrList.push(<KpiCardEditor key={`kpi-card:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'progressBar') {
+        attrList.push(<ProgressBarEditor key={`progress-bar:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'headerBar') {
+        attrList.push(<HeaderBarEditor key={`header-bar:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'panelCard') {
+        attrList.push(<PanelCardEditor key={`panel-card:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'cellArray') {
+        attrList.push(<CellArrayEditor key={`cell-array:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'deviceCard') {
+        attrList.push(<DeviceCardEditor key={`device-card:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'topoNode') {
+        attrList.push(<TopoNodeEditor key={`topo-node:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'tabPanel') {
+        attrList.push(<TabPanelEditor key={`tab-panel:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    const popupActions = dragShape.clickEvnt || shapeAttr.clickEvnt || [];
+    const assetChartChild = shapeAttr.children && shapeAttr.children.find(child => child.className === 'assetCapacityChart');
+    if (assetChartChild) {
+        attrList.push(<div className="attrTitle" key="asset-chart-title">{t('assetCharts.' + assetChartChild.attrs.kind)}</div>);
+        attrList.push(<AssetCapacityChartEditor key={`asset-chart:${shapeId}`} kind={assetChartChild.attrs.kind}
+            value={shapeAttr.attrs.assetCapacityChart}
+            onChange={assetCapacityChart => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, assetCapacityChart } },
+            })} />);
+    }
+    if (shapeAttr.children && shapeAttr.children.some(child => child.className === 'doorAttendance')) {
+        attrList.push(<div className="attrTitle" key="door-attendance-title">{t('doorAttendance.title')}</div>);
+        attrList.push(<DoorAttendanceEditor key={`door-attendance:${shapeId}`} value={shapeAttr.attrs.doorAttendance}
+            onChange={doorAttendance => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, doorAttendance } },
+            })} />);
+    }
+    if (shapeAttr.children && shapeAttr.children.some(child => child.className === 'doorStatusCard')) {
+        attrList.push(<div className="attrTitle" key="door-status-card-title">{t('doorAccess.statusTitle')}</div>);
+        attrList.push(<DoorStatusCardEditor key={`door-status-card:${shapeId}`} value={shapeAttr.attrs.doorStatusCard}
+            onChange={doorStatusCard => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, doorStatusCard } },
+            })} />);
+    }
+    if (shapeAttr.children && shapeAttr.children.some(child => child.className === 'doorRemoteControl')) {
+        attrList.push(<div className="attrTitle" key="door-remote-control-title">{t('doorAccess.remoteTitle')}</div>);
+        attrList.push(<DoorRemoteControlEditor key={`door-remote-control:${shapeId}`} value={shapeAttr.attrs.doorRemoteControl}
+            onChange={doorRemoteControl => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, doorRemoteControl } },
+            })} />);
+    }
+    if (shapeAttr.children && shapeAttr.children.some(child => child.className === 'doorStatsChart')) {
+        attrList.push(<div className="attrTitle" key="door-stats-chart-title">{t('doorAccess.statsTitle')}</div>);
+        attrList.push(<DoorStatsChartEditor key={`door-stats-chart:${shapeId}`} value={shapeAttr.attrs.doorStatsChart}
+            onChange={doorStatsChart => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, doorStatsChart } },
+            })} />);
+    }
+    if (shapeAttr.children && shapeAttr.children.some(child => child.className === 'pageCarousel')) {
+        attrList.push(<div className="attrTitle" key="page-carousel-title">{t('pageCarousel.title')}</div>);
+        attrList.push(<PageCarouselEditor key={`page-carousel:${shapeId}`} value={shapeAttr.attrs.pageCarousel}
+            onChange={pageCarousel => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, pageCarousel } },
+            })}
+            onResize={(width, height) => props.onChange(resizeCarouselShape(dragShape, width, height))} />);
+    }
+    const cabinetChild = shapeAttr.children && shapeAttr.children.find(child => child.className === 'cabinetAssets');
+    if (cabinetChild) {
+        attrList.push(<div className="attrTitle" key="cabinet-assets-title">{t('cabinetAssets.title')}</div>);
+        attrList.push(<CabinetAssetsEditor key={`cabinet-assets:${shapeId}`} value={shapeAttr.attrs.cabinetAssets}
+            batchSource={dragShape} batchContext={props.cabinetBatchContext} onBatchCreate={props.onCreateCabinets}
+            onResize={(width, height, patch) => props.onChange(resizeCabinetAssetsShape({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs,
+                    cabinetAssets: { ...normalizeCabinetConfig(shapeAttr.attrs.cabinetAssets), ...patch } } },
+            }, width, height))}
+            onChange={cabinetAssets => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, cabinetAssets } },
+            })} />);
+    }
+    const regulatorChild = shapeAttr.children && shapeAttr.children.find(child => child.className === 'setpointRegulator');
+    if (regulatorChild) {
+        attrList.push(<div className="attrTitle" key="regulator-title">{t(regulatorChild.attrs.kind === 'humidity' ? 'regulator.humidityTitle' : 'regulator.temperatureTitle')}</div>);
+        attrList.push(<SetpointRegulatorEditor key={`regulator:${shapeId}`} value={shapeAttr.attrs.regulator} kind={regulatorChild.attrs.kind}
+            onChange={regulator => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, regulator } },
+            })} />);
+    }
+    if (cabinetChild || isAlarmListComponent || isDataTextShape(dragShape) || (popupActions[0] && popupActions[0].dataDetails)) {
+        attrList.push(<PopupAppearanceEditor key={`popup:${shapeId}`} value={shapeAttr.attrs.popupBackgroundColor}
+            defaultColor={isAlarmListComponent ? '#111f30' : '#1b2b41'} onChange={popupBackgroundColor => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, popupBackgroundColor } },
+            })} />);
+    }
+    if (isAlarmListComponent) {
+        attrList.push(<div className="attrTitle" key="alarm-list-tools-title">{t('alarmListTools.title')}</div>);
+        attrList.push(<AlarmListToolsEditor key={`tools:${shapeId}`} value={shapeAttr.attrs.alarmListTools}
+            onChange={alarmListTools => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, alarmListTools } },
+            })} />);
+        attrList.push(<div className="attrTitle" key="alarm-list-playback-title">{t('alarmListPlayback.title')}</div>);
+        attrList.push(<AlarmListPlaybackEditor key={`playback:${shapeId}`} value={shapeAttr.attrs.alarmListPlayback}
+            onChange={alarmListPlayback => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, alarmListPlayback } },
+            })} />);
+        attrList.push(<div className="attrTitle" key="alarm-list-scope-title">{t('alarmListFilter.title')}</div>);
+        attrList.push(<AlarmListScopeEditor key={`${shapeId}:${dataSourceHost}`} value={shapeAttr.attrs.alarmListFilter}
+            sourceHost={dataSourceHost} onChange={alarmListFilter => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, alarmListFilter } },
+            })} />);
+    }
     if (shapeAttr.attrs.moduleAttr) {
         shapeAttr.attrs.moduleAttr.forEach((ats, y) => {
             let tleunikey = shapeId + '-' + y;// Comment translated to English.
@@ -1316,6 +1600,19 @@ const ElementAttr = memo((props) => {
             ats.attrGroupContent.forEach((a, z) => {
                 const val = shapeAttr.children.find((v) => v.attrs.name === a.attrWhere);
                 let unikey = shapeId + '-' + y + '-' + z;
+                if (a.attrType === 'infoCardSwitch') {
+                    const enabled = shapeAttr.attrs.infoCardEnabled === true || shapeAttr.attrs.infoCardEnabled === '2';
+                    attrList.push(<div className="attrBox data-text-info-card-control" key={unikey}>
+                        <label>{t('dataText.infoCard')}</label>
+                        <button type="button" role="switch" aria-label={t('dataText.infoCard')} aria-checked={enabled}
+                            className="data-text-info-card-switch" onClick={() => props.onChange({ ...dragShape,
+                                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, infoCardEnabled: !enabled } },
+                            }, true)}>
+                            <span aria-hidden="true" className="data-text-info-card-track"><span /></span>
+                            <span>{t(enabled ? 'dataText.infoCardOn' : 'dataText.infoCardOff')}</span>
+                        </button>
+                    </div>);
+                }
                 if (a.attrType === 'textarea') {
                     attrList.push(<div className="attrBox" key={unikey}>
                         <label>{a.attrName}</label>
@@ -1540,38 +1837,38 @@ const ElementAttr = memo((props) => {
 
                 }
                 if (a.attrType === 'hardwareInputNew') {
-                    if (a.attrCode === 'dataDevKey') {// Comment translated to English.
+                    if (a.attrCode === 'dataDevKey' && !hoverSensor) {// Comment translated to English.
                         attrList.push(<div className="attrBox" key={unikey}>
                             <label>{a.attrName}</label>
-                            <textarea className="attrTextarea" autoComplete="off" id="defDevKey" placeholder="" readOnly="readonly" defaultValue={paramData}></textarea>
+                            <textarea className="attrTextarea" autoComplete="off" id="defDevKey" placeholder="" readOnly="readonly" value={paramData || ''}></textarea>
                             <button className="attrBtn" data-attrwhere={a.attrWhere} onClick={() => setshowDevBox(1)}>{t('auto.k0448')}</button>
                         </div>)
                     }
                     if (a.attrCode === 'dataKey') {// Comment translated to English.
                         attrList.push(<div className="attrBox" key={unikey}>
                             <label>{a.attrName}</label>
-                            <textarea className="attrTextarea" autoComplete="off" id="defDataKey" placeholder="" readOnly="readonly" defaultValue={paramData}></textarea>
+                            <textarea className="attrTextarea" autoComplete="off" id="defDataKey" placeholder="" readOnly="readonly" value={paramData || ''}></textarea>
                             <button className="attrBtn" data-attrwhere={a.attrWhere} onClick={() => setshowParamBox(1)}>{t('auto.k0449')}</button>
                         </div>)
                     }
                     if (a.attrCode === 'dataParamsKey') {// Comment translated to English.
                         attrList.push(<div className="attrBox" key={unikey}>
                             <label>{a.attrName}</label>
-                            <textarea className="attrTextarea" autoComplete="off" id="defDataParamsKey" placeholder="" readOnly="readonly" defaultValue={paramData}></textarea>
+                            <textarea className="attrTextarea" autoComplete="off" id="defDataParamsKey" placeholder="" readOnly="readonly" value={paramData || ''}></textarea>
                             <button className="attrBtn" data-attrwhere={a.attrWhere} onClick={() => setshowParamsBox(1)}>{t('auto.k0450')}</button>
                         </div>)
                     }
                     if (a.attrCode === 'pageKey') {// Comment translated to English.
                         attrList.push(<div className="attrBox" key={unikey}>
                             <label>{a.attrName}</label>
-                            <textarea className="attrTextarea" autoComplete="off" id="defPageKey" placeholder="" readOnly="readonly" defaultValue={paramData}></textarea>
+                            <textarea className="attrTextarea" autoComplete="off" id="defPageKey" placeholder="" readOnly="readonly" value={paramData || ''}></textarea>
                             <button className="attrBtn" data-attrwhere={a.attrWhere} onClick={() => setshowPagesBox(1)}>{t('auto.k0451')}</button>
                         </div>)
                     }
                     if (a.attrCode === 'eventKey') {// Comment translated to English.
                         attrList.push(<div className="attrBox" key={unikey}>
                             <label>{a.attrName}</label>
-                            <textarea className="attrTextarea" autoComplete="off" id="defEventsKey" placeholder="" readOnly="readonly" defaultValue={paramData}></textarea>
+                            <textarea className="attrTextarea" autoComplete="off" id="defEventsKey" placeholder="" readOnly="readonly" value={paramData || ''}></textarea>
                             <button className="attrBtn" data-attrwhere={a.attrWhere} onClick={() => setshowEventsBox(1)}>{t('auto.k0452')}</button>
                         </div>)
                     }
@@ -1588,7 +1885,7 @@ const ElementAttr = memo((props) => {
                     //     </div>)
                     // }
                 }
-                if (a.attrType === 'whereStatusTableNew') {
+                if (a.attrType === 'whereStatusTableNew' && !(firstChildNode && firstChildNode.className === 'Text' && firstChildNode.attrs && firstChildNode.attrs.name === 'complexTextValue')) {
                     attrList.push(<table className="attrTable" key={unikey}>
                         <thead>
                             <tr>
@@ -1813,17 +2110,14 @@ const ElementAttr = memo((props) => {
                     attrList.push(<div className="attrBox" key={unikey}>
                         <label>{a.attrName}</label>
                         <select
+                            value={val.attrs[a.attrCode] || ''}
                             onChange={handleValChange}
                             data-attrcode={a.attrCode}
                             data-attrtype={a.attrType}
                             data-attrwhere={a.attrWhere}>
-                            {selectOptions && selectOptions.map((va, n) => {
-                                if (val.attrs[a.attrCode] && va.data === val.attrs[a.attrCode]) {
-                                    return <option value={va.data} selected key={n}>{va.data}</option>
-                                } else {
-                                    return <option value={va.data} key={n}>{va.data}</option>
-                                }
-                            })}
+                            {selectOptions && selectOptions.map((va, n) => (
+                                <option value={va.data} key={n}>{va.data}</option>
+                            ))}
                         </select>
                     </div>)
                 }
@@ -1880,7 +2174,27 @@ const ElementAttr = memo((props) => {
         <div className="attrBox" key={shapeId + '0001'}>
             <label>{t('auto.k0474')}</label>
             <textarea className="attrTextarea" autoComplete="off" id="defClickKey" placeholder="" readOnly="readonly" defaultValue={clickDesc} style={{ height: 75, width: 115 }}></textarea>
-            <button className="attrBtn" onClick={() => setshowClickBox(1)}>{t('auto.k0475')}</button>
+            <button className="attrBtn" onClick={() => {
+                commandPasswordSaveRef.current += 1;
+                commandPasswordBusyRef.current = false;
+                setCommandPasswordSaving(false);
+                setCommandPasswordDraft('');
+                setCommandPasswordCleared(false);
+                setCommandPasswordError('');
+                setcommand(newcommand);
+                setDetailConfig(normalizeDetailConfig(dragShape.clickEvnt && dragShape.clickEvnt[0] && dragShape.clickEvnt[0].dataDetails));
+                const currentWeblink = normalizeWeblinkEvent(
+                    dragShape.clickEvnt && dragShape.clickEvnt.length > 0 && dragShape.clickEvnt[0].hasOwnProperty('weblink')
+                        ? dragShape.clickEvnt[0]
+                        : null
+                );
+                setsavePagePid(currentWeblink.weblink || null);
+                setPageSwitchMode(currentWeblink.openMode);
+                setPageModalWidth(currentWeblink.modalWidth);
+                setPageModalHeight(currentWeblink.modalHeight);
+                setclickType(newclicktype);
+                setshowClickBox(1);
+            }}>{t('auto.k0475')}</button>
         </div>
     )
     attrList.push(
@@ -1908,13 +2222,13 @@ const ElementAttr = memo((props) => {
     )
     // Comment translated to English.
     attrList.push(
-        <div className="layui-layer" key={shapeId + '0002'} id="chooseClick" ref={(node) => { dialogRefs.current.chooseClick = node; }} style={getDialogStyle('chooseClick', showClickBox === 1)}>
+        <div className={`layui-layer${clickType === 'dataDetails' ? ' data-details-config-dialog' : ''}`} key={shapeId + '0002'} id="chooseClick" ref={(node) => { dialogRefs.current.chooseClick = node; }} style={getDialogStyle('chooseClick', showClickBox === 1)}>
             <div className="layui-layer-title" onMouseDown={(e) => handleDialogMouseDown('chooseClick', e)}>{t('auto.k0477')}</div>
             <div className="layui-layer-content">
                 <div className="attrBox">
                     <label>{t('auto.k0478')}</label>
                     <Select
-                        defaultValue={clickType}
+                        value={clickType}
                         onChange={onClickOptionChange}
                         options={[
                             {
@@ -1930,12 +2244,20 @@ const ElementAttr = memo((props) => {
                                 label: t('auto.k0424')
                             },
                             {
+                                value: 'backPage',
+                                label: t('pageSwitch.backPage')
+                            },
+                            {
                                 value: 'newlink',
                                 label: t('auto.k0425')
                             },
                             {
                                 value: 'videoChannel',
                                 label: t('auto.k0426')
+                            },
+                            {
+                                value: 'dataDetails',
+                                label: t('dataDetails.title')
                             },
                             {
                                 value: 'None',
@@ -1952,7 +2274,11 @@ const ElementAttr = memo((props) => {
                         ]}
                     />
                 </div >
-                {clickType === 'order' && <div className="attrBox">
+                {showClickBox === 1 && clickType === 'dataDetails' && <>
+                    <DataDetailsEditor value={detailConfig} onChange={setDetailConfig} sourceHost={dataSourceHost} />
+                    {validateDetailConfig(detailConfig) && <div className="data-details-config-error" role="status">{t(validateDetailConfig(detailConfig))}</div>}
+                </>}
+                {clickType === 'order' && <><div className="attrBox">
                     <label>{t('auto.k0479')}</label>
                     <Select
                         mode="multiple"
@@ -1960,12 +2286,25 @@ const ElementAttr = memo((props) => {
                             width: '100%',
                         }}
                         placeholder={t('auto.k0512')}
-                        defaultValue={command}
+                        value={command}
                         onChange={onCommandOptionChange}
                         onSearch={onCommandOptionSearch}
                         options={commandList}
                     />
-                </div>}
+                </div>
+                <div className="attrBox">
+                    <label htmlFor="command-password-setting">{t('commandPassword.set')}</label>
+                    <div className="command-password-setting">
+                        <input id="command-password-setting" type="password" autoComplete="new-password" maxLength={72}
+                            value={commandPasswordDraft} disabled={commandPasswordSaving}
+                            placeholder={t(hasCommandPassword(dragShape.commandPassword) && !commandPasswordCleared ? 'commandPassword.savedHint' : 'commandPassword.emptyHint')}
+                            onChange={event => { setCommandPasswordDraft(event.target.value); setCommandPasswordError(''); }} />
+                        <small>{t(commandPasswordCleared ? 'commandPassword.clearedHint' : hasCommandPassword(dragShape.commandPassword) ? 'commandPassword.savedHint' : 'commandPassword.emptyHint')}</small>
+                        {(hasCommandPassword(dragShape.commandPassword) || commandPasswordDraft) && <button type="button" data-command-password-clear
+                            disabled={commandPasswordSaving} onClick={() => { setCommandPasswordDraft(''); setCommandPasswordCleared(true); setCommandPasswordError(''); }}>{t('commandPassword.clear')}</button>}
+                        {commandPasswordError && <div role="alert" className="command-password-error">{commandPasswordError}</div>}
+                    </div>
+                </div></>}
                 {clickType === 'videoChannel' && <div className="attrBox">
                     <label>{t('auto.k0480')}</label>
                     {/* Comment translated to English. */}
@@ -1975,7 +2314,7 @@ const ElementAttr = memo((props) => {
                             width: '100%',
                         }}
                         placeholder={t('auto.k0512')}
-                        defaultValue={videoChannel}
+                        value={Array.isArray(videoChannel) ? videoChannel : (videoChannel ? [videoChannel] : [])}
                         onChange={ondataVideoOptionChange}
                         onSearch={ondataVideoOptionSearch}
                         options={videoList}
@@ -1993,7 +2332,7 @@ const ElementAttr = memo((props) => {
                         <textarea className="attrTextarea" onChange={(e) => setneweleLink(e.target.value)} defaultValue={neweleLink}></textarea>
                     </div>
                 }
-                {clickType === 'weblink' &&
+                {clickType === 'weblink' && <>
                     <div className="attrBox" key='00325'>
                         <label>{t('auto.k0482')}</label>
                         <Select
@@ -2007,14 +2346,78 @@ const ElementAttr = memo((props) => {
                             options={savePagePidSel}
                         />
                     </div>
+                    <div className="attrBox" key='00326'>
+                        <label>{t('pageSwitch.openMode')}</label>
+                        <Select
+                            value={pageSwitchMode}
+                            onChange={(value) => setPageSwitchMode(value)}
+                            options={[
+                                { value: PAGE_SWITCH_MODE_REPLACE, label: t('pageSwitch.modeReplace') },
+                                { value: PAGE_SWITCH_MODE_MODAL, label: t('pageSwitch.modeModal') },
+                                { value: PAGE_SWITCH_MODE_NEW_TAB, label: t('pageSwitch.modeNewTab') },
+                            ]}
+                        />
+                    </div>
+                    {pageSwitchMode === PAGE_SWITCH_MODE_MODAL && <>
+                        <div className="attrBox" key='00327'>
+                            <label>{t('pageSwitch.modalWidth')}</label>
+                            <input
+                                type="number"
+                                min={MIN_MODAL_WIDTH}
+                                max={MAX_MODAL_WIDTH}
+                                value={pageModalWidth}
+                                onChange={(e) => setPageModalWidth(e.target.value)}
+                            />
+                        </div>
+                        <div className="attrBox" key='00328'>
+                            <label>{t('pageSwitch.modalHeight')}</label>
+                            <input
+                                type="number"
+                                min={MIN_MODAL_HEIGHT}
+                                max={MAX_MODAL_HEIGHT}
+                                value={pageModalHeight}
+                                onChange={(e) => setPageModalHeight(e.target.value)}
+                            />
+                        </div>
+                    </>}
+                </>}
+                {clickType === 'backPage' &&
+                    <div className="attrBox" key='00329'>
+                        <small style={{ color: '#99b6df', lineHeight: 1.5 }}>{t('pageSwitch.backPageHint')}</small>
+                    </div>
                 }
             </div>
-            <span className="layui-layer-setwin" onClick={() => setshowClickBox(0)}>
+            <span className="layui-layer-setwin" onClick={() => {
+                commandPasswordSaveRef.current += 1;
+                commandPasswordBusyRef.current = false;
+                setCommandPasswordSaving(false);
+                setCommandPasswordDraft('');
+                setshowClickBox(0);
+            }}>
                 <Close />
             </span>
             <div className="layui-layer-btn">
-                <Button type="primary" onClick={() => {
+                <Button type="primary" disabled={commandPasswordSaving || (clickType === 'dataDetails' && Boolean(validateDetailConfig(detailConfig)))} onClick={async () => {
+                    if (commandPasswordBusyRef.current) return;
+                    let commandPassword = null;
+                    if (clickType === 'order') {
+                        commandPasswordBusyRef.current = true;
+                        const request = ++commandPasswordSaveRef.current;
+                        setCommandPasswordSaving(true); setCommandPasswordError('');
+                        try { commandPassword = await prepareCommandPassword(commandPasswordDraft, dragShape.commandPassword, commandPasswordCleared); }
+                        catch (error) {
+                            if (request === commandPasswordSaveRef.current) setCommandPasswordError(t(error.message === 'commandPassword.tooLong' ? error.message : 'commandPassword.saveFailed'));
+                            return;
+                        } finally {
+                            if (request === commandPasswordSaveRef.current) { commandPasswordBusyRef.current = false; setCommandPasswordSaving(false); }
+                        }
+                        if (request !== commandPasswordSaveRef.current) return;
+                    }
                     let desc = [];
+                    if (clickType === 'dataDetails') {
+                        if (validateDetailConfig(detailConfig)) return;
+                        desc.push({ dataDetails: normalizeDetailConfig(detailConfig) });
+                    }
                     if (clickType === 'order') {
                         command.forEach(element => {
                             desc.push({
@@ -2032,8 +2435,16 @@ const ElementAttr = memo((props) => {
                         })
                     }
                     if (clickType === 'weblink') {
+                        desc.push(buildWeblinkEventEntry({
+                            weblink: savePagePid,
+                            openMode: pageSwitchMode,
+                            modalWidth: pageModalWidth,
+                            modalHeight: pageModalHeight,
+                        }))
+                    }
+                    if (clickType === 'backPage') {
                         desc.push({
-                            weblink: savePagePid
+                            backPage: true
                         })
                     }
                     if (clickType === 'newlink') {
@@ -2042,35 +2453,29 @@ const ElementAttr = memo((props) => {
                         })
                     }
                     if (clickType === 'videoChannel') {
-                        videoChannel.forEach(element => {
+                        const channels = Array.isArray(videoChannel) ? videoChannel : (videoChannel ? [videoChannel] : []);
+                        channels.forEach(element => {
                             desc.push({
                                 videoChannel: element
                             })
                         })
                     }
-                    // if (clickType === 'full') {
-                    //     desc.push({
-                    //         full: true
-                    //     })
-                    // }
-                    // if (clickType === 'exitfull') {
-                    //     desc.push({
-                    //         exitfull: true
-                    //     })
-                    // }
                     if (clickType === 'None') {
-
                         props.onChange({
                             ...dragShape,
+                            commandPassword: null,
                             clickEvnt: ''
-                        }, true)
+                        }, true);
+                        setclickDesc('');
                     } else {
                         props.onChange({
                             ...dragShape,
+                            commandPassword: clickType === 'order' ? commandPassword : null,
                             clickEvnt: desc
                         }, true)
                         setclickDesc(JSON.stringify(desc))
                     }
+                    setCommandPasswordDraft('');
                     setshowClickBox(0);
                 }}>{t('auto.k0483')}</Button>
             </div>
@@ -2080,7 +2485,7 @@ const ElementAttr = memo((props) => {
     attrList.push(<div className="attrTitle" key={shapeId + '000'}>{t('auto.k0484')}</div>)
     attrList.push(<div className="attrBox" key={shapeId + '001'}>
         <label>{t('auto.k0485')}</label>
-        <input type="number" defaultValue={x ? parseFloat(x).toFixed(2) : 0.00} onChange={(e) => {
+        <GeometryInput type="number" value={x} onChange={(e) => {
             props.onChange({
                 ...dragShape,
                 x: parseFloat(e.target.value)
@@ -2089,7 +2494,7 @@ const ElementAttr = memo((props) => {
     </div>)
     attrList.push(<div className="attrBox" key={shapeId + '002'}>
         <label>{t('auto.k0486')}</label>
-        <input type="number" defaultValue={y ? parseFloat(y).toFixed(2) : 0.00} onChange={(e) => {
+        <GeometryInput type="number" value={y} onChange={(e) => {
             props.onChange({
                 ...dragShape,
                 y: parseFloat(e.target.value)
@@ -2098,7 +2503,7 @@ const ElementAttr = memo((props) => {
     </div>)
     attrList.push(<div className="attrBox" key={shapeId + '003'}>
         <label>{t('auto.k0487')}</label>
-        <input defaultValue={scaleX ? parseFloat(scaleX).toFixed(2) : 1} onChange={(e) => {
+        <GeometryInput value={scaleX} onChange={(e) => {
             props.onChange({
                 ...dragShape,
                 scaleX: parseFloat(e.target.value)
@@ -2107,7 +2512,7 @@ const ElementAttr = memo((props) => {
     </div>)
     attrList.push(<div className="attrBox" key={shapeId + '004'}>
         <label>{t('auto.k0488')}</label>
-        <input defaultValue={scaleY ? parseFloat(scaleY).toFixed(2) : 1} onChange={(e) => {
+        <GeometryInput value={scaleY} onChange={(e) => {
             props.onChange({
                 ...dragShape,
                 scaleY: parseFloat(e.target.value)
@@ -2116,7 +2521,7 @@ const ElementAttr = memo((props) => {
     </div>)
     attrList.push(<div className="attrBox" key={shapeId + '005'}>
         <label>{t('auto.k0489')}</label>
-        <input defaultValue={rotation ? parseFloat(rotation).toFixed(2) : 0} onChange={(e) => {
+        <GeometryInput value={rotation} onChange={(e) => {
             // Rotate around the element's own visual center.
             // Konva rotates around (x, y) i.e. the group's top-left, so changing rotation alone
             // makes the element swing around its top-left corner. We compensate by also adjusting
@@ -2178,17 +2583,23 @@ const ElementAttr = memo((props) => {
             </span>
             <div className="layui-layer-btn">
                 <Button type="primary" onClick={async () => {
-                    let desc = {
-                        key: paramDevId.split('&')[0],
-                        type: paramDevId.split('&')[1].split('/')[0],
-                        src: paramDevId.split('&')[1].split('/')[1],
-                        sourceHost: dataSourceHost,
+                    if (!paramDevId || !String(paramDevId).includes('&')) {
+                        setshowDevBox(0);
+                        return;
                     }
+                    const parts = String(paramDevId).split('&');
+                    const detailParts = String(parts[1] || '').split('/');
+                    let desc = {
+                        key: parts[0],
+                        type: detailParts[0] || '',
+                        src: detailParts[1] || '',
+                        sourceHost: dataSourceHost,
+                    };
                     setparamData(JSON.stringify(desc));
                     shapeAttr.attrs.dataKey = [desc];
                     props.onChange({
                         ...dragShape
-                    }, true)
+                    }, true);
                     setshowDevBox(0);
                 }}>{t('auto.k0483')}</Button>
             </div>
@@ -2257,12 +2668,13 @@ const ElementAttr = memo((props) => {
                 </div>
             </div>
             }
-            <span className="layui-layer-setwin" onClick={() => setshowParamBox(0)}>
+            <span className="layui-layer-setwin" onClick={() => { setshowParamBox(0); setWetBindingRow(null); }}>
                 <Close />
             </span>
             <div className="layui-layer-btn">
                 <Button type="primary" onClick={async () => {
                     let desc;
+                    if ((ShowParaIndex === 0 && (!paramDevId || !param)) || (ShowParaIndex !== 0 && !cusparam)) return;
                     if (ShowParaIndex === 0) {
                         desc = {
                             key: paramDevId.split('&')[0],
@@ -2279,7 +2691,14 @@ const ElementAttr = memo((props) => {
                         }
                     }
                     setparamData(JSON.stringify(desc));
-                    shapeAttr.attrs.dataKey = [desc];
+                    if (wetBindingRow !== null) {
+                        initializeWetRows(shapeAttr);
+                        shapeAttr.attrs.dataKey = shapeAttr.attrs.dataKey.filter(item => item.rowId !== wetBindingRow);
+                        shapeAttr.attrs.dataKey.push({ ...desc, rowId: wetBindingRow });
+                        setWetBindingRow(null);
+                    } else {
+                        shapeAttr.attrs.dataKey = [desc];
+                    }
                     props.onChange({
                         ...dragShape
                     }, true)
@@ -2554,27 +2973,23 @@ const ElementAttr = memo((props) => {
                                 const src = element.substring(lastPercentIndex + 1);
                                 const beforeSrc = element.substring(0, lastPercentIndex);
 
-                                // \u6309\u5012\u6570\u7b2c\u4e8c\u4e2a % \u5206\u5272 eventsdevkey
-                                const secondLastPercentIndex = beforeSrc.lastIndexOf('%');
-                                if (secondLastPercentIndex === -1) return;
-                                const eventsdevkey = beforeSrc.substring(secondLastPercentIndex + 1);
-                                const beforeEventsdevkey = beforeSrc.substring(0, secondLastPercentIndex);
+                                // Split eventsdevkey by the last ~ delimiter before %src
+                                const lastTildeIndex = beforeSrc.lastIndexOf('~');
+                                if (lastTildeIndex === -1) return;
+                                const eventsdevkey = beforeSrc.substring(lastTildeIndex + 1);
+                                const beforeEventsdevkey = beforeSrc.substring(0, lastTildeIndex);
 
-                                // \u6309\u7b2c\u4e00\u4e2a & \u5206\u5272 eventsdevname
+                                // Split eventsdevname by the first & delimiter
                                 const firstAmpIndex = beforeEventsdevkey.indexOf('&');
                                 if (firstAmpIndex === -1) return;
                                 const eventsdevname = beforeEventsdevkey.substring(0, firstAmpIndex);
                                 const afterAmp = beforeEventsdevkey.substring(firstAmpIndex + 1);
 
-                                // \u6309\u7b2c\u4e00\u4e2a / \u5206\u5272 eventskey \u548c name（\u5141\u8bb8 name \u5305\u542b /）
+                                // Split eventskey and AlarmName by the first / delimiter
                                 const firstSlashIndex = afterAmp.indexOf('/');
                                 if (firstSlashIndex === -1) return;
                                 const eventskey = afterAmp.substring(0, firstSlashIndex);
-                                const nameWithTilde = afterAmp.substring(firstSlashIndex + 1);
-
-                                // \u6309\u7b2c\u4e00\u4e2a ~ \u5206\u5272 name（\u5141\u8bb8 name \u5305\u542b ~）
-                                const firstTildeIndex = nameWithTilde.indexOf('~');
-                                const name = firstTildeIndex === -1 ? nameWithTilde : nameWithTilde.substring(0, firstTildeIndex);
+                                const name = afterAmp.substring(firstSlashIndex + 1);
 
                                 desc.push({ eventsdevname, eventskey, name, eventsdevkey, src });
                             } catch (err) {
@@ -2705,7 +3120,13 @@ const ElementAttr = memo((props) => {
         </div>
     )
 
-    return attrList;
+    const dataGroupIndex = isDataTextShape(dragShape) ? shapeAttr.attrs.moduleAttr.findIndex(group =>
+        group.attrGroupContent.some(control => control.attrCode === 'dataKey' && control.attrType === 'hardwareInputNew')) : -1;
+    const appearanceGroupIndex = isTextBoxShape(dragShape) && Array.isArray(shapeAttr.attrs.moduleAttr)
+        ? shapeAttr.attrs.moduleAttr.findIndex(group => Array.isArray(group.attrGroupContent) &&
+            group.attrGroupContent.some(control => control.attrCode === 'fontSize' && control.attrWhere === 'description')) : -1;
+    const firstSectionKeys = [dataGroupIndex, appearanceGroupIndex].filter(index => index >= 0).map(index => `${shapeId}-${index}`);
+    return <AttributeSections firstSectionKeys={firstSectionKeys}>{attrList}</AttributeSections>;
 })
 export default ElementAttr;
 

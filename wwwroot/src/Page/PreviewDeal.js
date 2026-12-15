@@ -1,7 +1,25 @@
 import { t } from '../i18n';
+import {
+    buildGroupedBarSeriesData,
+    computeAggregateValue,
+    formatDataTextValue,
+    matchWhereRule,
+    resolveChartPointLabel,
+} from './dataEnhancements';
+import {
+    isIndustrialWidgetClass,
+    resolveIndustrialWidgetPreview,
+} from './industrialWidgets';
 // import httpsend from '../Assets/httpsend';
 
 const normalizeValue = (value) => (value === undefined || value === null ? '' : value.toString().trim());
+
+export const getAlarmMetricName = (textMessage, typeName = '') => {
+    if (typeof textMessage !== 'string') return '';
+    const msgArr = textMessage.split(',');
+    if (msgArr.length < 3) return '';
+    return normalizeValue(msgArr[2]).replace(normalizeValue(typeName), '').trim();
+};
 
 export const normalizeProtocol = (protocol) => {
     const normalizedItems = [];
@@ -173,7 +191,7 @@ export const createProtocolNormalizer = (normalize = normalizeProtocol) => {
 export default {
     normalizeProtocol,
     createProtocolNormalizer,
-    PreviewDeal(iamges, procotol, allDevcom, histroydata, paramdata, snmplist, historyparamdata, alarmdata, normalizedProtocol) {
+    PreviewDeal(iamges, procotol, allDevcom, histroydata, paramdata, snmplist, historyparamdata, alarmdata, normalizedProtocol, context = {}) {
         // Comment translated to English.
         // console.log(JSON.stringify(histroydata))
         // console.log(paramdata)
@@ -191,12 +209,6 @@ export default {
         };
         const hasOwnValue = (obj, key) => obj && Object.prototype.hasOwnProperty.call(obj, key) && obj[key] !== undefined && obj[key] !== null;
         const toObjectRecord = (value) => (value && typeof value === 'object' ? value : {});
-        const getAlarmMetricName = (textMessage, typeName = '') => {
-            if (typeof textMessage !== 'string') return '';
-            const msgArr = textMessage.split(',');
-            if (msgArr.length < 3) return '';
-            return normalizeValue(msgArr[2]).replace(normalizeValue(typeName), '');
-        };
         const resolveAlarmLevelMeta = (rawLevel) => {
             const level = normalizeValue(rawLevel);
             switch (level) {
@@ -432,8 +444,8 @@ export default {
                 }
             }
             jsonarr = toObjectRecord(jsonarr);
-            if (type === 3) {
-                return setDataNewVal(type, '', jsonarr);
+            if (String(type) === '3') {
+                return setDataNewVal('3', '', jsonarr, val.DevID);
             } else {
                 if (val.Data) {// Comment translated to English.
                     return setDataNewVal(val.CommandType, '', jsonarr, val.DevID);
@@ -450,13 +462,17 @@ export default {
         // Comment translated to English.
         const setDataNewVal = (CommandType, ProtocolCode, jsonarr, DevID = '') => {
             jsonarr = toObjectRecord(jsonarr);
-            if (CommandType === '3') {
-                if (snmplist && snmplist.data.length > 0) {
+            if (String(CommandType) === '3') {
+                const snmpRows = snmplist && Array.isArray(snmplist.data) ? snmplist.data : [];
+                if (snmpRows.length > 0) {
                     for (let key in jsonarr) {
-                        let findtxtArr = snmplist.data.find(v => v.OIDName === key)// Comment translated to English.
+                        let findtxtArr = DevID
+                            ? (snmpRows.find((v) => v && sameId(v.DevID !== undefined ? v.DevID : v.DevId, DevID) && v.OIDName === key)
+                                || snmpRows.find((v) => v && v.OIDName === key))
+                            : snmpRows.find((v) => v && v.OIDName === key);
                         if (findtxtArr) {
                             if (findtxtArr.DataList && findtxtArr.DataList.indexOf('/') > -1) {
-                                let descOneArr = findtxtArr.DataList.split('/');// Comment translated to English.
+                                let descOneArr = findtxtArr.DataList.split('/');
                                 let findtxt = descOneArr.find(v => parseFloat(v.split('=')[0]) === parseFloat(jsonarr[key]));
                                 if (findtxt) {
                                     let desc = findtxt.split('=')[1];
@@ -531,14 +547,24 @@ export default {
             return findkey;
         }
 
+        const parseRawParamObject = (val) => {
+            if (!val) return {};
+            const rawStr = val.LastReceiveData || val.Data;
+            if (!rawStr) return {};
+            try {
+                return toObjectRecord(JSON.parse(String(rawStr).replace(/'/g, '"')));
+            } catch (e) {
+                return {};
+            }
+        };
+
         // Comment translated to English.
         const dealCommandData = () => {
-            // let startviewTime = new Date().getTime();
+            if (!Array.isArray(allDevcom && allDevcom.data)) return [];
             allDevcom.data.forEach((value) => {
+                value.rawCollectData = parseRawParamObject(value);
                 value.collectData = dealParam(value, value.CommandType)// Comment translated to English.
             })
-            // let endviewTime = new Date().getTime();
-            // Comment translated to English.
             return allDevcom.data;
         }
         let newCommandData = dealCommandData();
@@ -584,35 +610,136 @@ export default {
             return y + "-" + m + "-" + d + " " + h;
         }
 
+        const previewContext = context && typeof context === 'object' ? context : {};
+        const isEmptySampleValue = (val) => (
+            val === undefined
+            || val === null
+            || (typeof val === 'string' && val.trim() === '')
+        );
+        const getDataTextFallbackConfig = (shape) => {
+            const child = shape && shape.moduleJson && Array.isArray(shape.moduleJson.children)
+                ? shape.moduleJson.children[0]
+                : null;
+            if (!child || child.className !== 'Text' || !child.attrs || child.attrs.name !== 'description') {
+                return null;
+            }
+            const moduleAttrsLocal = shape.moduleJson.attrs || {};
+            const cfg = moduleAttrsLocal.dataTextFallback;
+            if (cfg && cfg.enabled === false) return null;
+            const timeoutSeconds = cfg && Number.isFinite(Number(cfg.timeoutSeconds)) && Number(cfg.timeoutSeconds) > 0
+                ? Number(cfg.timeoutSeconds)
+                : 0;
+            return {
+                emptyText: (cfg && cfg.emptyText) ? String(cfg.emptyText) : '--',
+                offlineText: (cfg && cfg.offlineText) ? String(cfg.offlineText) : t('dataTextFallback.defaultOffline'),
+                timeoutText: (cfg && cfg.timeoutText) ? String(cfg.timeoutText) : t('dataTextFallback.defaultTimeout'),
+                timeoutSeconds,
+            };
+        };
+        const isDeviceOffline = (devId) => {
+            if (previewContext.sourceState === 'offline') return true;
+            const statusList = previewContext.deviceStatus && Array.isArray(previewContext.deviceStatus.data)
+                ? previewContext.deviceStatus.data
+                : [];
+            const found = statusList.find((item) => item && sameId(item.id !== undefined ? item.id : item.DevID, devId));
+            return !!(found && normalizeValue(found.DeviceStatus) === '0');
+        };
+        const isRecordExpired = (record, timeoutSeconds) => {
+            if (!record || !timeoutSeconds || timeoutSeconds <= 0) return false;
+            const rawTime = record.LastReceiveTime;
+            if (rawTime === undefined || rawTime === null || rawTime === '') return false;
+            const numeric = Number(rawTime);
+            const sampleMs = Number.isFinite(numeric)
+                ? (numeric < 1e12 ? numeric * 1000 : numeric)
+                : Date.parse(String(rawTime));
+            if (!Number.isFinite(sampleMs)) return false;
+            const nowMs = Number.isFinite(previewContext.now) ? previewContext.now : Date.now();
+            return (nowMs - sampleMs) > timeoutSeconds * 1000;
+        };
+        const findCommandRecord = (element) => {
+            if (!Array.isArray(newCommandData)) return null;
+            const hasCmdType = element && normalizeValue(element.cmdtype) !== '';
+            const matchesDevice = (v) => v && sameId(v.DevID, element.key) && (!hasCmdType || sameId(v.CommandType, element.cmdtype));
+            const withOwnCollect = newCommandData.find((v) => matchesDevice(v) && hasOwnValue(v.collectData, element.name));
+            if (withOwnCollect) return withOwnCollect;
+            const withOwnRaw = newCommandData.find((v) => (
+                matchesDevice(v)
+                && v.rawCollectData
+                && Object.prototype.hasOwnProperty.call(v.rawCollectData, element.name)
+            ));
+            if (withOwnRaw) return withOwnRaw;
+            return newCommandData.find(matchesDevice) || null;
+        };
+
         // Comment translated to English.
         function fetchData(element, newshapeProps, dataWhere) {
-            if (!newCommandData) return newshapeProps;
-            // console.log(newCommandData);
-            let findNewValIndex = newCommandData.findIndex(v => sameId(v.DevID, element.key) && hasOwnValue(v.collectData, element.name));// Comment translated to English.
-            if (findNewValIndex !== -1) {// Comment translated to English.
-                let collectVal = newCommandData[findNewValIndex]['collectData'][element.name];
-                // Comment translated to English.
-                // console.log(collectVal);
+            const fallbackConfig = getDataTextFallbackConfig(newshapeProps);
+            if (fallbackConfig) {
+                if (isDeviceOffline(element.key)) {
+                    newshapeProps.moduleJson.children[0].attrs.text = fallbackConfig.offlineText;
+                    return newshapeProps;
+                }
+                if (previewContext.sourceState === 'timeout') {
+                    newshapeProps.moduleJson.children[0].attrs.text = fallbackConfig.timeoutText;
+                    return newshapeProps;
+                }
+            }
+            if (!newCommandData) {
+                if (fallbackConfig) {
+                    newshapeProps.moduleJson.children[0].attrs.text = fallbackConfig.emptyText;
+                }
+                return newshapeProps;
+            }
+            const matchedRecord = findCommandRecord(element);
+            if (!matchedRecord) {
+                if (fallbackConfig) {
+                    newshapeProps.moduleJson.children[0].attrs.text = fallbackConfig.emptyText;
+                }
+                return newshapeProps;
+            }
+            if (fallbackConfig && isRecordExpired(matchedRecord, fallbackConfig.timeoutSeconds)) {
+                newshapeProps.moduleJson.children[0].attrs.text = fallbackConfig.timeoutText;
+                return newshapeProps;
+            }
+            const rawCollectMap = matchedRecord.rawCollectData;
+            const hasRawKey = !!(rawCollectMap && Object.prototype.hasOwnProperty.call(rawCollectMap, element.name));
+            const rawOriginal = hasRawKey ? rawCollectMap[element.name] : undefined;
+            const collectOriginal = matchedRecord.collectData && Object.prototype.hasOwnProperty.call(matchedRecord.collectData, element.name)
+                ? matchedRecord.collectData[element.name]
+                : undefined;
+            if (fallbackConfig && (isEmptySampleValue(collectOriginal) || (hasRawKey && isEmptySampleValue(rawOriginal)))) {
+                newshapeProps.moduleJson.children[0].attrs.text = fallbackConfig.emptyText;
+                return newshapeProps;
+            }
+            if (hasOwnValue(matchedRecord.collectData, element.name)) {// Comment translated to English.
+                let collectVal = collectOriginal;
+                const rawCollectVal = hasOwnValue(rawCollectMap, element.name)
+                    ? stripUnitText(rawOriginal)
+                    : null;
                 collectVal = stripUnitText(collectVal);// Comment translated to English.
-                // Comment translated to English.
-                // console.log(collectVal);
-                // Comment translated to English.
                 if (newshapeProps.moduleJson.children[0].className === 'Text') {// Comment translated to English.
                     let srcalarm = [];
                     if (alarmdata && alarmdata.data) srcalarm = alarmdata.data.filter(v => sameId(v.DevId, element.key) && getAlarmMetricName(v.TextMessage, v.TypeName) === element.name); // Comment translated to English.
-                    // Comment translated to English.
-                    // console.log(srcalarm);
-                    if (dataWhere) {// Comment translated to English.
-                        let whereval = Number.isFinite(Number(collectVal)) ? dataWhere.find(v => Number(v.conditionNum) === Number(collectVal)) : dataWhere.find(v => v.conditionNum === collectVal);
-                        // Comment translated to English.
-                        // console.log(whereval);
-                        if (whereval) {
-                            newshapeProps.moduleJson.children[0].attrs.text = whereval.conditionText;
-                            newshapeProps.moduleJson.children[0].attrs.fill = whereval.statusSelectColor;
-                        } else {
-                            newshapeProps.moduleJson.children[0].attrs.text = collectVal;
-                            if (srcalarm.length !== 0 && newshapeProps.moduleJson.children[0].attrs.name !== 'complexTextValue') newshapeProps.moduleJson.children[0].attrs.fill = '#ff2626';
+                    const moduleAttrsLocal = newshapeProps.moduleJson.attrs || {};
+                    const matchedWhere = dataWhere ? matchWhereRule(rawCollectVal !== null ? rawCollectVal : collectVal, dataWhere, collectVal) : null;
+                    if (matchedWhere) {
+                        newshapeProps.moduleJson.children[0].attrs.text = matchedWhere.text;
+                        if (matchedWhere.color) newshapeProps.moduleJson.children[0].attrs.fill = matchedWhere.color;
+                        if ((moduleAttrsLocal.statusBadge && moduleAttrsLocal.statusBadge.enabled) || matchedWhere.bgColor || matchedWhere.borderColor || matchedWhere.blink) {
+                            newshapeProps.moduleJson.attrs.statusBadgeRuntime = {
+                                ...(moduleAttrsLocal.statusBadge || {}),
+                                bgColor: matchedWhere.bgColor || (moduleAttrsLocal.statusBadge && moduleAttrsLocal.statusBadge.bgColor) || '',
+                                borderColor: matchedWhere.borderColor || matchedWhere.color || (moduleAttrsLocal.statusBadge && moduleAttrsLocal.statusBadge.borderColor) || '',
+                                dotColor: matchedWhere.dotColor || matchedWhere.color || '',
+                                blink: Boolean(matchedWhere.blink),
+                            };
                         }
+                    } else if (moduleAttrsLocal.dataFormat) {
+                        const fmtRes = formatDataTextValue(collectVal, moduleAttrsLocal.dataFormat);
+                        newshapeProps.moduleJson.children[0].attrs.text = fmtRes.text;
+                        newshapeProps.moduleJson.attrs.rawDataValue = collectVal;
+                        if (fmtRes.color) newshapeProps.moduleJson.children[0].attrs.fill = fmtRes.color;
+                        if (srcalarm.length !== 0 && newshapeProps.moduleJson.children[0].attrs.name !== 'complexTextValue') newshapeProps.moduleJson.children[0].attrs.fill = '#ff2626';
                     } else {
                         newshapeProps.moduleJson.children[0].attrs.text = collectVal;
                         if (srcalarm.length !== 0 && newshapeProps.moduleJson.children[0].attrs.name !== 'complexTextValue') newshapeProps.moduleJson.children[0].attrs.fill = '#ff2626';
@@ -620,17 +747,9 @@ export default {
                 }
                 if (newshapeProps.moduleJson.children[0].className === 'Image') {// Comment translated to English.
                     if (dataWhere) {// Comment translated to English.
-                        // Comment translated to English.
-                        // console.log(dataWhere);
-                        // console.log(dataWhere);
-                        // console.log(collectVal);
-                        // console.log(dataWhere.find(v => v.conditionNum === collectVal));
-                        let whereval = Number.isFinite(Number(collectVal)) ? (dataWhere.find(v => Number(v.conditionNum) === Number(collectVal))) : (dataWhere.find(v => v.conditionNum === collectVal));
-                        // Comment translated to English.
-                        // console.log(whereval);
-                        if (whereval) {
-                            let newimg = whereval.statusSelectColor;
-                            newshapeProps.moduleJson.children[0].attrs.image = newimg;
+                        const matchedImg = matchWhereRule(rawCollectVal !== null ? rawCollectVal : collectVal, dataWhere, collectVal);
+                        if (matchedImg && matchedImg.color) {
+                            newshapeProps.moduleJson.children[0].attrs.image = matchedImg.color;
                         }
                     }
                 }
@@ -641,8 +760,6 @@ export default {
                     newshapeProps.moduleJson.children[0].attrs.data = collectVal;
                     let srcalarm = [];
                     if (alarmdata && alarmdata.data) srcalarm = alarmdata.data.filter(v => sameId(v.DevId, element.key) && getAlarmMetricName(v.TextMessage, v.TypeName) === element.name); // Comment translated to English.
-                    // Comment translated to English.
-                    // console.log(srcalarm)
                     if (srcalarm.length !== 0) {
                         newshapeProps.moduleJson.children[0].attrs.haveAlarm = '1';
                     } else {
@@ -651,40 +768,70 @@ export default {
                 }
                 return newshapeProps;
             } else {
+                if (fallbackConfig) {
+                    newshapeProps.moduleJson.children[0].attrs.text = fallbackConfig.emptyText;
+                }
                 return newshapeProps;
             }
         }
         // Comment translated to English.
         function fetchparData(element, newshapeProps, dataWhere) {
-            // let res = await httpsend.getData('GetParamDetailKey', {
-            //     id: element.parkey,
-            // })
-            if (!paramdata) return newshapeProps;
+            const fallbackConfig = getDataTextFallbackConfig(newshapeProps);
+            if (fallbackConfig) {
+                if (previewContext.paramSourceState === 'offline') {
+                    newshapeProps.moduleJson.children[0].attrs.text = fallbackConfig.offlineText;
+                    return newshapeProps;
+                }
+                if (previewContext.paramSourceState === 'timeout') {
+                    newshapeProps.moduleJson.children[0].attrs.text = fallbackConfig.timeoutText;
+                    return newshapeProps;
+                }
+            }
+            if (!paramdata || !Array.isArray(paramdata.data)) {
+                if (fallbackConfig) {
+                    newshapeProps.moduleJson.children[0].attrs.text = fallbackConfig.emptyText;
+                }
+                return newshapeProps;
+            }
             let res = {
-                data: paramdata.data.find(v => v.id === element.parkey)
+                data: paramdata.data.find(v => v && sameId(v.id, element.parkey))
             }
             if (res.data) {
                 let collectVal = res.data.Result;
+                if (fallbackConfig && isEmptySampleValue(collectVal)) {
+                    newshapeProps.moduleJson.children[0].attrs.text = fallbackConfig.emptyText;
+                    return newshapeProps;
+                }
                 // Comment translated to English.
                 if (newshapeProps.moduleJson.children[0].className === 'Text') {// Comment translated to English.
-                    if (dataWhere) {// Comment translated to English.
-                        let whereval = Number.isFinite(Number(collectVal)) ? dataWhere.find(v => Number(v.conditionNum) === Number(collectVal)) : dataWhere.find(v => v.conditionNum === collectVal);
-                        if (whereval) {
-                            newshapeProps.moduleJson.children[0].attrs.text = whereval.conditionText;
-                            newshapeProps.moduleJson.children[0].attrs.fill = whereval.statusSelectColor;
-                        } else {
-                            newshapeProps.moduleJson.children[0].attrs.text = collectVal;
+                    const moduleAttrsPar = newshapeProps.moduleJson.attrs || {};
+                    const matchedWhere = dataWhere ? matchWhereRule(collectVal, dataWhere) : null;
+                    if (matchedWhere) {
+                        newshapeProps.moduleJson.children[0].attrs.text = matchedWhere.text;
+                        if (matchedWhere.color) newshapeProps.moduleJson.children[0].attrs.fill = matchedWhere.color;
+                        if ((moduleAttrsPar.statusBadge && moduleAttrsPar.statusBadge.enabled) || matchedWhere.bgColor || matchedWhere.borderColor || matchedWhere.blink) {
+                            newshapeProps.moduleJson.attrs.statusBadgeRuntime = {
+                                ...(moduleAttrsPar.statusBadge || {}),
+                                bgColor: matchedWhere.bgColor || (moduleAttrsPar.statusBadge && moduleAttrsPar.statusBadge.bgColor) || '',
+                                borderColor: matchedWhere.borderColor || matchedWhere.color || (moduleAttrsPar.statusBadge && moduleAttrsPar.statusBadge.borderColor) || '',
+                                dotColor: matchedWhere.dotColor || matchedWhere.color || '',
+                                blink: Boolean(matchedWhere.blink),
+                            };
                         }
+                    } else if (moduleAttrsPar.dataFormat) {
+                        const fmtRes = formatDataTextValue(collectVal, moduleAttrsPar.dataFormat);
+                        newshapeProps.moduleJson.children[0].attrs.text = fmtRes.text;
+                        newshapeProps.moduleJson.attrs.rawDataValue = collectVal;
+                        if (fmtRes.color) newshapeProps.moduleJson.children[0].attrs.fill = fmtRes.color;
                     } else {
                         newshapeProps.moduleJson.children[0].attrs.text = collectVal;
                     }
                 }
                 if (newshapeProps.moduleJson.children[0].className === 'Image') {// Comment translated to English.
                     if (dataWhere) {// Comment translated to English.
-                        let whereval = Number.isFinite(Number(collectVal)) ? dataWhere.find(v => Number(v.conditionNum) === Number(collectVal)) : dataWhere.find(v => v.conditionNum === collectVal);
-                        if (whereval) {
-                            let newimg = whereval.statusSelectColor;
-                            newshapeProps.moduleJson.children[0].attrs.image = newimg;
+                        const matchedImg = matchWhereRule(collectVal, dataWhere);
+                        if (matchedImg && matchedImg.color) {
+                            newshapeProps.moduleJson.children[0].attrs.image = matchedImg.color;
                         }
                     }
                 }
@@ -693,6 +840,9 @@ export default {
                 }
                 return JSON.parse(JSON.stringify(newshapeProps));
             } else {
+                if (fallbackConfig) {
+                    newshapeProps.moduleJson.children[0].attrs.text = fallbackConfig.emptyText;
+                }
                 return newshapeProps;
             }
         }
@@ -715,6 +865,51 @@ export default {
                     return;
                 }
                 const dataKey = moduleAttrs.dataKey;// Comment translated to English.
+                if (firstChild.className === 'Echart' && firstChild.attrs && firstChild.attrs.secondaryDataKey) {
+                    const secBinding = firstChild.attrs.secondaryDataKey;
+                    const secDevId = secBinding.key !== undefined ? secBinding.key : secBinding.devkey;
+                    let secVal = null;
+                    if (secBinding.parkey && paramdata && Array.isArray(paramdata.data)) {
+                        const fp = paramdata.data.find((v) => sameId(v.id, secBinding.parkey));
+                        if (fp) secVal = stripUnitText(fp.Result);
+                    } else if (newCommandData && secDevId !== undefined) {
+                        const idx = newCommandData.findIndex((v) => sameId(v.DevID, secDevId) && hasOwnValue(v.collectData, secBinding.name));
+                        if (idx > -1) secVal = stripUnitText(newCommandData[idx].collectData[secBinding.name]);
+                    }
+                    if (secVal !== null && secVal !== undefined && String(secVal).trim() !== '') {
+                        const secUnit = firstChild.attrs.secondaryUnit ? ` ${firstChild.attrs.secondaryUnit}` : '';
+                        firstChild.attrs.subtitleText = `${secVal}${secUnit}`;
+                    }
+                }
+                if (isIndustrialWidgetClass(firstChild.className)) {
+                    const readFromField = (binding, fieldName) => {
+                        if (!binding || typeof binding !== 'object') return null;
+                        if (binding.parkey && paramdata && Array.isArray(paramdata.data)) {
+                            const foundParam = paramdata.data.find((v) => sameId(v.id, binding.parkey));
+                            return foundParam ? stripUnitText(foundParam.Result) : null;
+                        }
+                        const devId = binding.key !== undefined ? binding.key : binding.devkey;
+                        if (!newCommandData || devId === undefined) return null;
+                        const idx = newCommandData.findIndex((v) => sameId(v.DevID, devId) && hasOwnValue(v[fieldName], binding.name));
+                        if (idx === -1) return null;
+                        return stripUnitText(newCommandData[idx][fieldName][binding.name]);
+                    };
+                    const readBindingValue = (binding) => readFromField(binding, 'collectData');
+                    const readRawBindingValue = (binding) => readFromField(binding, 'rawCollectData');
+                    newimages.push(resolveIndustrialWidgetPreview(newshapeProps, readBindingValue, readRawBindingValue));
+                    return;
+                }
+                if (firstChild.className === 'wetHtml' && firstChild.attrs.hoverOnly && Array.isArray(firstChild.attrs.rows)) {
+                    firstChild.attrs.rows = firstChild.attrs.rows.map(row => {
+                        const binding = (dataKey || []).find(item => item.rowId === row.id);
+                        if (!binding) return row;
+                        const proxy = { moduleJson: { children: [{ className: 'Text', attrs: { text: row.value, fill: row.color } }] } };
+                        const resolved = binding.parkey ? fetchparData(binding, proxy) : fetchData(binding, proxy);
+                        return { ...row, value: resolved.moduleJson.children[0].attrs.text, color: resolved.moduleJson.children[0].attrs.fill };
+                    });
+                    newimages.push(newshapeProps);
+                    return;
+                }
                 if (dataKey && dataKey.length > 0) {
                     const dataWhere = moduleAttrs.where;// Comment translated to English.
                     const moduleAttr = Array.isArray(moduleAttrs.moduleAttr) ? moduleAttrs.moduleAttr : [];
@@ -726,7 +921,26 @@ export default {
                     const dataType = dataArr.attrGroupContent[0].attrCode;// Comment translated to English.
                     switch (dataType) {
                         case 'dataKey':// Comment translated to English.
-                            if (dataKey[0].parkey) {// Comment translated to English.
+                            if (dataKey.length > 1 && moduleAttrs.dataFormat && moduleAttrs.dataFormat.aggregateMode && moduleAttrs.dataFormat.aggregateMode !== 'single') {
+                                const rawVals = dataKey.map((dk) => {
+                                    if (dk.parkey && paramdata && Array.isArray(paramdata.data)) {
+                                        const fp = paramdata.data.find((v) => sameId(v.id, dk.parkey));
+                                        return fp ? stripUnitText(fp.Result) : null;
+                                    }
+                                    const did = dk.key !== undefined ? dk.key : dk.devkey;
+                                    const idx = newCommandData ? newCommandData.findIndex((v) => sameId(v.DevID, did) && hasOwnValue(v.collectData, dk.name)) : -1;
+                                    return idx > -1 ? stripUnitText(newCommandData[idx].collectData[dk.name]) : null;
+                                });
+                                const agg = computeAggregateValue(rawVals, moduleAttrs.dataFormat.aggregateMode, moduleAttrs.dataFormat.countTarget);
+                                if (firstChild.className === 'Echart') {
+                                    firstChild.attrs.data = agg;
+                                } else {
+                                    const fmt = formatDataTextValue(agg, moduleAttrs.dataFormat);
+                                    firstChild.attrs.text = fmt.text;
+                                    moduleAttrs.rawDataValue = agg;
+                                    if (fmt.color) firstChild.attrs.fill = fmt.color;
+                                }
+                            } else if (dataKey[0].parkey) {// Comment translated to English.
                                 newshapeProps = fetchparData(dataKey[0], newshapeProps, dataWhere);
                             } else {// Comment translated to English.
                                 newshapeProps = fetchData(dataKey[0], newshapeProps, dataWhere);
@@ -760,15 +974,13 @@ export default {
                             newimages.push(JSON.parse(JSON.stringify(newshapeProps)));
                             break;
                         case 'dataParamsKey':// Comment translated to English.
-                            // Comment translated to English.
-                            // Comment translated to English.
                             let type = dataKey[0].paramskey ? 'cusparam' : 'dev';
-                            if (type === 'cusparam') {
-                                if (!historyparamdata) return false;
-                            } else {
-                                if (!histroydata) return false;
-                            }
                             if (newshapeProps.moduleJson.children[0].className === 'Echart' && newshapeProps.moduleJson.children[0].attrs.cat === 'line') {
+                                if (type === 'cusparam') {
+                                    if (!historyparamdata || !Array.isArray(historyparamdata.data)) return false;
+                                } else {
+                                    if (!histroydata) return false;
+                                }
                                 let lineType = newshapeProps.moduleJson.children[0].attrs.dataType
                                 let linedata = [];
                                 let datatime = [];
@@ -795,92 +1007,79 @@ export default {
                                         datatime.push(getDateTimeHour(new Date(new Date() - 1000 * 60 * 60 * (index + 1))) + t('auto.k0609'))
                                     }
                                 }
-                                // console.log(datatime);
                                 datatime = datatime.reverse();
-                                dataKey.forEach(async (el) => {
+                                dataKey.forEach((el, pointIdx) => {
+                                    const chartAliases = newshapeProps.moduleJson.children[0].attrs.chartAliases;
+                                    const defaultLineLabel = el.dev ? `${el.dev}=${el.name}` : el.name;
                                     let res = {
                                         data: []
-                                    }
+                                    };
                                     if (type === 'cusparam') {
-                                        res.data = historyparamdata.data.filter(v => v.ParamId === el.paramskey)
+                                        res.data = historyparamdata.data.filter(v => v && sameId(v.ParamId, el.paramskey));
                                     } else {
-                                        res.data = newHistoryData.filter(v => sameId(v.DevID, el.devkey))
+                                        res.data = newHistoryData.filter(v => v && sameId(v.DevID, el.devkey));
                                     }
-                                    // Comment translated to English.
-                                    // console.log(el.devkey)
-                                    // console.log(res.data)
-
-                                    // console.log(el);
                                     let linethis = {
-                                        "name": el.name,
+                                        "name": resolveChartPointLabel(el, pointIdx, defaultLineLabel, chartAliases),
                                         "data": [],
                                         "type": "line",
                                         "smooth": true
-                                    }
+                                    };
                                     for (let index = 0; index < (dayNum === 0 ? timeNum : dayNum); index++) {
-                                        if (dayNum === 0) {
-                                            linethis.data.push(0)
-                                        } else {
-                                            linethis.data.push([])
-                                        }
+                                        linethis.data.push(0);
                                     }
-                                    if (res.data) {
-                                        if (type !== 'cusparam') {// Comment translated to English.
+                                    if (Array.isArray(res.data) && res.data.length > 0) {
+                                        if (type !== 'cusparam') {
                                             datatime.forEach((y, x) => {
                                                 if (dayNum !== 0) {
-                                                    let findthis = res.data.filter(val => val.create_time.split(' ')[0] === y && hasOwnValue(val.collectData, el.name));
-                                                    // console.log(findthis)
-                                                    if (findthis) {
-                                                        // let findData = res.data[findthis]['collectData'][el.name];
-                                                        // Comment translated to English.
-                                                        // linethis.name = res.data[findthis].DeviceName + '=' + el.name;
-                                                        // linethis.data[x].push(parseFloat(collectVal));
-                                                        const sum = findthis.reduce((accumulator, vals) => accumulator + parseFloat(stripUnitText(vals['collectData'][el.name])), 0);
-                                                        // console.log(sum)
-                                                        linethis.name = el.dev + '=' + el.name;
-                                                        linethis.data[x] = (sum / findthis.length).toFixed(2);
+                                                    let findthis = res.data.filter(val => (
+                                                        val && typeof val.create_time === 'string'
+                                                        && val.create_time.split(' ')[0] === y
+                                                        && hasOwnValue(val.collectData, el.name)
+                                                    ));
+                                                    if (findthis.length > 0) {
+                                                        const nums = findthis
+                                                            .map((vals) => parseFloat(stripUnitText(vals['collectData'][el.name])))
+                                                            .filter((num) => Number.isFinite(num));
+                                                        linethis.data[x] = nums.length > 0
+                                                            ? (nums.reduce((acc, num) => acc + num, 0) / nums.length).toFixed(2)
+                                                            : 0;
+                                                    } else {
+                                                        linethis.data[x] = 0;
                                                     }
-                                                } else {// Comment translated to English.
-                                                    let findthis = res.data.findIndex(val => val.create_time.split(':')[0] === y.split(t('auto.k0609'))[0] && hasOwnValue(val.collectData, el.name));
+                                                } else {
+                                                    const hourKey = String(y).split(t('auto.k0609'))[0];
+                                                    let findthis = res.data.findIndex(val => (
+                                                        val && typeof val.create_time === 'string'
+                                                        && val.create_time.split(':')[0] === hourKey
+                                                        && hasOwnValue(val.collectData, el.name)
+                                                    ));
                                                     if (findthis > -1) {
                                                         let findData = res.data[findthis]['collectData'][el.name];
-                                                        let collectVal = stripUnitText(findData);// Comment translated to English.
-                                                        linethis.name = el.dev + '=' + el.name;
-                                                        linethis.data[x] = parseFloat(collectVal);
+                                                        let collectVal = stripUnitText(findData);
+                                                        const parsedVal = parseFloat(collectVal);
+                                                        linethis.data[x] = Number.isFinite(parsedVal) ? parsedVal : 0;
                                                     }
                                                 }
-                                            })
-                                        } else {// Comment translated to English.
+                                            });
+                                        } else {
                                             datatime.forEach((y, x) => {
-                                                let findthis = 0;
+                                                let findthis = -1;
                                                 if (dayNum !== 0) {
-                                                    findthis = res.data.findIndex(v => v.Day.split(' ')[0] === y);
-                                                } else {// Comment translated to English.
-                                                    findthis = res.data.findIndex(v => v.Day.split(':')[0] === y.split(t('auto.k0609'))[0]);
+                                                    findthis = res.data.findIndex(v => v && typeof v.Day === 'string' && v.Day.split(' ')[0] === y);
+                                                } else {
+                                                    const hourKey = String(y).split(t('auto.k0609'))[0];
+                                                    findthis = res.data.findIndex(v => v && typeof v.Day === 'string' && v.Day.split(':')[0] === hourKey);
                                                 }
                                                 if (findthis > -1) {
-                                                    linethis.data[x] = parseFloat(res.data[findthis].Result);
+                                                    const parsed = parseFloat(res.data[findthis].Result);
+                                                    linethis.data[x] = Number.isFinite(parsed) ? parsed : 0;
                                                 } else {
                                                     linethis.data[x] = 0;
                                                 }
-                                            })
+                                            });
                                         }
-                                    } else {
-                                        datatime.forEach((y, x) => {
-                                            linethis.data[x] = 0;
-                                        })
                                     }
-                                    // console.log(JSON.parse(JSON.stringify(linethis)))
-                                    // if (type !== 'cusparam' && dayNum !== 0) {
-                                    //     linethis.data.forEach((m, k) => {
-                                    //         if (m.length !== 0) {
-                                    //             const sum = m.reduce((accumulator, currentValue) => accumulator + currentValue, 0);
-                                    //             linethis.data[k] = (sum / m.length).toFixed(2)
-                                    //         } else {
-                                    //             linethis.data[k] = 0;
-                                    //         }
-                                    //     })
-                                    // }
                                     linedata.push(linethis);
                                 });
                                 newshapeProps.moduleJson.children[0].attrs.data = linedata;
@@ -889,52 +1088,37 @@ export default {
                             }
                             // Comment translated to English.
                             if (newshapeProps.moduleJson.children[0].className === 'Echart' && newshapeProps.moduleJson.children[0].attrs.cat === 'bar') {
-                                let barlinedata = [{
-                                    "name": t('auto.k0601'),
-                                    "data": [],
-                                    "type": "bar"
-                                }];
-                                let barxdata = [];
-                                dataKey.forEach(async (element) => {
-                                    // let res = await httpsend.getData('GetDeviceCommandListKey', {
-                                    //     DevID: element.devkey,
-                                    //     ComboBox: '1'
-                                    // })
+                                const chartAliases = newshapeProps.moduleJson.children[0].attrs.chartAliases;
+                                const barEntries = [];
+                                dataKey.forEach((element, pointIdx) => {
+                                    let val = 0;
+                                    let defaultLabel = '';
                                     if (type === 'cusparam') {
-                                        if (paramdata && paramdata.data) {
-                                            let res = paramdata.data.find(v => v.id === element.paramskey);
+                                        if (paramdata && Array.isArray(paramdata.data)) {
+                                            const res = paramdata.data.find(v => v && sameId(v.id, element.paramskey));
                                             if (res) {
-                                                barlinedata[0].data.push(parseFloat(res.Result));
-                                                barxdata.push(element.name);
-                                            } else {
-                                                barlinedata[0].data.push(0);
-                                                barxdata.push('');
+                                                val = parseFloat(res.Result);
+                                                defaultLabel = element.name;
                                             }
                                         }
                                     } else {
-                                        let res = {
-                                            data: []
-                                        };
-                                        res.data = newCommandData.filter(v => sameId(v.DevID, element.devkey));
-                                        if (res.data) {
-                                            let findthis = res.data.findIndex(val => hasOwnValue(val.collectData, element.name));
-                                            if (findthis > -1) {
-                                                let findData = res.data[findthis]['collectData'][element.name];
-                                                let collectVal = stripUnitText(findData);// Comment translated to English.
-                                                barlinedata[0].data.push(parseFloat(collectVal));
-                                                barxdata.push(res.data[findthis].DeviceName + '-' + element.name);
-                                            } else {
-                                                barlinedata[0].data.push(0);
-                                                barxdata.push('');
-                                            }
-                                        } else {
-                                            barlinedata[0].data.push(0);
-                                            barxdata.push('');
+                                        const rows = newCommandData.filter(v => sameId(v.DevID, element.devkey));
+                                        const findthis = rows ? rows.findIndex(valRow => hasOwnValue(valRow.collectData, element.name)) : -1;
+                                        if (findthis > -1) {
+                                            const findData = rows[findthis]['collectData'][element.name];
+                                            val = parseFloat(stripUnitText(findData));
+                                            defaultLabel = rows[findthis].DeviceName + '-' + element.name;
                                         }
                                     }
-                                })
-                                newshapeProps.moduleJson.children[0].attrs.data = barlinedata;
-                                newshapeProps.moduleJson.children[0].attrs.xdata = barxdata;
+                                    barEntries.push({
+                                        category: resolveChartPointLabel(element, pointIdx, defaultLabel, chartAliases),
+                                        value: Number.isFinite(val) ? val : 0,
+                                        seriesName: element.seriesName || '',
+                                    });
+                                });
+                                const grouped = buildGroupedBarSeriesData(barEntries, t('auto.k0601'));
+                                newshapeProps.moduleJson.children[0].attrs.data = grouped.series;
+                                newshapeProps.moduleJson.children[0].attrs.xdata = grouped.categories;
                                 newimages.push(newshapeProps);
                             }
                             // Comment translated to English.
@@ -944,15 +1128,12 @@ export default {
                                 || newshapeProps.moduleJson.children[0].attrs.cat === 'waterBall'
                             )) {
                                 let pielinedata = [];
-                                dataKey.forEach(async (element) => {
-                                    let piethis = { "value": 0, "name": element.name };
-                                    // let res = await httpsend.getData('GetDeviceCommandListKey', {
-                                    //     DevID: element.devkey,
-                                    //     ComboBox: '1'
-                                    // })
+                                dataKey.forEach(async (element, pointIdx) => {
+                                    const chartAliases = newshapeProps.moduleJson.children[0].attrs.chartAliases;
+                                    let piethis = { "value": 0, "name": resolveChartPointLabel(element, pointIdx, element.name, chartAliases) };
                                     if (type === 'cusparam') {
                                         let res;
-                                        if (paramdata && paramdata.data) res = paramdata.data.find(v => v.id === element.paramskey);
+                                        if (paramdata && Array.isArray(paramdata.data)) res = paramdata.data.find(v => v && sameId(v.id, element.paramskey));
                                         if (res) {
                                             piethis.value = res.Result;
                                             pielinedata.push(piethis);
@@ -970,7 +1151,7 @@ export default {
                                                 let findData = res.data[findthis]['collectData'][element.name];
                                                 let collectVal = stripUnitText(findData);// Comment translated to English.
                                                 piethis.value = parseFloat(collectVal);
-                                                piethis.name = element.dev + '-' + element.name;
+                                                piethis.name = resolveChartPointLabel(element, pointIdx, element.dev + '-' + element.name, chartAliases);
                                                 pielinedata.push(piethis);
                                             } else {
                                                 pielinedata.push(piethis);

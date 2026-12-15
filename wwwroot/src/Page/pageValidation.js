@@ -1,3 +1,5 @@
+import {validateCabinetElements} from './cabinetValidation';
+
 const toFiniteNumber = (value) => {
     const parsed = Number(value);
     return Number.isFinite(parsed) ? parsed : null;
@@ -12,6 +14,10 @@ const getElementDimension = (element, dimension) => {
     const firstChild = getFirstChild(element);
     const firstAttrs = firstChild && firstChild.attrs ? firstChild.attrs : {};
     const moduleJson = element && element.moduleJson ? element.moduleJson : {};
+    if (firstChild && firstChild.className === 'alarmList') {
+        const rendered = toFiniteNumber(firstAttrs[dimension]);
+        if (rendered !== null && rendered > 0) return rendered;
+    }
     const candidates = [
         element && element[dimension],
         moduleJson[dimension],
@@ -62,22 +68,22 @@ const getDataBindingValue = (attrs, attributeCodes) => {
 
 const bindingRequirements = {
     dataKey: [
-        ['key', 'name', 'type', 'cmdtype', 'src'],
+        ['key', 'name', 'type', 'src'],
         ['parkey'],
     ],
     dataDevKey: [
         ['key', 'type', 'src'],
     ],
     dataParamsKey: [
-        ['devkey', 'dev', 'name', 'type', 'cmdtype', 'src'],
+        ['devkey', 'dev', 'name', 'type', 'src'],
         ['paramskey', 'name'],
     ],
     pageKey: [
         ['pagekey', 'name'],
     ],
     eventKey: [
-        ['deveventskey', 'type', 'src'],
-        ['eventsdevname', 'eventskey', 'name', 'eventsdevkey', 'src'],
+        ['deveventskey', 'type'],
+        ['eventsdevname', 'eventskey', 'name', 'eventsdevkey'],
     ],
 };
 
@@ -96,7 +102,9 @@ const getDataBindingStatus = (element) => {
     if (attributeCodes.length === 0) return 'not-required';
 
     const dataBinding = getDataBindingValue(attrs, attributeCodes);
-    if (!Array.isArray(dataBinding) || dataBinding.length === 0) return 'missing';
+    if (!Array.isArray(dataBinding) || dataBinding.length === 0) {
+        return attributeCodes.every(code => code === 'eventKey') ? 'not-required' : 'missing';
+    }
     return dataBinding.every((binding) => isValidDataBinding(binding, attributeCodes)) ? 'valid' : 'invalid';
 };
 
@@ -183,7 +191,7 @@ export const validatePageElements = (elements, options = {}) => {
         }
     });
 
-    return findings;
+    return findings.concat(validateCabinetElements(elements));
 };
 
 export default validatePageElements;

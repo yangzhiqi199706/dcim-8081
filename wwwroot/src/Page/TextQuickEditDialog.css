@@ -1,0 +1,25 @@
+.text-inline-editor {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    outline: 1px solid #41c8bc;
+    background: transparent;
+    overflow: hidden;
+    cursor: text;
+}
+.text-inline-editor textarea {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 1px;
+    flex-shrink: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    outline: none;
+    background: transparent;
+    resize: none;
+    overflow: auto;
+}

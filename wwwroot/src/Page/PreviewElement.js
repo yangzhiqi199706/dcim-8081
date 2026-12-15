@@ -1,25 +1,89 @@
+import WetHtml2 from './WetHtml2';
+import TextBox from './TextBox';
+import RegulatorControl from './RegulatorControl';
+import CabinetAssetsControl from './CabinetAssetsControl';
+import DoorAttendanceControl from './DoorAttendanceControl';
+import DoorStatusCardControl from './DoorStatusCardControl';
+import DoorRemoteControlWidget from './DoorRemoteControlWidget';
+import DoorStatsChartControl from './DoorStatsChartControl';
+import PageCarouselControl from './PageCarouselControl';
+import {
+    CAROUSEL_FULLSCREEN_MESSAGE_TYPE,
+    buildCarouselConfigFromLegacyPlay,
+} from './pageCarousel';
+import AssetCapacityChart from './AssetCapacityChart';
+import AssetCapacityOverview from './AssetCapacityOverview';
+import IndustrialWidgetView, { EnhancedRectView, FormattedDataTextView, StatusBadgeView } from './IndustrialWidgetRenderer';
+import { INTERACTIVE_INDUSTRIAL_WIDGET_CLASSES, hasEnhancedRectStyle, isIndustrialWidgetClass } from './industrialWidgets';
+import { hasCustomUnitStyle } from './dataEnhancements';
+import { isTextBoxShape } from './textBoxModel';
+import DataDetailsDialog from './DataDetailsDialog';
+import DataTextInfoCardDialog from './DataTextInfoCardDialog';
+import AlarmListView from './AlarmListView';
+import CommandPasswordDialog from './CommandPasswordDialog';
+import { hasCommandPassword } from './commandPassword';
+import { getDataTextHistoryTarget } from './dataTextInfoCard';
+import { normalizeDetailConfig } from './dataDetails';
+import { readGlobalDataSource } from '../Assets/globalDataSource';
 ﻿import React, { useRef, useState, Fragment, useEffect } from 'react';
 import { t } from '../i18n';
 // import { Group, Image, Rect } from "react-konva";
 import { Group, Rect } from "react-konva";
 import { Html } from "react-konva-utils";
 import httpsend from '../Assets/httpsend';
-import { Close } from '@mui/icons-material';
+import Close from '@mui/icons-material/Close';
 import { message, Button } from 'antd';
 import PreviewImage from "./PreviewImage";
 import axios from 'axios';
 import { buildMainApiUrl } from '../config/endpoints';
 import PreviewGif from "./PreviewGif.js";
-import { arePreviewElementPropsEqual, getAlarmListRows } from './previewElementMemo';
+import { isFrameActive, subscribeFrameActivity } from './frameActivity';
+import { arePreviewElementPropsEqual } from './previewElementMemo';
+import {
+    PAGE_MODAL_CLOSE_MESSAGE,
+    PAGE_MODAL_NAVIGATE_MESSAGE,
+    PAGE_SWITCH_MODE_MODAL,
+    PAGE_SWITCH_MODE_NEW_TAB,
+    isBackPageEvent,
+    isEmbeddedModalSearch,
+    isExternalPageTarget,
+    normalizeWeblinkEvent,
+    resolveWeblinkTarget,
+} from './pageNavigation';
 
-const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResize, isSwiper, useSlaveId }) => {
+const PreviewElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, wheight, wwidth, wscale, wscaley, onhandleResize, onSwitchPage, onOpenPageModal, onOpenCarousel, onNavigateBack, isSwiper, useSlaveId }) => {
+    const effectiveScaleY = Number(wscaley) > 0 ? wscaley : wscale;
     // console.log(shapeProps);
     const clickEvnt = shapeProps.clickEvnt || (shapeProps.moduleJson && shapeProps.moduleJson.clickEvnt) || [];
     const clickEventFirst = clickEvnt.length > 0 ? clickEvnt[0] : null;
     const isFirefox = typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent || '');
+    const htmlZIndex = 10 + Number(layerIndex || 0);
+    const htmlLayerProps = { style: { zIndex: htmlZIndex } };
+    const htmlNoPointerProps = { style: { pointerEvents: 'none', zIndex: htmlZIndex } };
+    const hasInteractiveClick = clickEvnt.length > 0;
+    const htmlPromotedProps = {
+        style: {
+            pointerEvents: hasInteractiveClick ? 'auto' : 'none',
+            cursor: hasInteractiveClick ? 'pointer' : undefined,
+            zIndex: htmlZIndex,
+        },
+    };
     const groupRef = useRef();
     const [divTab, setdivTab] = useState(0);
+    const [wetHovered, setWetHovered] = useState(false);
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [passwordChallenge, setPasswordChallenge] = useState(null);
+    const commandFlowRef = useRef(null);
+    const commandSignature = JSON.stringify([id, clickEvnt, shapeProps.commandPassword, shapeProps.tipsVal]);
+    useEffect(() => {
+        commandFlowRef.current = null;
+        setPasswordChallenge(null);
+        setIsModalOpen(false);
+        return () => { commandFlowRef.current = null; };
+    }, [commandSignature]);
+    const [isDataDetailsOpen, setIsDataDetailsOpen] = useState(false);
+    const [activeDetailConfig, setActiveDetailConfig] = useState(null);
+    const [infoCardTarget, setInfoCardTarget] = useState(null);
     // const [imgurl, setimgurl] = useState((shapeProps.moduleJson.children.length > 0 && shapeProps.moduleJson.children[0].className === 'Image') ? shapeProps.moduleJson.children[0].attrs.image : (shapeProps.src.indexOf('http') > -1 ? '../Images/' + shapeProps.src.split('/Images/')[0] : shapeProps.src));
     const [imgurl, setimgurl] = useState('Images/icon/full.png');// Comment translated to English.
     // Comment translated to English.
@@ -135,13 +199,20 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
         const height = attrs.height !== undefined ? toPositiveNumber(attrs.height, 1) : undefined;
         const wrap = attrs.wrap || 'word';
         const align = attrs.align || 'left';
+        const verticalAlign = attrs.verticalAlign || 'top';
         const textColor = attrs.fill || '#000';
+        const fontStyleStr = String(attrs.fontStyle || 'normal');
+        const fontWeight = /bold/i.test(fontStyleStr) ? 'bold' : 'normal';
+        const fontStyle = /italic/i.test(fontStyleStr) ? 'italic' : 'normal';
 
         const textStyle = {
             fontFamily: attrs.fontFamily || 'Arial',
             fontSize: fontSize + 'px',
-            fontStyle: attrs.fontStyle || 'normal',
+            fontWeight,
+            fontStyle,
             lineHeight: lineHeight,
+            letterSpacing: attrs.letterSpacing ? `${attrs.letterSpacing}px` : undefined,
+            textDecoration: attrs.textDecoration || undefined,
             textAlign: align === 'justify' ? 'justify' : align,
             color: textColor,
             whiteSpace: wrap === 'none' ? 'pre' : 'pre-wrap',
@@ -151,6 +222,9 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
             boxSizing: 'border-box',
             width: width ? (width + 'px') : 'auto',
             height: height ? (height + 'px') : 'auto',
+            display: height ? 'flex' : 'block',
+            flexDirection: 'column',
+            justifyContent: { top: 'flex-start', middle: 'center', bottom: 'flex-end' }[verticalAlign] || 'flex-start',
             opacity: attrs.opacity !== undefined ? attrs.opacity : 1,
         };
 
@@ -166,9 +240,9 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                 skewX: Number.isFinite(Number(attrs.skewX)) ? Number(attrs.skewX) : 0,
                 skewY: Number.isFinite(Number(attrs.skewY)) ? Number(attrs.skewY) : 0,
             }}
-            divProps={{ style: { pointerEvents: "none" } }}
+            divProps={htmlPromotedProps}
         >
-            <div style={textStyle}>{textValue}</div>
+            <div style={textStyle} onClick={hasInteractiveClick ? () => dealClick() : undefined}><span>{textValue}</span></div>
         </Html>;
     };
 
@@ -199,7 +273,7 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
         const tick = () => {
             const nextText = getCurTimeTextByType(curTimeNode.attrs.type);
             curTimeTextRef.current = nextText;
-            if (isFirefox) {
+            if (isFirefox || aboveHtmlOverlay) {
                 setCurTimeInitText((prev) => (prev === nextText ? prev : nextText));
                 return;
             }
@@ -217,9 +291,39 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
         };
         tick();
 
-        const timerId = setInterval(tick, 1000);
-        return () => clearInterval(timerId);
-    }, [shapeProps, isFirefox]);
+        const timerId = setInterval(() => {
+            if (isFrameActive()) {
+                tick();
+            }
+        }, 1000);
+        const unsubscribeActivity = subscribeFrameActivity((active) => {
+            if (active) {
+                tick();
+            }
+        });
+        return () => {
+            clearInterval(timerId);
+            unsubscribeActivity();
+        };
+    }, [shapeProps, isFirefox, aboveHtmlOverlay]);
+
+    const isGifPath = (src) => typeof src === 'string' && src.toLowerCase().includes('.gif');
+    const sanitizeNavigationUrl = (rawUrl) => {
+        const text = String(rawUrl || '').trim();
+        if (!text) return '';
+        if (/^(?:javascript|vbscript|data):/i.test(text)) return '';
+        return text;
+    };
+    const modalHtmlDivProps = { style: { zIndex: 2000 } };
+
+    useEffect(() => {
+        if (!clickEventFirst || !clickEventFirst.full || typeof document === 'undefined') return undefined;
+        const onFsChange = () => {
+            setimgurl(document.fullscreenElement ? 'Images/icon/exitfull.png' : 'Images/icon/full.png');
+        };
+        document.addEventListener('fullscreenchange', onFsChange);
+        return () => document.removeEventListener('fullscreenchange', onFsChange);
+    }, [clickEventFirst]);
 
     const dealClick = async () => {
         // Comment translated to English.
@@ -227,55 +331,157 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
         // Comment translated to English.
         // Comment translated to English.
         if (!clickEventFirst) return;
-        if (clickEventFirst['link'] || clickEventFirst['weblink'] || clickEventFirst['pagekey']) {
-            setbackBtn(true);
-            if (clickEventFirst['weblink']) {
-                let conres = await httpsend.getData('GetDmpageDetailKey', { id: clickEventFirst['weblink'] });
-                if (conres) {
-                    if (conres.data) {
-                        setdealweblink(httpsend.mainURL() + 'index.html?type=preview&title=' + conres.data.PageTxt)
-                    } else {
-                        setbackBtn(false);
-                        message.error(t('auto.k0203'));
-                    }
-                }
+        if (clickEventFirst.dataDetails) {
+            const globalSource = readGlobalDataSource();
+            setActiveDetailConfig(normalizeDetailConfig(clickEventFirst.dataDetails, globalSource.enabled ? globalSource.host : ''));
+            setIsDataDetailsOpen(true);
+            return;
+        }
+        if (isBackPageEvent(clickEventFirst)) {
+            if (typeof onNavigateBack === 'function') {
+                onNavigateBack();
+            } else if (isEmbeddedModalSearch(window.location.search) && window.parent && window.parent !== window) {
+                window.parent.postMessage({ type: PAGE_MODAL_CLOSE_MESSAGE }, window.location.origin);
+            } else if (window.history.length > 1) {
+                window.history.back();
             }
-            if (clickEventFirst['pagekey']) {
-                // Comment translated to English.
-                let textIds = [];
-                // Comment translated to English.
-                // console.log(shapeProps);
-                const firstChild = getFirstModuleChild(shapeProps && shapeProps.moduleJson);
-                const firstAttrs = firstChild && firstChild.attrs ? firstChild.attrs : {};
-                let ani = firstAttrs.ani || '';
-                let anitime = firstAttrs.anitime || '';
-                let anispeed = firstAttrs.anispeed || '';
-                clickEvnt.forEach((item, index) => {
-                    textIds.push(item['pagekey']);
-                })
-                // setplayimgurl('Images/icon/playend.png');
-                setdealweblink(httpsend.viewURL() + '/donghuan-dcim-swiper.html?ids=' + textIds.join(',') + '&ani=' + ani + '&anitime=' + anitime + '&anispeed=' + anispeed);
+            return;
+        }
+        if (clickEventFirst['weblink']) {
+            const weblinkConfig = normalizeWeblinkEvent(clickEventFirst);
+            const newTabWindow = weblinkConfig.openMode === PAGE_SWITCH_MODE_NEW_TAB
+                ? window.open('about:blank')
+                : null;
+            let pageDetail = null;
+            try {
+                if (isExternalPageTarget(weblinkConfig.weblink)) {
+                    pageDetail = { PageTxt: weblinkConfig.weblink, PageName: weblinkConfig.weblink, PageType: '3' };
+                } else {
+                    const conres = await httpsend.getData('GetDmpageDetailKey', { id: weblinkConfig.weblink });
+                    pageDetail = conres && conres.data ? conres.data : null;
+                }
+            } catch (error) {
+                if (newTabWindow && !newTabWindow.closed) {
+                    newTabWindow.close();
+                }
+                message.error(t('auto.k0203'));
+                return;
+            }
+            const resolvedTarget = resolveWeblinkTarget(httpsend.mainURL(), pageDetail, {
+                embeddedModal: weblinkConfig.openMode === PAGE_SWITCH_MODE_MODAL,
+            });
+            if (!resolvedTarget.pageTxt || !resolvedTarget.url) {
+                if (newTabWindow && !newTabWindow.closed) {
+                    newTabWindow.close();
+                }
+                message.error(t('auto.k0203'));
+                return;
+            }
+            const { isExternal, url: resolvedUrl, pageTxt, pageName, pageType } = resolvedTarget;
+            if (weblinkConfig.openMode === PAGE_SWITCH_MODE_NEW_TAB) {
+                if (newTabWindow && !newTabWindow.closed) {
+                    newTabWindow.location.href = resolvedUrl;
+                } else {
+                    window.open(resolvedUrl, '_blank', 'noopener,noreferrer');
+                }
+                return;
+            }
+            if (weblinkConfig.openMode === PAGE_SWITCH_MODE_MODAL) {
+                if (isEmbeddedModalSearch(window.location.search) && window.parent && window.parent !== window) {
+                    window.parent.postMessage({
+                        type: PAGE_MODAL_NAVIGATE_MESSAGE,
+                        url: resolvedUrl,
+                        title: pageName,
+                        width: weblinkConfig.modalWidth,
+                        height: weblinkConfig.modalHeight,
+                    }, window.location.origin);
+                    return;
+                }
+                if (typeof onOpenPageModal === 'function') {
+                    onOpenPageModal({
+                        url: resolvedUrl,
+                        title: pageName,
+                        width: weblinkConfig.modalWidth,
+                        height: weblinkConfig.modalHeight,
+                    });
+                    return;
+                }
+                setbackBtn(true);
+                setdealweblink(resolvedUrl);
+                return;
+            }
+            if (isExternal) {
+                window.location.href = resolvedUrl;
+                return;
+            }
+            if (typeof onSwitchPage === 'function') {
+                onSwitchPage({
+                    pageId: weblinkConfig.weblink,
+                    pageTitle: pageTxt,
+                    pageName,
+                    pageType,
+                });
+                return;
+            }
+            window.location.href = resolvedUrl;
+            return;
+        }
+        if (clickEventFirst['pagekey']) {
+            if (isSwiper) return;
+            const legacyCarousel = buildCarouselConfigFromLegacyPlay(shapeProps, clickEvnt);
+            if (!legacyCarousel.pages.length) {
+                message.warning(t('pageCarousel.emptyHint'));
+                return;
+            }
+            if (typeof onOpenCarousel === 'function') {
+                onOpenCarousel(legacyCarousel);
+                return;
+            }
+            setbackBtn(true);
+            const firstChild = getFirstModuleChild(shapeProps && shapeProps.moduleJson);
+            const firstAttrs = firstChild && firstChild.attrs ? firstChild.attrs : {};
+            const ani = firstAttrs.ani || '';
+            const anitime = firstAttrs.anitime || '';
+            const anispeed = firstAttrs.anispeed || '';
+            const textIds = legacyCarousel.pages.map((item) => item.id);
+            const baseViewUrl = String(httpsend.viewURL() || '').replace(/\/+$/, '');
+            setdealweblink(baseViewUrl + '/donghuan-dcim-swiper.html?ids=' + textIds.join(',') + '&ani=' + ani + '&anitime=' + anitime + '&anispeed=' + anispeed);
+            return;
+        }
+        if (clickEventFirst['link']) {
+            if (sanitizeNavigationUrl(clickEventFirst['link'])) {
+                setbackBtn(true);
             }
         } else if (clickEventFirst['newlink']) {
+            const safeNewLink = sanitizeNavigationUrl(clickEventFirst['newlink']);
+            if (!safeNewLink) return;
             const w = window.open('about:blank');
             if (w) {
-                w.location.href = clickEventFirst['newlink'];
+                w.location.href = safeNewLink;
             }
             // Comment translated to English.
         } else if (clickEventFirst['full']) {
+            if (isSwiper && typeof window !== 'undefined' && window.parent && window.parent !== window) {
+                try {
+                    window.parent.postMessage({ type: CAROUSEL_FULLSCREEN_MESSAGE_TYPE }, '*');
+                } catch (error) {
+                    // Ignore cross-origin postMessage errors.
+                }
+                return;
+            }
             if (!document.fullscreenElement) {
                 // Comment translated to English.
                 document.documentElement.requestFullscreen().then(() => {
                     onhandleResize('full');
                     setimgurl('Images/icon/exitfull.png');
-                });
+                }).catch(() => {});
             } else {
                 // Comment translated to English.
                 if (document.exitFullscreen) {
                     document.exitFullscreen().then(() => {
                         onhandleResize('full');
                         setimgurl('Images/icon/full.png');
-                    });
+                    }).catch(() => {});
                 }
             }
         } else if (clickEventFirst['videoChannel']) {
@@ -287,23 +493,49 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
             // setdealweblink(httpsend.viewURL() + 'donghuan-dcim-video.html?ids=' + videoIds.join(','));
         } else {
             // Comment translated to English.
-            if (shapeProps.tipsVal === '2') {
-                dealCommandSend();
-            } else {
-                setIsModalOpen(true);
-            }
+            if (commandFlowRef.current) return;
+            const flow = { signature: commandSignature, stage: 'requested' };
+            commandFlowRef.current = flow;
+            if (hasCommandPassword(shapeProps.commandPassword)) {
+                flow.stage = 'password';
+                setPasswordChallenge(flow);
+            } else continueCommand(flow);
         }
     }
 
-    const dealCommandSend = async () => {
+    const cancelCommand = () => {
+        commandFlowRef.current = null;
+        setPasswordChallenge(null);
+        setIsModalOpen(false);
+    };
+
+    const continueCommand = flow => {
+        if (commandFlowRef.current !== flow || flow.signature !== commandSignature) return;
+        setPasswordChallenge(null);
+        if (shapeProps.tipsVal === '2') executeCommand(flow);
+        else { flow.stage = 'confirmation'; setIsModalOpen(true); }
+    };
+
+    const executeCommand = async flow => {
+        if (!flow || commandFlowRef.current !== flow || flow.signature !== commandSignature || flow.stage === 'sending') return;
+        flow.stage = 'sending';
+        setIsModalOpen(false);
+        try { await dealCommandSend(flow); }
+        catch (error) { message.error(t('http.requestFailed')); }
+        finally { if (commandFlowRef.current === flow) commandFlowRef.current = null; }
+    };
+
+    const dealCommandSend = async flow => {
         if (clickEvnt.length > 0) {
             for (let i = 0; i < clickEvnt.length; i++) {
+                if (commandFlowRef.current !== flow) return;
                 // clickEvnt.forEach(async (element, n) => {
                 let element = clickEvnt[i];
                 let onlycode = await httpsend.getData('GetDeviceDetailKey', {
                     id: element.devkey,
                     token: 'b57b88e5af6331d7b9d7151119ccbfda'
                 });
+                if (commandFlowRef.current !== flow) return;
                 let paramCommand = {
                     DevID: element.devkey,
                     Command: element.command,
@@ -317,20 +549,22 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                         token: 'b57b88e5af6331d7b9d7151119ccbfda',
                         ComboBox: 'all'
                     });
-                    if (serverip) {
-                        let serveripindex = serverip.data.findIndex(v => v.ServerCode === onlycode.data.ServerCode)
-                        let sendip = serverip.data[serveripindex]['ServerIP']
+                    if (commandFlowRef.current !== flow) return;
+                    if (serverip && Array.isArray(serverip.data)) {
+                        let serveripindex = serverip.data.findIndex(v => v && v.ServerCode === onlycode.data.ServerCode);
+                        if (serveripindex === -1 || !serverip.data[serveripindex].ServerIP) {
+                            throw new Error('ServerIP not found for ServerCode');
+                        }
+                        let sendip = serverip.data[serveripindex]['ServerIP'];
                         const url = buildMainApiUrl('CreateDeviceCommandSendKey', sendip);
                         const data = {
                             'DevID': onlycode.data.SlaveID,
                             'Command': element.command
                         };
-                        axios.post(url, data).then(async (response) => {
-                            await httpsend.getData('CreateDeviceCommandSendKey', paramCommand);
-                        }).catch(error => {
-                            // Comment translated to English.
-                            console.error('Error:', error);
-                        });
+                        await axios.post(url, data);
+                        await httpsend.getData('CreateDeviceCommandSendKey', paramCommand);
+                    } else {
+                        throw new Error('Server list unavailable');
                     }
                 } else {
                     await httpsend.getData('CreateDeviceCommandSendKey', paramCommand);
@@ -390,6 +624,17 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
         setdealVideo('');
     };
 
+    const activateElement = event => {
+        const pointer = event && (event.evt || event);
+        const globalSource = readGlobalDataSource();
+        const target = getDataTextHistoryTarget(shapeProps, globalSource.enabled ? globalSource.host : '');
+        if (target) {
+            if (pointer && typeof pointer.button === 'number' && pointer.button !== 0) return;
+            setInfoCardTarget(target); return;
+        }
+        if (clickEvnt && clickEvnt.length) dealClick();
+    };
+
     return (
         <Fragment>
             {shapeProps && <Group
@@ -399,8 +644,8 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                 name="group"
                 draggable={false}
                 // onClick={() => clickEvnt ? setIsModalOpen(true) : null}
-                onClick={() => (clickEvnt && clickEvnt.length > 0) ? dealClick() : null}
-                onTap={() => (clickEvnt && clickEvnt.length > 0) ? dealClick() : null}
+                onClick={activateElement}
+                onTap={activateElement}
             >
                 {(Array.isArray(shapeProps.moduleJson.children) ? shapeProps.moduleJson.children : []).map((img, i) => {
                     const Ele = img.className;
@@ -420,12 +665,16 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                         if (clickEvnt && clickEvnt.length > 0 && clickEvnt[0].full) {// Comment translated to English.
                             return <PreviewImage key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={imgurl} /> // Comment translated to English.
                         } else if (img.attrs.name === 'pageIn') {
-                            if (img.attrs.URL) {
+                            const rawPageInUrl = sanitizeNavigationUrl(img.attrs.URL);
+                            if (rawPageInUrl) {
+                                const resolvedPageInSrc = /^https?:\/\//i.test(rawPageInUrl)
+                                    ? rawPageInUrl
+                                    : `${String(httpsend.viewURL() || '').replace(/\/+$/, '')}/3d/${rawPageInUrl.replace(/^\/+/, '')}`;
                                 return <Fragment key={i}>
-                                    <Html>
+                                    <Html divProps={htmlLayerProps}>
                                         <iframe
                                             title="Myiframe"
-                                            src={img.attrs.URL.indexOf('http') > -1 ? img.attrs.URL : httpsend.viewURL() + '/3d/' + img.attrs.URL}
+                                            src={resolvedPageInSrc}
                                             width={img.attrs.width + 'px'}
                                             height={img.attrs.height + 'px'}
                                             frameBorder="0"
@@ -438,31 +687,39 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                                 return <PreviewImage key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={img.attrs.image} />
                             }
                         } else if (img.attrs.name === 'ipImage') {
-                            // console.log(img.attrs.name)
-                            // console.log(img.attrs)
                             if (img.attrs.haveAlarm === '1') {
-                                if (img.attrs.alarmImage.indexOf('.gif') > -1) {// Comment translated to English.
+                                if (isGifPath(img.attrs.alarmImage)) {
                                     return <PreviewGif key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={img.attrs.alarmImage} />
                                 } else {
                                     return <PreviewImage key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={img.attrs.alarmImage} />
                                 }
                             } else {
-                                if (img.attrs.image.indexOf('.gif') > -1) {// Comment translated to English.
+                                if (isGifPath(img.attrs.image)) {
                                     return <PreviewGif key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={img.attrs.image} />
                                 } else {
                                     return <PreviewImage key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={img.attrs.image} />
                                 }
                             }
                         } else {
-                            if (type) {
+                            if (type || aboveHtmlOverlay) {
                                 return <Fragment key={i}>
-                                    <Html>
-                                        <img style={{ width: img.attrs.width, height: img.attrs.height }} src={img.attrs.image} alt={img.attrs.image} />
+                                    <Html divProps={htmlPromotedProps}>
+                                        <img
+                                            style={{
+                                                display: 'block',
+                                                width: img.attrs.width,
+                                                height: img.attrs.height,
+                                                opacity: img.attrs.opacity !== undefined ? img.attrs.opacity : 1,
+                                            }}
+                                            src={img.attrs.image}
+                                            alt={img.attrs.image}
+                                            onClick={hasInteractiveClick ? () => dealClick() : undefined}
+                                        />
                                     </Html>
-                                    <Rect width={img.attrs.width} height={img.attrs.height} />
+                                    <Rect width={img.attrs.width} height={img.attrs.height} opacity={0} />
                                 </Fragment>
                             } else {
-                                if (img.attrs.image.indexOf('.gif') > -1) {// Comment translated to English.
+                                if (isGifPath(img.attrs.image)) {
                                     return <PreviewGif key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={img.attrs.image} />
                                 } else {
                                     return <PreviewImage key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={img.attrs.image} />
@@ -472,14 +729,23 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                     } else if (Ele === 'Echart') {// Comment translated to English.
                         let htmlId = 'Echart' + id;
                         return <Fragment key={i}>
-                            <Html>
+                            <Html divProps={htmlLayerProps}>
                                 <div className="chart" id={htmlId} style={{ width: img.attrs.width, height: img.attrs.height }}></div>
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
                     } else if (Ele === 'wetHtml') {// Comment translated to English.
+                        if (img.attrs.hoverOnly) {
+                            return <Fragment key={i}>
+                                <Html divProps={{ style: { pointerEvents: "auto", zIndex: wetHovered ? 900 : htmlZIndex } }}>
+                                    <WetHtml2 attrs={img.attrs} onHoverChange={setWetHovered}
+                                        onActivate={() => { if (clickEvnt.length > 0) dealClick(); }} />
+                                </Html>
+                                <Rect width={img.attrs.width} height={img.attrs.height} />
+                            </Fragment>;
+                        }
                         return <Fragment key={i}>
-                            <Html>
+                            <Html divProps={htmlLayerProps}>
                                 <div className="numstatus">
                                     <div>{img.attrs.text}</div>
                                     <span style={{ 'color': img.attrs.fill1 }}>{img.attrs.dataWen}</span>
@@ -498,25 +764,37 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                         let realarmPos = 0;
                         let ropeAlarmRangeTxt = '';
                         let leakHaveAlarm = img.attrs.haveAlarm;
-                        // Comment translated to English.
-                        if (img.attrs.data >= img.attrs.ropeStart && img.attrs.data <= img.attrs.ropeEnd) {
-                            let totalW = parseFloat(img.attrs.ropeEnd) - parseFloat(img.attrs.ropeStart);
-                            let zuW = parseFloat(img.attrs.width);
-                            let newData = parseFloat(img.attrs.data) - parseFloat(img.attrs.ropeStart);
-                            let calcW = zuW / totalW // Comment translated to English.
-                            ropeAlarmRange = calcW * img.attrs.ropeAlarmRange;
-                            alarmPos = (newData / totalW) * totalW * ropeAlarmRange - ropeAlarmRange / 2;
+                        const dataRaw = img.attrs.data;
+                        const hasDataText = dataRaw !== undefined && dataRaw !== null && String(dataRaw).trim() !== '';
+                        const dataNum = hasDataText ? Number(dataRaw) : NaN;
+                        const startNum = Number(img.attrs.ropeStart);
+                        const endNum = Number(img.attrs.ropeEnd);
+                        const rangeNum = Number(img.attrs.ropeAlarmRange);
+                        const totalW = endNum - startNum;
+                        const zuW = parseFloat(img.attrs.width);
+                        if (
+                            Number.isFinite(dataNum)
+                            && Number.isFinite(startNum)
+                            && Number.isFinite(endNum)
+                            && Number.isFinite(zuW)
+                            && totalW > 0
+                            && dataNum >= startNum
+                            && dataNum <= endNum
+                        ) {
+                            const newData = dataNum - startNum;
+                            const calcW = zuW / totalW;
+                            const safeRange = Number.isFinite(rangeNum) ? rangeNum : 1;
+                            ropeAlarmRange = calcW * safeRange;
+                            alarmPos = newData * calcW - ropeAlarmRange / 2;
                             realarmPos = zuW - alarmPos;
-                            let ropeAlarmRangeS = Number(Number(img.attrs.data) - Number(img.attrs.ropeAlarmRange) / 2).toFixed(2).toString();
-                            let ropeAlarmRangeE = Number(Number(img.attrs.data) + Number(img.attrs.ropeAlarmRange) / 2).toFixed(2).toString();
+                            const ropeAlarmRangeS = Number(dataNum - safeRange / 2).toFixed(2).toString();
+                            const ropeAlarmRangeE = Number(dataNum + safeRange / 2).toFixed(2).toString();
                             ropeAlarmRangeTxt = ropeAlarmRangeS + '-' + ropeAlarmRangeE;
-                            // console.log(ropeAlarmRange)
-                            // console.log(alarmPos)
                         } else {
                             leakHaveAlarm = '0';
                         }
                         return <Fragment key={i}>
-                            <Html divProps={{ style: { pointerEvents: "none" } }}>
+                            <Html divProps={htmlNoPointerProps}>
                                 <div className="rope" style={{ width: img.attrs.width, height: img.attrs.height }}>
                                     {/* Comment translated to English. */}
                                     {leakHaveAlarm === '1' && img.attrs.ropeDirection === '2' && <div className="ropeRed ropeRev" style={{ width: ropeAlarmRange, right: alarmPos }}>
@@ -613,7 +891,7 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                         </Fragment>
                     } else if (Ele === 'paoHtml') {// Comment translated to English.
                         return <Fragment key={i}>
-                            <Html divProps={{ style: { pointerEvents: "none" } }}>
+                            <Html divProps={htmlNoPointerProps}>
                                 <div className="tipstxt" style={{ width: img.attrs.width, height: img.attrs.height, 'color': img.attrs.fill }}>{img.attrs.text}</div>
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
@@ -621,14 +899,14 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                     } else if (Ele === 'pueHtml') {// Comment translated to English.
                         let chartId = 'Echart' + id;
                         return <Fragment key={i}>
-                            <Html>
+                            <Html divProps={htmlLayerProps}>
                                 <div className="chart" id={chartId} style={{ width: img.attrs.width, height: img.attrs.height }}></div>
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
                     } else if (Ele === 'paraHtml') {// Comment translated to English.
                         return <Fragment key={i}>
-                            <Html>
+                            <Html divProps={htmlLayerProps}>
                                 <div className="param-status" style={{ width: img.attrs.width, height: img.attrs.height, opacity: img.attrs.opacity, backgroundColor: img.attrs.background }}>
                                     <div className="param-statustitle" style={{ fontSize: img.attrs.tabSize, color: img.attrs.tabColor }}>
                                         {img.attrs.dataSwitch === '2' && <div className={divTab === 0 ? "param-statustitle-check" : ""} onClick={() => setdivTab(0)} style={{ borderColor: img.attrs.tabshadowColor, boxShadow: "0 0 8px 5px " + img.attrs.tabshadowColor + " inset" }}><label>{t('auto.k0119')}</label></div>}
@@ -691,34 +969,87 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
-                    } else if (Ele === 'alarmList') {// Comment translated to English.
-                        const alarmRows = getAlarmListRows(img.attrs.data);
+                    } else if (Ele === 'assetCapacityChart') {
+                        const ChartWidget = img.attrs.kind === 'overview' ? AssetCapacityOverview : AssetCapacityChart;
                         return <Fragment key={i}>
-                            <Html>
-                                <div className="alarmList" style={{ width: img.attrs.width, height: img.attrs.height, backgroundColor: 'transparent' }}>
-                                    <table>
-                                        <thead style={{ fontSize: img.attrs.theadSize, color: img.attrs.theadColor, lineHeight: img.attrs.theadlineHeight, backgroundColor: img.attrs.theadbgColor }}>
-                                            <tr>
-                                                <th>{t('auto.k0214')}</th>
-                                                <th>{t('auto.k0215')}</th>
-                                                <th>{t('auto.k0216')}</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody style={{ fontSize: img.attrs.tbodySize, lineHeight: img.attrs.lineHeight }}>
-                                            {alarmRows.length > 0 ? alarmRows.map((val, n) => {
-                                                return <tr key={i + n + 0} className={val.colorName}>
-                                                    <td>{val.AlarmName}</td>
-                                                    <td>{val.LevelName}</td>
-                                                    <td>{val.AlarmTime}</td>
-                                                </tr>
-                                            }) : <tr className="alarmList-empty">
-                                                <td colSpan={3} style={{ textAlign: 'center', color: img.attrs.tbodyColor || img.attrs.theadColor }}>
-                                                    {t('chart.noData')}
-                                                </td>
-                                            </tr>}
-                                        </tbody>
-                                    </table>
-                                </div>
+                            <Html divProps={htmlLayerProps}>
+                                <ChartWidget kind={img.attrs.kind} config={shapeProps.moduleJson.attrs.assetCapacityChart}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'doorAttendance') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlLayerProps}>
+                                <DoorAttendanceControl config={shapeProps.moduleJson.attrs.doorAttendance}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'doorStatusCard') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlLayerProps}>
+                                <DoorStatusCardControl config={shapeProps.moduleJson.attrs.doorStatusCard}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'doorRemoteControl') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlLayerProps}>
+                                <DoorRemoteControlWidget config={shapeProps.moduleJson.attrs.doorRemoteControl}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'doorStatsChart') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlLayerProps}>
+                                <DoorStatsChartControl config={shapeProps.moduleJson.attrs.doorStatsChart}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'pageCarousel') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlLayerProps}>
+                                <PageCarouselControl config={shapeProps.moduleJson.attrs.pageCarousel}
+                                    width={img.attrs.width} height={img.attrs.height}
+                                    isSwiper={isSwiper} onOpenCarousel={onOpenCarousel} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'cabinetAssets') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlLayerProps}>
+                                <CabinetAssetsControl config={shapeProps.moduleJson.attrs.cabinetAssets}
+                                    backgroundColor={shapeProps.moduleJson.attrs.popupBackgroundColor}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (isIndustrialWidgetClass(Ele)) {
+                        const isInteractive = INTERACTIVE_INDUSTRIAL_WIDGET_CLASSES.has(Ele);
+                        return <Fragment key={i}>
+                            <Html divProps={{ style: { pointerEvents: isInteractive ? "auto" : "none", zIndex: htmlZIndex } }}>
+                                <IndustrialWidgetView className={Ele} shapeProps={shapeProps} childAttrs={img.attrs} interactive={isInteractive} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'setpointRegulator') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlLayerProps}>
+                                <RegulatorControl kind={img.attrs.kind} config={shapeProps.moduleJson.attrs.regulator}
+                                    width={img.attrs.width} height={img.attrs.height} useSlaveId={useSlaveId} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'alarmList') {// Comment translated to English.
+                        return <Fragment key={i}>
+                            <Html divProps={htmlLayerProps}>
+                                <AlarmListView attrs={img.attrs} scope={shapeProps.moduleJson.attrs.alarmListFilter}
+                                    backgroundColor={shapeProps.moduleJson.attrs.popupBackgroundColor}
+                                    playback={shapeProps.moduleJson.attrs.alarmListPlayback} tools={shapeProps.moduleJson.attrs.alarmListTools} />
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
@@ -733,8 +1064,71 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                         } else if (safeAttrs.text === t('auto.k0012')) {
                             textForRender = t('auto.k0217');
                         }
-                        if (isFirefox && (Ele === 'Text' || Ele === 'TextPath')) {
+                        if (Ele === 'Text' && img.attrs.name === 'complexTextValue' && shapeProps.moduleJson.attrs && ((shapeProps.moduleJson.attrs.statusBadge && shapeProps.moduleJson.attrs.statusBadge.enabled) || shapeProps.moduleJson.attrs.statusBadgeRuntime)) {
+                            const badgeW = safeAttrs.width || shapeProps.width || 120;
+                            const badgeH = safeAttrs.height || shapeProps.height || 32;
+                            const badgeStyle = shapeProps.moduleJson.attrs.statusBadgeRuntime || shapeProps.moduleJson.attrs.statusBadge;
+                            return <Fragment key={i}>
+                                <Html divProps={htmlNoPointerProps}>
+                                    <StatusBadgeView textAttrs={{ ...safeAttrs, text: textForRender }} statusStyle={badgeStyle} width={badgeW} height={badgeH} />
+                                </Html>
+                                <Rect width={badgeW} height={badgeH} />
+                            </Fragment>;
+                        }
+                        if (Ele === 'Rect' && img.attrs.name === 'myShape' && shapeProps.moduleJson.attrs && hasEnhancedRectStyle(shapeProps.moduleJson.attrs.rectStyle)) {
+                            return <Fragment key={i}>
+                                <Html divProps={htmlNoPointerProps}>
+                                    <EnhancedRectView rectAttrs={safeAttrs} rectStyle={shapeProps.moduleJson.attrs.rectStyle} />
+                                </Html>
+                                <Rect width={safeAttrs.width} height={safeAttrs.height} />
+                            </Fragment>;
+                        }
+                        if (Ele === 'Text' && isTextBoxShape(shapeProps) && shapeProps.moduleJson.attrs && hasCustomUnitStyle(shapeProps.moduleJson.attrs.dataFormat)) {
+                            const rawVal = shapeProps.moduleJson.attrs.rawDataValue !== undefined ? shapeProps.moduleJson.attrs.rawDataValue : textForRender;
+                            return <Fragment key={i}>
+                                <Html divProps={htmlNoPointerProps}>
+                                    <FormattedDataTextView shape={shapeProps} textAttrs={safeAttrs} dataFormat={shapeProps.moduleJson.attrs.dataFormat} rawValue={rawVal} />
+                                </Html>
+                                <Rect width={safeAttrs.width || shapeProps.width || 120} height={safeAttrs.height || shapeProps.height || 38} />
+                            </Fragment>;
+                        }
+                        if (Ele === 'Text' && isTextBoxShape(shapeProps) && shapeProps.moduleJson.attrs && shapeProps.moduleJson.attrs.textBox) {
+                            return <TextBox
+                                key={i}
+                                shape={shapeProps}
+                                attrs={{ ...safeAttrs, text: textForRender }}
+                                isFirefox={isFirefox}
+                                renderAsHtmlOverlay={aboveHtmlOverlay}
+                                htmlZIndex={htmlZIndex}
+                                onOverlayClick={hasInteractiveClick ? () => dealClick() : undefined}
+                            />;
+                        }
+                        if ((isFirefox || aboveHtmlOverlay) && (Ele === 'Text' || Ele === 'TextPath')) {
                             return renderFirefoxTextFallback(safeAttrs, i, textForRender);
+                        }
+                        if (aboveHtmlOverlay && Ele === 'Rect') {
+                            const rectW = toPositiveNumber(safeAttrs.width, 100);
+                            const rectH = toPositiveNumber(safeAttrs.height, 60);
+                            const sw = toNonNegativeNumber(safeAttrs.strokeWidth, 0);
+                            return <Fragment key={i}>
+                                <Html divProps={htmlPromotedProps}>
+                                    <div
+                                        onClick={hasInteractiveClick ? () => dealClick() : undefined}
+                                        style={{
+                                            width: rectW,
+                                            height: rectH,
+                                            boxSizing: 'border-box',
+                                            backgroundColor: safeAttrs.fill || 'transparent',
+                                            border: sw > 0 && safeAttrs.stroke ? `${sw}px solid ${safeAttrs.stroke}` : 'none',
+                                            borderRadius: Array.isArray(safeAttrs.cornerRadius)
+                                                ? safeAttrs.cornerRadius.map((r) => `${r}px`).join(' ')
+                                                : (safeAttrs.cornerRadius ? `${safeAttrs.cornerRadius}px` : 0),
+                                            opacity: safeAttrs.opacity !== undefined ? safeAttrs.opacity : 1,
+                                        }}
+                                    />
+                                </Html>
+                                <Rect width={rectW} height={rectH} opacity={0} />
+                            </Fragment>;
                         }
                         if (img.attrs.name === 'curTime') {// Comment translated to English.
                             return <Ele
@@ -776,19 +1170,26 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                     }
                 })}
             </Group>}
+            {isDataDetailsOpen && activeDetailConfig && <Html>
+                <DataDetailsDialog config={activeDetailConfig} backgroundColor={shapeProps.moduleJson.attrs.popupBackgroundColor} onClose={() => setIsDataDetailsOpen(false)} />
+            </Html>}
+            {infoCardTarget && <Html>
+                <DataTextInfoCardDialog target={infoCardTarget} backgroundColor={shapeProps.moduleJson.attrs.popupBackgroundColor} onClose={() => setInfoCardTarget(null)} />
+            </Html>}
+            {passwordChallenge && passwordChallenge.signature === commandSignature && <Html>
+                <CommandPasswordDialog key={commandSignature} credential={shapeProps.commandPassword}
+                    onVerified={() => continueCommand(passwordChallenge)} onCancel={cancelCommand} />
+            </Html>}
             {isModalOpen && <Fragment key='0002'>
-                <Html>
+                <Html divProps={modalHtmlDivProps}>
                     <div className="layui-layer" style={isModalOpen ? { 'display': 'block', 'width': '300px', 'left': 'calc(50vw - 150px)' } : { 'display': 'none' }}>
                         <div className="layui-layer-title">{t('auto.k0218')}</div>
                         <div className="layui-layer-content">{t('auto.k0219')}</div>
-                        <span className="layui-layer-setwin" onClick={() => setIsModalOpen(false)}>
+                        <span className="layui-layer-setwin" onClick={cancelCommand}>
                             <Close />
                         </span>
                         <div className="layui-layer-btn">
-                            <Button type="primary" onClick={() => {
-                                dealCommandSend();
-                                setIsModalOpen(false);
-                            }}>{t('auto.k0202')}</Button>
+                            <Button type="primary" onClick={() => executeCommand(commandFlowRef.current)}>{t('auto.k0202')}</Button>
                         </div>
                     </div>
                 </Html>
@@ -796,13 +1197,13 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
             }
             {backBtn &&
                 <Fragment key='0003'>
-                    <Html>
+                    <Html divProps={modalHtmlDivProps}>
                         <Close className="closeBtn" onClick={() => { setbackBtn(false); }} />
-                        {backBtn && clickEventFirst && clickEventFirst['link'] && <iframe
+                        {backBtn && clickEventFirst && sanitizeNavigationUrl(clickEventFirst['link']) && <iframe
                             title="Myiframe"
-                            src={clickEventFirst['link']}
+                            src={sanitizeNavigationUrl(clickEventFirst['link'])}
                             width={((wwidth / wscale)) + 'px'}
-                            height={((wheight / wscale) - 5) + 'px'}
+                            height={((wheight / effectiveScaleY) - 5) + 'px'}
                             frameBorder="0"
                             allowFullScreen
                         ></iframe>}
@@ -810,7 +1211,7 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                             title="Myiframe"
                             src={dealweblink}
                             width={((wwidth / wscale)) + 'px'}
-                            height={((wheight / wscale) - 5) + 'px'}
+                            height={((wheight / effectiveScaleY) - 5) + 'px'}
                             frameBorder="0"
                             allowFullScreen
                         ></iframe>}
@@ -818,7 +1219,7 @@ const PreviewElement = ({ shapeProps, id, wheight, wwidth, wscale, onhandleResiz
                 </Fragment>
             }
             {isVideoModalOpen && <Fragment key='0004'>
-                <Html>
+                <Html divProps={modalHtmlDivProps}>
                     <div className="layui-layer" style={isVideoModalOpen ? { 'display': 'block', 'width': (500 / wscale) + 'px', 'height': ((380 / wscale)) + 'px', 'left': 'calc(50vw - ' + (250 / wscale) + 'px)', 'top': 'calc(50vh - ' + (190 / wscale) + 'px)' } : { 'display': 'none' }}>
                         <div className="layui-layer-title" style={{ 'paddingRight': '10px' }}>
                             {t('auto.k0389')}

@@ -15,6 +15,20 @@ const EXPORT_DIR = path.join(IMAGES_DIR, 'exports');
 const masterControlStore = createMasterControlStore(MASTER_CONTROL_DIR);
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.svg', '.webp']);
+const MAX_ZIP_ENTRIES = 500;
+const MAX_ZIP_ENTRY_BYTES = 20 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES = 100 * 1024 * 1024;
+
+function sanitizeSvgBuffer(buffer) {
+  if (!Buffer.isBuffer(buffer)) return buffer;
+  let text = buffer.toString('utf8');
+  text = text
+    .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject\b[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/\b(xlink:href|href|src)\s*=\s*(?:"\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^"]*"|'\s*(?:javascript|vbscript|data\s*:\s*text\/html)[^']*')/gi, '');
+  return Buffer.from(text, 'utf8');
+}
 const MIME_EXTENSION_MAP = {
   'image/png': '.png',
   'image/jpeg': '.jpg',
@@ -94,6 +108,10 @@ function listImageFiles(dirPath, recursive = false) {
   return files;
 }
 
+function stripUtf8Bom(text) {
+  return String(text || '').replace(/^\uFEFF/, '');
+}
+
 function listTemplateData() {
   if (!fs.existsSync(TEMPLATE_DIR)) return [];
 
@@ -105,7 +123,7 @@ function listTemplateData() {
 
   return files.map((filePath) => {
     const moduleName = path.basename(filePath, '.txt');
-    const raw = fs.readFileSync(filePath, 'utf8');
+    const raw = stripUtf8Bom(fs.readFileSync(filePath, 'utf8'));
     return {
       moduleName,
       iconBase64: 'Images/icon/tpl.png',
@@ -115,7 +133,8 @@ function listTemplateData() {
   });
 }
 
-function resolveExistingFile(baseDir, rawName) {
+function resolveExistingFile(baseDir, rawName, options = {}) {
+  const allowFuzzyFallback = options.allowFuzzyFallback !== false;
   const safeName = path.basename(String(rawName || '').split('?')[0]);
   if (!safeName) return null;
 
@@ -127,6 +146,10 @@ function resolveExistingFile(baseDir, rawName) {
   const txtPath = path.join(baseDir, `${safeName}.txt`);
   if (fs.existsSync(txtPath) && fs.statSync(txtPath).isFile()) {
     return txtPath;
+  }
+
+  if (!allowFuzzyFallback) {
+    return null;
   }
 
   // Backward compatibility:
@@ -152,6 +175,28 @@ function resolveExistingFile(baseDir, rawName) {
     return fallbackCandidates[0];
   }
 
+  return null;
+}
+
+function resolveUploadFileForDelete(rawImgRef) {
+  const cleanRef = String(rawImgRef || '').split(/[?#]/)[0].replace(/\\/g, '/').trim();
+  if (!cleanRef) return null;
+  const stripped = cleanRef
+    .replace(/^\/+/, '')
+    .replace(/^Images\/uploads\//i, '')
+    .replace(/^uploads\//i, '');
+  const segments = stripped.split('/').filter(Boolean);
+  if (segments.length === 0 || segments.some((seg) => seg === '.' || seg === '..')) {
+    return null;
+  }
+  const candidate = path.resolve(UPLOAD_DIR, ...segments);
+  if (isPathWithin(UPLOAD_DIR, candidate) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+    return candidate;
+  }
+  const direct = path.join(UPLOAD_DIR, path.basename(stripped));
+  if (isPathWithin(UPLOAD_DIR, direct) && fs.existsSync(direct) && fs.statSync(direct).isFile()) {
+    return direct;
+  }
   return null;
 }
 
@@ -543,7 +588,11 @@ function parseZipEntriesFromBuffer(zipBuffer) {
   }
 
   let offset = centralDirOffset;
+  let totalUncompressedBytes = 0;
   while (offset + 46 <= centralDirEnd) {
+    if (entries.length >= MAX_ZIP_ENTRIES) {
+      throw new Error('zip entry count exceeds limit');
+    }
     const signature = zipBuffer.readUInt32LE(offset);
     if (signature !== 0x02014b50) {
       throw new Error('invalid zip central file header');
@@ -621,15 +670,25 @@ function parseZipEntriesFromBuffer(zipBuffer) {
       const compressedData = zipBuffer.slice(dataStart, dataEnd);
       let dataBuffer = Buffer.alloc(0);
       if (!isDirectory) {
+        if (uncompressedSize > MAX_ZIP_ENTRY_BYTES) {
+          throw new Error('zip entry exceeds size limit');
+        }
         if (compressionMethod === 0) {
+          if (compressedData.length > MAX_ZIP_ENTRY_BYTES) {
+            throw new Error('zip entry exceeds size limit');
+          }
           dataBuffer = Buffer.from(compressedData);
         } else if (compressionMethod === 8) {
-          dataBuffer = zlib.inflateRawSync(compressedData);
+          dataBuffer = zlib.inflateRawSync(compressedData, { maxOutputLength: MAX_ZIP_ENTRY_BYTES });
           if (uncompressedSize >= 0 && dataBuffer.length !== uncompressedSize) {
             throw new Error('invalid zip uncompressed size');
           }
         } else {
           throw new Error(`unsupported zip compression method: ${compressionMethod}`);
+        }
+        totalUncompressedBytes += dataBuffer.length;
+        if (totalUncompressedBytes > MAX_ZIP_TOTAL_BYTES) {
+          throw new Error('zip total uncompressed size exceeds limit');
         }
       }
 
@@ -673,7 +732,8 @@ function writeImportedImagesToUploads(zipEntries) {
     if (!isPathWithin(UPLOAD_DIR, destinationPath)) return;
 
     ensureDirectory(path.dirname(destinationPath));
-    fs.writeFileSync(destinationPath, entry.data);
+    const safeOutput = ext === '.svg' ? sanitizeSvgBuffer(entry.data) : entry.data;
+    fs.writeFileSync(destinationPath, safeOutput);
     savedCount += 1;
   });
 
@@ -719,13 +779,12 @@ function createImgDataHandler() {
         if (!filePath) {
           return fail(res, 'page file not found');
         }
-        const moduleJson = fs.readFileSync(filePath, 'utf8');
+        const moduleJson = stripUtf8Bom(fs.readFileSync(filePath, 'utf8'));
         return ok(res, [{ moduleJson }], 'read success');
       }
 
       if (action === 'del') {
-        const fileName = path.basename(String(payload.img || '').split('?')[0]);
-        const filePath = resolveExistingFile(UPLOAD_DIR, fileName);
+        const filePath = resolveUploadFileForDelete(payload.img);
         if (!deleteFileIfExists(filePath)) {
           return fail(res, 'image not found');
         }
@@ -733,7 +792,7 @@ function createImgDataHandler() {
       }
 
       if (action === 'deltpl') {
-        const filePath = resolveExistingFile(TEMPLATE_DIR, payload.name);
+        const filePath = resolveExistingFile(TEMPLATE_DIR, payload.name, { allowFuzzyFallback: false });
         if (!deleteFileIfExists(filePath)) {
           return fail(res, 'template not found');
         }
@@ -749,7 +808,7 @@ function createImgDataHandler() {
       }
 
       if (action === 'delpage') {
-        const filePath = resolveExistingFile(PAGE_DIR, payload.name);
+        const filePath = resolveExistingFile(PAGE_DIR, payload.name, { allowFuzzyFallback: false });
         if (!deleteFileIfExists(filePath)) {
           return fail(res, 'page file not found');
         }
@@ -770,7 +829,7 @@ function createSaveTplHandler() {
       const payload = req.body || {};
       const fileName = ensureTxtFileName(payload.name, 'template');
       const filePath = path.join(TEMPLATE_DIR, fileName);
-      fs.writeFileSync(filePath, String(payload.tplcon || ''), 'utf8');
+      fs.writeFileSync(filePath, stripUtf8Bom(String(payload.tplcon || '')), 'utf8');
       return ok(res, toPublicImageUrl(filePath), 'saved');
     } catch (error) {
       return fail(res, `saveTpl local api error: ${error.message}`);
@@ -785,7 +844,7 @@ function createSavePageHandler() {
       const payload = req.body || {};
       const fileName = ensureTxtFileName(payload.name, 'page');
       const filePath = path.join(PAGE_DIR, fileName);
-      fs.writeFileSync(filePath, String(payload.pagecon || ''), 'utf8');
+      fs.writeFileSync(filePath, stripUtf8Bom(String(payload.pagecon || '')), 'utf8');
       return ok(res, toPublicImageUrl(filePath), 'saved');
     } catch (error) {
       return fail(res, `savePage local api error: ${error.message}`);
@@ -811,7 +870,7 @@ function createSaveMasterControlHandler() {
 function createPageExportZip(sourceFile) {
   const parsedSource = path.parse(sourceFile);
   const sourceTxtEntryName = sanitizeName(parsedSource.base || `${parsedSource.name}.txt`, 'page.txt');
-  const pageText = fs.readFileSync(sourceFile, 'utf8');
+  const pageText = stripUtf8Bom(fs.readFileSync(sourceFile, 'utf8'));
   const imageRefs = extractImageRefsFromPageText(pageText);
 
   const imageEntries = [];
@@ -957,11 +1016,18 @@ function createUploadHandler() {
       }
 
       const ext = extensionFromNameOrMime(payload.fileName, decoded.mime) || '.png';
+      if (!IMAGE_EXTENSIONS.has(ext)) {
+        return fail(res, `unsupported upload file type: ${ext}`);
+      }
       const baseName = sanitizeName(path.parse(String(payload.fileName || '')).name, 'upload');
       const targetFileName = `${baseName}${ext}`;
-      const targetFilePath = path.join(UPLOAD_DIR, targetFileName);
+      const targetFilePath = path.resolve(UPLOAD_DIR, targetFileName);
+      if (!isPathWithin(UPLOAD_DIR, targetFilePath)) {
+        return fail(res, 'invalid upload target path');
+      }
 
-      fs.writeFileSync(targetFilePath, decoded.buffer);
+      const safeBuffer = ext === '.svg' ? sanitizeSvgBuffer(decoded.buffer) : decoded.buffer;
+      fs.writeFileSync(targetFilePath, safeBuffer);
       return ok(res, { imgUrl: toPublicImageUrl(targetFilePath) }, 'uploaded');
     } catch (error) {
       return fail(res, `upload local api error: ${error.message}`);
@@ -995,11 +1061,11 @@ function createExportImportHandler() {
         }
 
         targetFileName = ensureImportTxtName(path.basename(txtEntry.name), 'import_page.txt');
-        pageText = rewriteImportedPageImageRefs(txtEntry.data.toString('utf8'));
+        pageText = rewriteImportedPageImageRefs(stripUtf8Bom(txtEntry.data.toString('utf8')));
         zipEntriesForImport = zipEntries;
       } else {
         targetFileName = ensureImportTxtName(path.basename(sourceName), 'import_page.txt');
-        pageText = rewriteImportedPageImageRefs(decoded.buffer.toString('utf8'));
+        pageText = rewriteImportedPageImageRefs(stripUtf8Bom(decoded.buffer.toString('utf8')));
       }
 
       const targetFilePath = path.join(PAGE_DIR, targetFileName);

@@ -1,5 +1,25 @@
 export const createEmptyPreviewResponse = () => ({ data: [] });
 
+const assetComponents = new Set(['cabinetAssets', 'assetCapacityChart']);
+const decorativeShapes = new Set(['Rect', 'Line', 'Transformer']);
+export const isAssetOnlyPreview = shapes => {
+    let hasAssets = false;
+    return Array.isArray(shapes) && shapes.every(shape => {
+        if (!shape || !shape.attrs) return false;
+        const module = shape.attrs.moduleJson;
+        if (!module) return decorativeShapes.has(shape.className) && !shape.attrs.dataKey;
+        if (shape.className !== 'Group' || !Array.isArray(module.children) || module.children.length !== 1 ||
+            (module.attrs && module.attrs.dataKey && module.attrs.dataKey.length !== 0)) return false;
+        const child = module.children[0];
+        if (!child) return false;
+        if (assetComponents.has(child.className)) {
+            hasAssets = true;
+            return true;
+        }
+        return child.className === 'Rect' || (child.className === 'Text' && child.attrs && child.attrs.name === 'description');
+    }) && hasAssets;
+};
+
 const resolveFallback = (fallback) => {
     if (typeof fallback === 'function') {
         return fallback();

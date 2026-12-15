@@ -1,0 +1,61 @@
+import React,{act} from 'react';
+import {createRoot} from 'react-dom/client';
+import {Simulate} from 'react-dom/test-utils';
+import CabinetAssetOperationDialog from './CabinetAssetOperationDialog';
+import {loadCabinetOperationContext,loadOperationChoices,loadOperationPeople,submitCabinetAssetOperation} from './cabinetAssetOperations';
+import {t} from '../i18n';
+jest.mock('./cabinetAssetOperations',()=>({...jest.requireActual('./cabinetAssetOperations'),loadCabinetOperationContext:jest.fn(),loadOperationChoices:jest.fn(),loadOperationPeople:jest.fn(),submitCabinetAssetOperation:jest.fn()}));
+jest.mock('../Assets/httpsend',()=>({getData:jest.fn()}));
+jest.mock('antd',()=>({Modal:({open,title,children,onCancel})=>open?<section role="dialog"><h2>{title}</h2><button onClick={onCancel}>Close</button>{children}</section>:null}));
+let host,root;const done=jest.fn(),close=jest.fn();
+const button=key=>Array.from(host.querySelectorAll('button')).find(el=>el.textContent===t('cabinetAssets.'+key));
+const change=(key,value)=>Simulate.change(host.querySelector(`[aria-label="${t('cabinetAssets.'+key)}"]`),{target:{value}});
+beforeEach(()=>{
+    global.IS_REACT_ACT_ENVIRONMENT=true;jest.clearAllMocks();localStorage.setItem('token','test');
+    loadCabinetOperationContext.mockResolvedValue({cabinetId:'7',assetId:'12',groundingId:'31',positions:[1,2],status:'F',name:'Server',number:'N12',location:{StoreLocationId:'5',StoreLocationName:'Store',EmpId:'6',PersonName:'Owner'}});
+    loadOperationChoices.mockResolvedValue({departments:[{id:'4',DeptName:'Operations'}],stores:[{id:'5',StoreLocationName:'Store'}]});
+    loadOperationPeople.mockResolvedValue([{id:'6',PersonName:'Owner'}]);submitCabinetAssetOperation.mockResolvedValue(true);
+    host=document.createElement('div');document.body.appendChild(host);root=createRoot(host);
+});
+afterEach(()=>{act(()=>root.unmount());host.remove();});
+test('repair requires a completed form and review before one explicit final submission',async()=>{
+    await act(async()=>root.render(<CabinetAssetOperationDialog cabinetId="7" asset={{id:'12',name:'Server'}} action="repair" enabled onClose={close} onSuccess={done}/>));
+    expect(submitCabinetAssetOperation).not.toHaveBeenCalled();
+    act(()=>Simulate.click(button('operationReview')));
+    expect(host.textContent).toContain(t('cabinetAssets.operationRequired'));
+    await act(async()=>{change('repairType','DF');change('repairHandler','Tech');change('operationDepartment','4');change('repairFault','Fan broken');});
+    act(()=>change('operationPerson','6'));
+    act(()=>Simulate.click(button('operationReview')));
+    expect(host.textContent).toContain(t('cabinetAssets.operationConfirmHint'));expect(host.textContent).toContain('Fan broken');
+    expect(submitCabinetAssetOperation).not.toHaveBeenCalled();
+    await act(async()=>Simulate.click(button('operationConfirm')));
+    expect(submitCabinetAssetOperation).toHaveBeenCalledTimes(1);expect(done).toHaveBeenCalledTimes(1);
+});
+test('offrack review clearly identifies the return location and preserves form when confirmation is cancelled',async()=>{
+    await act(async()=>root.render(<CabinetAssetOperationDialog cabinetId="7" asset={{id:'12',name:'Server'}} action="offrack" enabled onClose={close} onSuccess={done}/>));
+    act(()=>Simulate.click(button('operationReview')));
+    expect(host.textContent).toContain('Store');expect(host.textContent).toContain(t('cabinetAssets.offrackImpact'));
+    act(()=>Simulate.click(button('operationBack')));
+    expect(submitCabinetAssetOperation).not.toHaveBeenCalled();
+    act(()=>Simulate.click(button('operationReview')));
+    submitCabinetAssetOperation.mockRejectedValueOnce(new Error('cabinetAssets.operationUncertain'));
+    await act(async()=>Simulate.click(button('operationConfirm')));
+    expect(host.textContent).toContain(t('cabinetAssets.operationUncertain'));expect(button('operationConfirm').disabled).toBe(true);
+    expect(done).not.toHaveBeenCalled();
+});
+test('stale parent data and context load errors never expose enabled submit actions',async()=>{
+    loadCabinetOperationContext.mockRejectedValueOnce(new Error('cabinetAssets.operationUnavailable'));
+    await act(async()=>root.render(<CabinetAssetOperationDialog cabinetId="7" asset={{id:'12'}} action="repair" enabled={false} onClose={close} onSuccess={done}/>));
+    expect(host.textContent).toContain(t('cabinetAssets.operationUnavailable'));expect(submitCabinetAssetOperation).not.toHaveBeenCalled();
+});
+test('changing department clears the selected person and late results cannot restore the previous department choices',async()=>{
+    let finish;
+    loadOperationChoices.mockResolvedValueOnce({departments:[{id:'4',DeptName:'One'},{id:'8',DeptName:'Two'}],stores:[]});
+    loadOperationPeople.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;})).mockResolvedValueOnce([{id:'9',PersonName:'New owner'}]);
+    await act(async()=>root.render(<CabinetAssetOperationDialog cabinetId="7" asset={{id:'12'}} action="repair" enabled onClose={close} onSuccess={done}/>));
+    await act(async()=>change('operationDepartment','4'));
+    await act(async()=>change('operationDepartment','8'));
+    await act(async()=>finish([{id:'6',PersonName:'Old owner'}]));
+    expect(host.textContent).toContain('New owner');expect(host.textContent).not.toContain('Old owner');
+    expect(host.querySelector(`[aria-label="${t('cabinetAssets.operationPerson')}"]`).value).toBe('');
+});

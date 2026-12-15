@@ -20,6 +20,7 @@ import {
     EyeOutlined,
     FileAddOutlined,
     FontSizeOutlined,
+    FormatPainterOutlined,
     KeyOutlined,
     LockOutlined,
     LogoutOutlined,
@@ -38,6 +39,8 @@ import { getRibbonToolbarGroups, RIBBON_TOOLBAR_TABS } from './RibbonToolbarMode
 const COMMANDS = {
     undo: { icon: UndoOutlined, labelKey: 'ribbonToolbar.commands.undo' },
     copy: { icon: CopyOutlined, labelKey: 'ribbonToolbar.commands.copy' },
+    copyTextStyle: { icon: CopyOutlined, labelKey: 'textStyle.copy' },
+    pasteTextStyle: { icon: FormatPainterOutlined, labelKey: 'textStyle.paste' },
     lock: { icon: LockOutlined, labelKey: 'ribbonToolbar.commands.lock' },
     unlock: { icon: UnlockOutlined, labelKey: 'ribbonToolbar.commands.unlock' },
     delete: { icon: DeleteOutlined, labelKey: 'ribbonToolbar.commands.delete', tone: 'danger' },
@@ -62,6 +65,7 @@ const COMMANDS = {
     preflight: { icon: SafetyCertificateOutlined, labelKey: 'ribbonToolbar.commands.preflight' },
     dataHealth: { icon: DatabaseOutlined, labelKey: 'ribbonToolbar.commands.dataHealth' },
     simulation: { icon: ExperimentOutlined, labelKey: 'ribbonToolbar.commands.simulation' },
+    batchBind: { icon: DatabaseOutlined, labelKey: 'ribbonToolbar.commands.batchBind' },
     replaceDevice: { icon: SwapOutlined, labelKey: 'ribbonToolbar.commands.replaceDevice' },
     replaceParameter: { icon: SwapOutlined, labelKey: 'ribbonToolbar.commands.replaceParameter' },
     replaceText: { icon: FontSizeOutlined, labelKey: 'ribbonToolbar.commands.replaceText' },
@@ -88,6 +92,8 @@ function DesignerRibbonToolbar({
     canGroupSelection,
     canUngroupSelection,
     canSaveMasterControl,
+    canCopyTextStyle,
+    canPasteTextStyle,
     simulationEnabled,
     globalDataSourceEnabled,
     snapEnabled,
@@ -113,6 +119,8 @@ function DesignerRibbonToolbar({
     ]), [commandHandlers.openShortcuts, commandHandlers.exit]);
 
     const isCommandDisabled = (command) => {
+        if (command === 'copyTextStyle') return simulationEnabled || !canCopyTextStyle;
+        if (command === 'pasteTextStyle') return simulationEnabled || !canPasteTextStyle;
         if (SELECTION_COMMANDS.has(command)) return selectedCount < 1;
         if (command === 'group') return !canGroupSelection;
         if (command === 'ungroup') return !canUngroupSelection;

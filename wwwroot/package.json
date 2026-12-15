@@ -16,6 +16,7 @@
     "@mui/material": "5.18.0",
     "antd": "5.29.3",
     "axios": "1.15.1",
+    "bcryptjs": "3.0.3",
     "echarts": "5.6.0",
     "express": "4.22.1",
     "gifler": "0.1.0",

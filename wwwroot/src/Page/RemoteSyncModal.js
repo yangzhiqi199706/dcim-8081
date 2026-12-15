@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     CheckCircleOutlined,
     CloseOutlined,
@@ -59,8 +59,19 @@ const RemoteSyncModal = ({ open, onClose }) => {
     const [preflight, setPreflight] = useState(null);
     const [jobId, setJobId] = useState('');
     const [status, setStatus] = useState(null);
+    const [pollFailureCount, setPollFailureCount] = useState(0);
+    const [pollTick, setPollTick] = useState(0);
+    const mountedRef = useRef(true);
     const active = isRemoteSyncJobActive(status);
+    const canClose = !active || pollFailureCount >= 3;
     const progress = getProgress(status);
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
 
     const phaseLabel = useMemo(() => {
         const phase = status && (status.phase || status.state);
@@ -85,11 +96,17 @@ const RemoteSyncModal = ({ open, onClose }) => {
             token: localStorage.getItem('wl') || '',
             jobId: targetJobId || '',
         });
+        if (!mountedRef.current) return null;
         if (!response || response.code !== 100) {
-            if (targetJobId) setRequestError(getResponseError(response));
+            if (targetJobId) {
+                setRequestError(getResponseError(response));
+                setPollFailureCount((count) => count + 1);
+            }
             return null;
         }
         const nextStatus = response.data || null;
+        setPollFailureCount(0);
+        setRequestError('');
         if (nextStatus) {
             setStatus(nextStatus);
             if (nextStatus.jobId) setJobId(nextStatus.jobId);
@@ -106,6 +123,8 @@ const RemoteSyncModal = ({ open, onClose }) => {
             setPreflight(null);
             setJobId('');
             setStatus(null);
+            setPollFailureCount(0);
+            setPollTick(0);
             return undefined;
         }
 
@@ -132,13 +151,26 @@ const RemoteSyncModal = ({ open, onClose }) => {
 
     useEffect(() => {
         if (!open || !jobId || !active) return undefined;
+        let cancelled = false;
+        const delay = pollFailureCount > 0 ? Math.min(5000, 1500 + pollFailureCount * 1000) : 1500;
         const timer = window.setTimeout(() => {
-            requestStatus(jobId).catch(() => {
-                setRequestError(t('designer.remoteSync.errors.requestFailed'));
-            });
-        }, 1500);
-        return () => window.clearTimeout(timer);
-    }, [open, jobId, active, status]);
+            requestStatus(jobId)
+                .catch(() => {
+                    if (cancelled || !mountedRef.current) return;
+                    setRequestError(t('designer.remoteSync.errors.requestFailed'));
+                    setPollFailureCount((count) => count + 1);
+                })
+                .finally(() => {
+                    if (!cancelled && mountedRef.current) {
+                        setPollTick((tick) => tick + 1);
+                    }
+                });
+        }, delay);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+        };
+    }, [open, jobId, active, status, pollTick, pollFailureCount]);
 
     const runPreflight = async () => {
         if (!validate()) return;
@@ -195,7 +227,7 @@ const RemoteSyncModal = ({ open, onClose }) => {
     if (!open) return null;
 
     const closeDialog = () => {
-        if (active) return;
+        if (!canClose) return;
         onClose();
     };
     const fieldError = (name) => errors[name]
@@ -214,7 +246,7 @@ const RemoteSyncModal = ({ open, onClose }) => {
                         type="button"
                         className="dialogIconButton"
                         aria-label={t('common.close')}
-                        disabled={active}
+                        disabled={!canClose}
                         onClick={closeDialog}
                     >
                         <CloseOutlined />
@@ -352,7 +384,7 @@ const RemoteSyncModal = ({ open, onClose }) => {
                             </button>
                         </>
                     )}
-                    {jobId && !active && <button type="button" className="dialogPrimaryButton" onClick={closeDialog}>{t('common.close')}</button>}
+                    {jobId && canClose && <button type="button" className="dialogPrimaryButton" onClick={closeDialog}>{t('common.close')}</button>}
                 </footer>
             </section>
         </div>

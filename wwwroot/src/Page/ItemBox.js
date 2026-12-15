@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from 'react';
+﻿import React, { useEffect, useRef, useState } from 'react';
 import { nav } from './ItemNav';
 import BasicComponents from './Data/BasicComponents';
 import ScreenTemplate from './Data/ScreenTemplate';
@@ -7,7 +7,8 @@ import { localizeDeep, t } from '../i18n';
 import { CloseCircleOutlined, FileExclamationOutlined, FileOutlined, FileProtectOutlined } from '@ant-design/icons';
 import { StarFilled, StarOutlined } from '@ant-design/icons';
 import { Button, Cascader, message, Tree, Upload } from 'antd';
-import { Close } from '@mui/icons-material';
+import Close from '@mui/icons-material/Close';
+import PaletteComponentRow from './PaletteComponentRow';
 import {
     createPaletteItem,
     filterPaletteItems,
@@ -15,23 +16,27 @@ import {
     togglePaletteFavorite,
     writePaletteFavorites,
 } from './paletteLibrary';
+import {
+    getCategoryPaletteItems,
+    isAssetPaletteComponent,
+    isBasicPaletteComponent,
+    isChartPaletteComponent,
+    isComponentPaletteNavId,
+    isDoorPaletteComponent,
+    isIndustrialPaletteComponent,
+    isMonitoringPaletteComponent,
+    isWaterBallComponent,
+} from './paletteCategories';
 
-export const isWaterBallComponent = (item) => (
-    item && item.moduleJson && item.moduleJson.children && item.moduleJson.children[0]
-    && item.moduleJson.children[0].attrs
-    && item.moduleJson.children[0].attrs.cat === 'waterBall'
-);
-
-export const isChartPaletteComponent = (item) => (
-    item && item.moduleJson && item.moduleJson.children && item.moduleJson.children[0]
-    && item.moduleJson.children[0].className === 'Echart'
-    && !isWaterBallComponent(item)
-);
-
-export const isBasicPaletteComponent = (item) => (
-    item && item.moduleJson && item.moduleJson.children && item.moduleJson.children[0]
-    && (item.moduleJson.children[0].className !== 'Echart' || isWaterBallComponent(item))
-);
+export {
+    isAssetPaletteComponent,
+    isBasicPaletteComponent,
+    isChartPaletteComponent,
+    isDoorPaletteComponent,
+    isIndustrialPaletteComponent,
+    isMonitoringPaletteComponent,
+    isWaterBallComponent,
+};
 
 export const getImageAssetName = (imageUrl) => {
     const pathValue = String(imageUrl || '').split(/[?#]/)[0].replace(/\\/g, '/');
@@ -69,14 +74,24 @@ function ItemBox(props) {
     const [isdelModalOpen, setIsdelModalOpen] = useState(false);
     const [showeditPageBox, setshoweditPageBox] = useState(false);
 
-    const visiblePaletteData = React.useMemo(() => filterPaletteItems(selectedData, paletteQuery), [selectedData, paletteQuery]);
+    const showingComponentCategory = isComponentPaletteNavId(selectedNav);
+    const localizedBasicComponents = React.useMemo(() => localizeDeep(BasicComponents), []);
+    const localizedScreenTemplates = React.useMemo(() => localizeDeep(ScreenTemplate), []);
+    const componentPaletteData = React.useMemo(() => (
+        showingComponentCategory
+            ? getCategoryPaletteItems(selectedNav, localizedBasicComponents, localizedScreenTemplates)
+            : []
+    ), [showingComponentCategory, selectedNav, localizedBasicComponents, localizedScreenTemplates]);
+    const paletteData = showingComponentCategory ? componentPaletteData : selectedData;
+    const visiblePaletteData = React.useMemo(() => filterPaletteItems(paletteData, paletteQuery), [paletteData, paletteQuery]);
     const exportablePages = pagedata
-        .filter((page) => page && page.PageTxt)
+        .filter((page) => page && page.PageTxt && String(page.PageType) === '1')
         .map((page) => ({
             pageName: page.PageName,
             pageTxt: page.PageTxt,
             pageIndex: page.PageIndex,
         }));
+    const imgDataRequestIdRef = useRef(0);
 
     useEffect(() => {
         writePaletteFavorites(paletteFavorites);
@@ -189,15 +204,15 @@ function ItemBox(props) {
 
                 if (editPageId) {
                     let conres = await httpsend.getData('GetDmpageDetailKey', { id: editPageId });
-                    if (conres) {
-                        seteditPageName(conres.data.PageName);
-                        seteditPageIndex(parseInt(conres.data.PageIndex));
-                        seteditPageType(conres.data.PageType);
+                    if (conres && conres.data) {
+                        seteditPageName(conres.data.PageName || '');
+                        seteditPageIndex(parseInt(conres.data.PageIndex, 10) || 0);
+                        seteditPageType(String(conres.data.PageType || ''));
                         seteditPagePid(conres.data.pid);
-                        if (conres.data.PageType === '3') {
-                            seteditPageLink(conres.data.PageTxt);
+                        if (String(conres.data.PageType) === '3') {
+                            seteditPageLink(conres.data.PageTxt || '');
                         }
-                        seteditPageTop((conres.data.PageTop).toString());
+                        seteditPageTop(conres.data.PageTop !== undefined && conres.data.PageTop !== null ? conres.data.PageTop.toString() : '-1');
                     }
                 }
             });
@@ -205,48 +220,54 @@ function ItemBox(props) {
     }, [showeditPageBox, editPageId]);
 
     const changeSelectedNav = (id) => {
+        imgDataRequestIdRef.current += 1;
+        setHoverPreviewImg('');
         setSelectedNav(id);
         setPaletteQuery('');
-        const localizedBasicComponents = localizeDeep(BasicComponents);
+        if (isComponentPaletteNavId(id)) {
+            return;
+        }
         switch (id) {
-            case 1:
-                setPaletteData(localizedBasicComponents.filter(isBasicPaletteComponent), 'basic');
-                break;
-            case 2:
-                setPaletteData(localizedBasicComponents.filter(isChartPaletteComponent), 'chart');
-                break;
-            case 3:
-                setPaletteData(localizeDeep(ScreenTemplate), 'template');
-                break;
             case 4:
                 getImgData('tpl');
                 break;
             case 5:
                 getImgData('system');
                 break;
-                case 6:
-                    getImgData('upload');
-                    break;
-                case 7:
-                    getImgData('master-control');
-                    break;
-                case 0:
-                    getImgData('page');
-                    break;
-                case 8:
-                    setSelectedData(paletteFavorites);
-                    break;
+            case 6:
+                getImgData('upload');
+                break;
+            case 7:
+                getImgData('master-control');
+                break;
+            case 0:
+                getImgData('page');
+                break;
+            case 8:
+                setSelectedData(paletteFavorites);
+                break;
             default:
                 break;
         }
     };
 
+    const previewPaletteImage = (event, item) => {
+        const rect = event.currentTarget.getBoundingClientRect();
+        setHoverPreviewImg(item.iconBase64);
+        setHoverPreviewPos({
+            x: Math.max(8, Math.min(rect.right + 16, window.innerWidth - 240)),
+            y: Math.max(8, Math.min(rect.top, window.innerHeight - 240)),
+        });
+    };
+
     const getImgData = async (type) => {
+        const reqId = ++imgDataRequestIdRef.current;
         let imgData = [];
         let pageDataLocal = [];
 
         if (type === 'page') {
             let res = await httpsend.getData('GetDmpageListKey', { ComboBox: 'all' });
+            if (reqId !== imgDataRequestIdRef.current) return;
             if (res && Array.isArray(res.data)) {
                 res.data.forEach((element) => {
                     const pageType = element && element.PageType !== undefined && element.PageType !== null ? element.PageType.toString() : '';
@@ -332,6 +353,7 @@ function ItemBox(props) {
         }
 
         let res = await httpsend.getDataLocal('imgData', { action: type });
+        if (reqId !== imgDataRequestIdRef.current) return;
             if (res) {
                 if (type === 'tpl' || type === 'master-control') {
                     imgData = Array.isArray(res.data) ? localizeDeep(res.data) : [];
@@ -416,7 +438,14 @@ function ItemBox(props) {
             }
         },
         beforeUpload: (file) => {
-            const isImage = file.type === 'image/png' || file.type === 'image/jpg' || file.type === 'image/gif' || file.type === 'image/jpeg' || file.type === 'image/svg' || file.type === 'image/bmp';
+            const isImage = file.type === 'image/png'
+                || file.type === 'image/jpg'
+                || file.type === 'image/gif'
+                || file.type === 'image/jpeg'
+                || file.type === 'image/svg+xml'
+                || file.type === 'image/svg'
+                || file.type === 'image/bmp'
+                || file.type === 'image/webp';
             if (!isImage) {
                 message.error(`${file.name} ${t('itemBox.notImageFile')}`);
             }
@@ -666,7 +695,10 @@ function ItemBox(props) {
     const downloadExportFile = (fileUrl, fileName) => {
         const a = document.createElement('a');
         a.style.display = 'none';
-        a.href = `../${fileUrl.replace(/^\/+/, '')}`;
+        const cleanPath = String(fileUrl || '').replace(/^\/+/, '');
+        a.href = typeof document !== 'undefined' && document.baseURI
+            ? new URL(cleanPath, document.baseURI).href
+            : `./${cleanPath}`;
         a.download = fileName;
         document.body.appendChild(a);
         a.click();
@@ -704,11 +736,12 @@ function ItemBox(props) {
         <>
         <div className="left">
             <ul>
-                {nav.map((val, i) => (
-                    <li key={i} onClick={() => changeSelectedNav(i)} className={`${selectedNav === i ? 'check' : ''}`}>
-                        {val.icon}
-                        <br />
-                        {val.title}
+                {nav.map(({ id, icon, title }) => (
+                    <li key={id} className={selectedNav === id ? 'check' : ''}>
+                        <button type="button" aria-pressed={selectedNav === id} onClick={() => changeSelectedNav(id)}>
+                            {icon}
+                            <span>{title}</span>
+                        </button>
                     </li>
                 ))}
             </ul>
@@ -734,45 +767,16 @@ function ItemBox(props) {
                                 </Upload>
                             </div>
                             <div className="galleryToolbarRight">
-                                <Button className="delBtn" type="primary" danger onClick={() => setshowDelbtn(1)} style={showDelbtn === 0 ? { display: 'block' } : { display: 'none' }}>{t('common.delete')}</Button>
+                                <Button className="delBtn" type="primary" danger onClick={() => { setHoverPreviewImg(''); setshowDelbtn(1); }} style={showDelbtn === 0 ? { display: 'block' } : { display: 'none' }}>{t('common.delete')}</Button>
                                 <Button className="delBtn" danger onClick={() => setshowDelbtn(0)} style={showDelbtn === 1 ? { display: 'block' } : { display: 'none' }}>{t('common.done')}</Button>
                             </div>
                         </div>
-                        <div className="paletteAssetList galleryListOnly" style={{ marginTop: '4px' }} onMouseLeave={() => setHoverPreviewImg('')}>
-                            {visiblePaletteData.map((v) => (
-                                <div className="paletteAssetRow itmeOne" key={v.favoriteId}>
-                                    <CloseCircleOutlined className="delOne" style={showDelbtn === 1 ? { display: 'block' } : { display: 'none' }} onClick={() => delThisImg(v.iconBase64, 'img', v.favoriteId)} />
-                                    <button
-                                        type="button"
-                                        className={`paletteFavoriteButton ${isPaletteFavorite(v) ? 'active' : ''} ${showDelbtn === 1 ? 'hidden' : ''}`}
-                                        data-palette-favorite={v.favoriteId}
-                                        title={t(isPaletteFavorite(v) ? 'itemBox.removeFavorite' : 'itemBox.addFavorite')}
-                                        aria-label={t(isPaletteFavorite(v) ? 'itemBox.removeFavorite' : 'itemBox.addFavorite')}
-                                        onClick={() => toggleFavorite(v)}
-                                    >
-                                        {isPaletteFavorite(v) ? <StarFilled /> : <StarOutlined />}
-                                    </button>
-                                    <img
-                                        src={v.iconBase64}
-                                        alt={JSON.stringify(v.moduleJson)}
-                                        onMouseEnter={(e) => {
-                                            const rect = e.currentTarget.getBoundingClientRect();
-                                            setHoverPreviewImg(v.iconBase64);
-                                            setHoverPreviewPos({ x: rect.right + 16, y: rect.top });
-                                        }}
-                                        onDragStart={(e) => {
-                                            const moduleJson = parseDragModuleFromAlt(e.target.alt);
-                                            if (moduleJson) props.onChangeDragUrl(e.target.src, moduleJson);
-                                        }}
-                                        className={hoverPreviewImg === v.iconBase64 ? 'galleryThumb active' : 'galleryThumb'}
-                                    />
-                                    <span className="paletteAssetName" title={v.moduleName}>{v.moduleName || t('itemBox.image')}</span>
-                                </div>
-                            ))}
+                        <div className="paletteComponentList galleryListOnly" role="list" style={{ marginTop: '4px' }}>
+                            {visiblePaletteData.map(v => <PaletteComponentRow key={v.favoriteId} item={v}
+                                favorite={isPaletteFavorite(v)} onFavorite={toggleFavorite} onDrag={props.onChangeDragUrl}
+                                onPreview={previewPaletteImage} onPreviewEnd={() => setHoverPreviewImg('')}
+                                removing={showDelbtn === 1} onRemove={item => delThisImg(item.iconBase64, 'img', item.favoriteId)} />)}
                         </div>
-                        {hoverPreviewImg && <div className="galleryHoverPreview" style={{ left: hoverPreviewPos.x, top: hoverPreviewPos.y }}>
-                            <img src={hoverPreviewImg} alt="preview" className="galleryPreviewImg" />
-                        </div>}
                     </>
                 )}
 
@@ -782,8 +786,11 @@ function ItemBox(props) {
                             <Button className="delBtn" type="primary" danger onClick={() => setshowTplDelbtn(1)} style={showTplDelbtn === 0 ? { display: 'block' } : { display: 'none' }}>{t('common.delete')}</Button>
                             <Button className="delBtn" danger onClick={() => setshowTplDelbtn(0)} style={showTplDelbtn === 1 ? { display: 'block' } : { display: 'none' }}>{t('common.done')}</Button>
                         </div>
-                        <div style={{ marginTop: '4px' }}>
+                        <div className={selectedNav === 4 ? 'paletteComponentList' : undefined} role={selectedNav === 4 ? 'list' : undefined} style={{ marginTop: '4px' }}>
                             {visiblePaletteData.map((v) => (
+                                selectedNav === 4 ? <PaletteComponentRow key={v.favoriteId} item={v}
+                                    favorite={isPaletteFavorite(v)} onFavorite={toggleFavorite} onDrag={props.onChangeDragUrl}
+                                    removing={showTplDelbtn === 1} onRemove={item => delThisImg(item.moduleName, 'tpl', item.favoriteId)} /> :
                                 <div className="itmeOne" key={v.favoriteId}>
                                     <CloseCircleOutlined className="delOne" style={showTplDelbtn === 1 ? { display: 'block' } : { display: 'none' }} onClick={() => delThisImg(v.moduleName, selectedNav === 7 ? 'master-control' : 'tpl', v.favoriteId)} />
                                     <button
@@ -819,7 +826,7 @@ function ItemBox(props) {
                                 <Button type="primary">{t('common.import')}</Button>
                             </Upload>
                             <Button type="primary" disabled={exportablePages.length === 0} onClick={exportAllPages}>{t('itemBox.exportAll')}</Button>
-                            {(editPageId && editPageTxt) && <Button type="primary" onClick={exportPage}>{t('common.export')}</Button>}
+                            {(editPageId && editPageTxt && String(editPageType) === '1') && <Button type="primary" onClick={exportPage}>{t('common.export')}</Button>}
                             {editPageId && <Button type="primary" onClick={() => setshoweditPageBox(true)}>{t('common.settings')}</Button>}
                             {editPageId && <Button className="delBtn" type="primary" danger onClick={() => setIsdelModalOpen(true)}>{t('common.delete')}</Button>}
                         </div>
@@ -838,59 +845,21 @@ function ItemBox(props) {
                 )}
 
                 {selectedNav === 5 && (
-                    <div className="paletteAssetList defaultGalleryList">
-                        {visiblePaletteData.map((v) => (
-                            <div className="paletteAssetRow itmeOne" key={v.favoriteId}>
-                                <button
-                                    type="button"
-                                    className={`paletteFavoriteButton ${isPaletteFavorite(v) ? 'active' : ''}`}
-                                    data-palette-favorite={v.favoriteId}
-                                    title={t(isPaletteFavorite(v) ? 'itemBox.removeFavorite' : 'itemBox.addFavorite')}
-                                    aria-label={t(isPaletteFavorite(v) ? 'itemBox.removeFavorite' : 'itemBox.addFavorite')}
-                                    onClick={() => toggleFavorite(v)}
-                                >
-                                    {isPaletteFavorite(v) ? <StarFilled /> : <StarOutlined />}
-                                </button>
-                                <img
-                                    className="galleryThumb"
-                                    src={v.iconBase64}
-                                    alt={JSON.stringify(v.moduleJson)}
-                                    onDragStart={(e) => {
-                                        const moduleJson = parseDragModuleFromAlt(e.target.alt);
-                                        if (moduleJson) props.onChangeDragUrl(e.target.src, moduleJson);
-                                    }}
-                                />
-                                <span className="paletteAssetName" title={v.moduleName}>{v.moduleName || t('itemBox.image')}</span>
-                            </div>
-                        ))}
+                    <div className="paletteComponentList defaultGalleryList" role="list">
+                        {visiblePaletteData.map(v => <PaletteComponentRow key={v.favoriteId} item={v}
+                            favorite={isPaletteFavorite(v)} onFavorite={toggleFavorite} onDrag={props.onChangeDragUrl}
+                            onPreview={previewPaletteImage} onPreviewEnd={() => setHoverPreviewImg('')} />)}
                     </div>
                 )}
 
-                {(selectedNav === 1 || selectedNav === 2 || selectedNav === 3 || selectedNav === 8) && visiblePaletteData.map((v) => (
-                    <div className="itmeOne" key={v.favoriteId}>
-                        <button
-                            type="button"
-                            className={`paletteFavoriteButton ${isPaletteFavorite(v) ? 'active' : ''}`}
-                            data-palette-favorite={v.favoriteId}
-                            title={t(isPaletteFavorite(v) ? 'itemBox.removeFavorite' : 'itemBox.addFavorite')}
-                            aria-label={t(isPaletteFavorite(v) ? 'itemBox.removeFavorite' : 'itemBox.addFavorite')}
-                            onClick={() => toggleFavorite(v)}
-                        >
-                            {isPaletteFavorite(v) ? <StarFilled /> : <StarOutlined />}
-                        </button>
-                        <img
-                            className="galleryThumb"
-                            src={v.iconBase64 || (v.paletteSource === 'tpl' ? 'Images/icon/tpl.png' : '')}
-                            alt={JSON.stringify(v.moduleJson)}
-                            onDragStart={(e) => {
-                                const moduleJson = parseDragModuleFromAlt(e.target.alt);
-                                if (moduleJson) props.onChangeDragUrl(e.target.src, moduleJson);
-                            }}
-                        />
-                        {v.moduleName && <div>{v.moduleName}</div>}
-                    </div>
-                ))}
+                {(showingComponentCategory || selectedNav === 8) && <div className="paletteComponentList" role="list">
+                    {visiblePaletteData.map(v => <PaletteComponentRow key={v.favoriteId} item={v}
+                        favorite={isPaletteFavorite(v)} onFavorite={toggleFavorite} onDrag={props.onChangeDragUrl} />)}
+                </div>}
                 {selectedNav !== 0 && paletteQuery && visiblePaletteData.length === 0 && <div className="paletteEmptyState">{t('itemBox.noSearchResults')}</div>}
+                {(selectedNav === 5 || selectedNav === 6) && hoverPreviewImg && <div className="galleryHoverPreview" style={{ left: hoverPreviewPos.x, top: hoverPreviewPos.y }}>
+                    <img src={hoverPreviewImg} alt="" className="galleryPreviewImg" />
+                </div>}
             </div>
         </div>
 
@@ -910,13 +879,22 @@ function ItemBox(props) {
                         });
                         if (res) {
                             if (res.code === 100) {
-                                let txtres = await httpsend.getDataLocal('imgData', { action: 'delpage', name: editPageTxt });
-                                if (txtres.code === 100) {
-                                    message.success(t('itemBox.deleteSuccess'));
-                                    getImgData('page');
+                                if (String(editPageType) === '1' && editPageTxt) {
+                                    let txtres = await httpsend.getDataLocal('imgData', { action: 'delpage', name: editPageTxt });
+                                    if (txtres && txtres.code === 100) {
+                                        message.success(t('itemBox.deleteSuccess'));
+                                    } else {
+                                        message.warning(t('itemBox.removePageFileFailed'));
+                                    }
                                 } else {
-                                    message.error(t('itemBox.removePageFileFailed'));
+                                    message.success(t('itemBox.deleteSuccess'));
                                 }
+                                seteditPageId(false);
+                                seteditPageName('');
+                                seteditPageTxt('');
+                                seteditPageType('');
+                                seteditPageLink('');
+                                getImgData('page');
                             } else {
                                 message.error(t('itemBox.deleteFailed'));
                             }
@@ -935,27 +913,27 @@ function ItemBox(props) {
             <div className="layui-layer-content">
                 <div>
                     <label>{t('itemBox.pageName')}</label>
-                    <input style={{ width: '167px' }} type="text" onChange={(e) => seteditPageName(e.target.value)} defaultValue={editPageName} />
+                    <input style={{ width: '167px' }} type="text" onChange={(e) => seteditPageName(e.target.value)} value={editPageName || ''} />
                 </div>
                 <div>
                     <label>{t('itemBox.parentPage')}</label>
-                    <Cascader options={savePagePidSel} defaultValue={editPagePidName} onChange={(val) => seteditPagePid(val[val.length - 1])} style={{ width: '167px' }} changeOnSelect />
+                    <Cascader options={savePagePidSel} defaultValue={editPagePidName} onChange={(val) => seteditPagePid(Array.isArray(val) && val.length ? val[val.length - 1] : '0')} style={{ width: '167px' }} changeOnSelect />
                 </div>
                 <div>
                     <label>{t('itemBox.pageOrder')}</label>
-                    <input style={{ width: '167px' }} type="number" onChange={(e) => seteditPageIndex(e.target.value)} defaultValue={editPageIndex} />
+                    <input style={{ width: '167px' }} type="number" onChange={(e) => seteditPageIndex(e.target.value)} value={editPageIndex !== undefined && editPageIndex !== null ? editPageIndex : ''} />
                 </div>
-                {editPageType === '3' && (
+                {String(editPageType) === '3' && (
                     <div>
                         <label>{t('itemBox.jumpUrl')}</label>
-                        <input style={{ width: '167px' }} type="text" onChange={(e) => seteditPageLink(e.target.value)} defaultValue={editPageLink} />
+                        <input style={{ width: '167px' }} type="text" onChange={(e) => seteditPageLink(e.target.value)} value={editPageLink || ''} />
                     </div>
                 )}
                 <div>
                     <label>{t('itemBox.homepageDisplay')}</label>
-                    <select style={{ width: '167px' }} onChange={(e) => seteditPageTop(e.target.value)}>
-                        <option value="1" selected={editPageTop === '1'}>{t('common.yes')}</option>
-                        <option value="-1" selected={editPageTop === '-1'}>{t('common.no')}</option>
+                    <select style={{ width: '167px' }} value={editPageTop || '-1'} onChange={(e) => seteditPageTop(e.target.value)}>
+                        <option value="1">{t('common.yes')}</option>
+                        <option value="-1">{t('common.no')}</option>
                     </select>
                 </div>
             </div>
@@ -973,7 +951,7 @@ function ItemBox(props) {
                             pid: editPagePid,
                             PageTop: editPageTop
                         };
-                        if (editPageType === '3') {
+                        if (String(editPageType) === '3') {
                             params.PageTxt = editPageLink;
                         }
                         let res = await httpsend.getData('ChangeDmpageKey', params);

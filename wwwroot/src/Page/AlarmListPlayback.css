@@ -1,0 +1,11 @@
+.alarmList.alarm-list-playback { position: relative; overflow: hidden; }
+.alarm-list-viewport { width: 100%; height: 100%; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; overflow-anchor: none; }
+.alarm-list-pending { position: absolute; bottom: 5px; right: 10px; z-index: 11; padding: 3px 9px; border: 1px solid #4c768b; border-radius: 4px; background: #142e43; color: #d7efff; font-size: 12px; line-height: 1.5; pointer-events: none; }
+.alarm-playback-editor { padding-bottom: 8px; }
+.alarm-playback-switch { display: inline-flex; align-items: center; gap: 8px; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.alarm-playback-switch > span:first-child { display: inline-block; width: 30px; height: 17px; border-radius: 12px; background: #566271; position: relative; }
+.alarm-playback-switch > span:first-child::after { content: ''; position: absolute; width: 11px; height: 11px; top: 3px; left: 3px; border-radius: 50%; background: #edf4fc; }
+.alarm-playback-switch[aria-checked="true"] > span:first-child { background: #168b83; }
+.alarm-playback-switch[aria-checked="true"] > span:first-child::after { left: 16px; }
+.alarm-playback-switch:disabled { opacity: .45; cursor: default; }
+.alarm-playback-switch:focus-visible { outline: 2px solid #2dd4bf; outline-offset: 3px; }

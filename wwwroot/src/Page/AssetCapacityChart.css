@@ -1,0 +1,90 @@
+.asset-capacity-chart {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    min-width: 0;
+    padding: 12px;
+    gap: 7px;
+    background: transparent;
+    border: 1px solid #38516b;
+    border-radius: 8px;
+    overflow: hidden;
+    color: #dceafa;
+    font-size: 13px;
+    line-height: 1.4;
+}
+.asset-capacity-chart header,
+.asset-capacity-chart footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.asset-capacity-chart header > div { flex: 1; min-width: 0; }
+.asset-capacity-chart header .asset-capacity-actions { display: flex; flex: 0 0 auto; gap: 5px; }
+.asset-capacity-chart header strong { display: block; font-size: 16px; }
+.asset-capacity-chart header small { display: block; color: #aabed3; font-size: 12px; }
+.asset-capacity-chart header strong,
+.asset-capacity-chart header small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asset-capacity-plot { flex: 1; min-height: 0; width: 100%; }
+.asset-capacity-status, .asset-capacity-meta, .asset-capacity-chart footer { font-size: 11px; color: #aabed3; }
+.asset-capacity-empty { flex: 1; display: grid; place-items: center; text-align: center; font-size: 13px; }
+.asset-capacity-warning { color: #ffd38b; font-size: 11px; }
+.asset-capacity-chart button,
+.asset-capacity-chart select,
+.asset-capacity-dialog button,
+.asset-capacity-dialog select {
+    color-scheme: dark;
+    border: 1px solid #476482;
+    border-radius: 4px;
+    background: #182b41;
+    color: #e1eeff;
+    padding: 3px 7px;
+    max-width: 100%;
+    font: inherit;
+}
+.asset-capacity-chart button:not(:disabled),
+.asset-capacity-dialog button:not(:disabled) { cursor: pointer; }
+.asset-capacity-chart button:disabled,
+.asset-capacity-dialog button:disabled { opacity: .54; }
+.asset-capacity-chart select { width: 127px; }
+.asset-capacity-chart button:focus-visible,
+.asset-capacity-chart select:focus-visible,
+.asset-capacity-dialog button:focus-visible,
+.asset-capacity-dialog select:focus-visible { outline: 2px solid #43c9e6; }
+.asset-capacity-modal .ant-modal-content,
+.asset-capacity-modal .ant-modal-header { background: #142238; color: #dceafa; }
+.asset-capacity-modal .ant-modal-title,
+.asset-capacity-modal .ant-modal-close { color: #dceafa; }
+.asset-capacity-part { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.asset-capacity-table { overflow: auto; max-height: min(56vh, 480px); border: 1px solid #38516b; border-radius: 5px; }
+.asset-capacity-table table { width: 100%; border-collapse: collapse; text-align: left; }
+.asset-capacity-table th { position: sticky; top: 0; background: #233954; }
+.asset-capacity-table th, .asset-capacity-table td { padding: 7px 10px; border-bottom: 1px solid #304962; }
+.asset-capacity-table tbody tr:nth-child(even) { background: #192a40; }
+.asset-capacity-table small { display: block; color: #ffd38b; }
+.asset-capacity-paging { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 12px; }
+.asset-capacity-overview {
+    display: flex; flex-direction: column; gap: 9px; box-sizing: border-box;
+    background: transparent; color: #e1eeff; padding: 13px; border: 1px solid #38516b; border-radius: 10px;
+}
+.asset-capacity-overview > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.asset-capacity-overview > header > strong { font-size: 19px; }
+.asset-capacity-scope { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.asset-capacity-scope label { display: flex; align-items: center; gap: 5px; }
+.asset-capacity-scope select, .asset-capacity-scope button {
+    background: #172c44; color: #e1eeff; color-scheme: dark; border: 1px solid #476482; border-radius: 4px;
+    max-width: 170px; padding: 4px 7px; font: inherit;
+}
+.asset-capacity-overview-metrics { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
+.asset-capacity-overview-metrics > div { border: 1px solid #35506a; border-radius: 6px; background: #15253b; padding: 8px; }
+.asset-capacity-overview-metrics small { display: block; color: #afc7de; }
+.asset-capacity-overview-metrics strong { display: block; margin-top: 4px; font-size: 23px; }
+.asset-capacity-overview-note { font-size: 12px; color: #afc7de; }
+.asset-capacity-overview-levels { display: flex; flex-wrap: wrap; gap: 11px; font-size: 12px; }
+.asset-capacity-overview-levels i { display: inline-block; width: 10px; height: 10px; margin-right: 4px; }
+.asset-capacity-overview-grid {
+    flex: 1; min-height: 0; display: grid; gap: 8px;
+    grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr));
+}

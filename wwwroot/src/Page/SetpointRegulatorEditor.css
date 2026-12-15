@@ -1,0 +1,19 @@
+.regulator-editor { display: flex; flex-direction: column; gap: 10px; color: var(--text-primary, #d8e4f5); font-size: 12px; }
+.regulator-editor-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.regulator-editor input:not([type="checkbox"]), .regulator-editor select { width: 100%; min-width: 0; box-sizing: border-box; min-height: 30px; padding: 4px 7px; border: 1px solid #34465f; border-radius: 4px; background: #162238; color: #e2eaf7; }
+.regulator-editor input[type="checkbox"] { align-self: flex-start; accent-color: #56c7e7; }
+.regulator-editor button { min-height: 29px; padding: 3px 8px; border: 1px solid #3c536f; border-radius: 4px; background: #233752; color: #e2eaf7; cursor: pointer; }
+.regulator-editor button:disabled { cursor: default; opacity: .45; }
+.regulator-editor input:focus-visible, .regulator-editor select:focus-visible, .regulator-editor button:focus-visible { outline: 2px solid #56c7e7; outline-offset: 1px; }
+.regulator-editor-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.regulator-source-control, .regulator-add-tier, .regulator-password-actions, .regulator-tier-heading { display: flex; align-items: center; gap: 6px; }
+.regulator-source-control button, .regulator-add-tier button, .regulator-tier-heading button { flex-shrink: 0; }
+.regulator-editor-hint { margin: 0; color: #9bacc5; line-height: 1.5; }
+.regulator-source-status { overflow-wrap: anywhere; }
+.regulator-editor-error { margin: 0; color: #ffb6ac; line-height: 1.5; overflow-wrap: anywhere; }
+.regulator-tiers { min-width: 0; margin: 0; padding: 8px; border: 1px solid #34465f; border-radius: 5px; }
+.regulator-tiers legend { padding: 0 4px; }
+.regulator-tier-list { display: flex; flex-direction: column; gap: 8px; max-height: 420px; overflow: auto; padding: 2px; }
+.regulator-tier { display: flex; flex-direction: column; gap: 7px; padding: 8px; background: #17253a; border: 1px solid #2b405c; border-radius: 5px; }
+.regulator-unit { color: #9bacc5; white-space: nowrap; }
+.regulator-add-tier { margin-top: 8px; }

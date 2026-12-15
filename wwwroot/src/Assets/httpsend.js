@@ -51,8 +51,9 @@ export default {
   viewURL() {
     return `${mainApiBase}/`;
   },
-  getData(url, data) {
+  getData(url, data, options = {}) {
     return request({
+      ...options,
       url,
       method: 'post',
       data,

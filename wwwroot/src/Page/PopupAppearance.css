@@ -1,0 +1,48 @@
+.popup-appearance-reset { padding: 5px 10px; border: 1px solid #657785; border-radius: 4px; background: #25333e; color: #edf5ff; cursor: pointer; }
+.popup-appearance-reset:disabled { opacity: .5; cursor: default; }
+.ant-modal.popup-custom-background .ant-modal-content { background: var(--popup-background); color: var(--popup-text); border-color: var(--popup-border); }
+.ant-modal.popup-custom-background .ant-modal-header { background: var(--popup-header); border-color: var(--popup-border); }
+.ant-modal.popup-custom-background .ant-modal-title, .ant-modal.popup-custom-background .ant-modal-close { color: var(--popup-text); }
+.ant-modal.popup-custom-background .ant-modal-close:hover { background: var(--popup-surface); color: var(--popup-text); }
+.ant-modal.popup-custom-background :is(.alarm-details-context, .alarm-details-pagination, .alarm-details-empty,
+    .alarm-details-selected dt, .alarm-details-content > span, .data-details-history-heading span,
+    .data-details-history-applied, .data-details-history-stats span, .data-details-history-stats small,
+    .data-details-empty, .data-details-footer, .data-details-time, .data-details-command, .data-details-freshness,
+    .data-details-controls label, .data-details-freshness label, .data-details-sort-controls label,
+    .data-details-display-controls label, .data-details-sort-hint, .data-details-settings-hint,
+    .data-details-column-options small, .data-details-overview span, .data-details-online-unknown) { color: var(--popup-muted); }
+.ant-modal.popup-custom-background :is(.alarm-details-selected h3, .alarm-details-table td button,
+    .data-details-history-heading strong, .data-details-history-stats strong, .data-details-value,
+    .data-details-value-history, .data-details-table, .data-details-display-settings legend,
+    .data-details-column-options label, .data-details-history-open, .data-details-tabs button) { color: var(--popup-text); }
+.ant-modal.popup-custom-background :is(.alarm-details-summary > div, .alarm-details-selected, .data-details-overview > div,
+    .data-details-history-stats > div, .data-details-display-settings) { background: var(--popup-surface); border-color: var(--popup-border); }
+.ant-modal.popup-custom-background :is(.alarm-details-table th, .data-details-table th) { background: var(--popup-header); color: var(--popup-text); }
+.ant-modal.popup-custom-background :is(.alarm-details-scroll, .alarm-details-content, .data-details-tabs,
+    .data-details-table-scroll, .data-details-history-samples, .alarm-details-table td, .alarm-details-table th,
+    .data-details-table td, .data-details-table th) { border-color: var(--popup-border); }
+.ant-modal.popup-custom-background :is(.alarm-details-table tr[aria-selected="true"], .alarm-details-table tbody tr:hover,
+    .data-details-table tr:nth-child(even) td, .data-details-table tr:hover td) { background: var(--popup-surface); }
+.ant-modal.popup-custom-background :is(.alarm-details-panel button, .alarm-details-panel select, .alarm-details-tools input,
+    .data-details-tools input, .data-details-panel select, .data-details-pause, .data-details-settings-toggle,
+    .data-details-settings-reset, .data-details-refresh, .data-details-history-ranges button,
+    .data-details-history-custom input, .data-details-history-samples-toggle, .data-details-history-pagination button) {
+    background: var(--popup-surface); color: var(--popup-text); border-color: var(--popup-border); color-scheme: var(--popup-scheme);
+}
+.ant-modal.popup-custom-background :is(.alarm-details-panel select option, .data-details-panel select option,
+    .data-details-panel select optgroup) { background: var(--popup-surface); color: var(--popup-text); }
+.ant-modal.popup-custom-background :is(.alarm-details-tools input, .data-details-tools input)::placeholder { color: var(--popup-muted); opacity: 1; }
+.ant-modal.popup-custom-background :is(.alarm-details-panel button:hover:enabled, .data-details-refresh:hover,
+    .data-details-pause:hover, .data-details-history-ranges button[aria-pressed="true"], .data-details-tabs button[aria-selected="true"]) {
+    background: var(--popup-header); color: var(--popup-accent); border-color: var(--popup-accent);
+}
+.ant-modal.popup-custom-background :is(.data-details-history-open small, .data-details-history-open:hover,
+    .data-details-sort-header:hover, .data-details-favorite, .data-details-favorite[aria-pressed="true"],
+    .alarm-details-export) { color: var(--popup-accent); }
+.ant-modal.popup-custom-background :is(.data-details-status-normal, .data-details-online-online) { color: var(--popup-success); }
+.ant-modal.popup-custom-background :is(.data-details-status-alarm, .data-details-online-offline, .data-details-error, .alarm-details-level-5) { color: var(--popup-danger); }
+.ant-modal.popup-custom-background :is(.data-details-status-noData, .data-details-status-stale, .data-details-notice,
+    .alarm-details-level-4, .alarm-details-level-3, .alarm-details-panel [role="alert"]) { color: var(--popup-warning); }
+.ant-modal.popup-custom-background :is(.alarm-details-level-2, .alarm-details-level-1) { color: var(--popup-accent); }
+.ant-modal.popup-custom-background .data-details-table-scroll { scrollbar-color: var(--popup-border) var(--popup-surface); }
+.ant-modal.popup-custom-background .data-details-table-scroll::-webkit-scrollbar-thumb { background: var(--popup-border); }

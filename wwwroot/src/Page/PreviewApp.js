@@ -1,13 +1,42 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Layer, Stage } from 'react-konva';
+import * as echarts from 'echarts';
+import Close from '@mui/icons-material/Close';
+import OpenInFull from '@mui/icons-material/OpenInFull';
+import CloseFullscreen from '@mui/icons-material/CloseFullscreen';
 import httpsend from '../Assets/httpsend';
 import PreviewElement from './PreviewElement';
+import { PageCarouselPlayer } from './PageCarouselControl';
+import {
+    CAROUSEL_ACTIVITY_MESSAGE_TYPE,
+    CAROUSEL_KEY_MESSAGE_TYPE,
+    parseDisplayActiveMessage,
+} from './pageCarousel';
+import {
+    setDisplayFrameActive,
+    setLocalOverlayPaused,
+} from './frameActivity';
+import { findFirstHtmlOverlayIndex } from './layerOrder';
+import { computePreviewStageDimensions, normalizeStageSize } from './previewViewport';
 import PreviewDeal from './PreviewDeal';
 import SvgBackground from './SvgBackground';
 import setChart from './SetChart';
+import { isIndustrialWidgetClass } from './industrialWidgets';
+import {
+    DEFAULT_MODAL_HEIGHT,
+    DEFAULT_MODAL_WIDTH,
+    PAGE_MODAL_CLOSE_MESSAGE,
+    PAGE_MODAL_NAVIGATE_MESSAGE,
+    buildPreviewSearchForTitle,
+    isEmbeddedModalSearch,
+    isExternalPageTarget,
+    readPreviewTitleFromSearch,
+    resolveExternalPageUrl,
+} from './pageNavigation';
 import {
     createEmptyPreviewResponse,
     createPreviewRefreshChannels,
+    isAssetOnlyPreview,
     mergeSuccessfulPreviewData,
     runPreviewDataBatchWithStatus
 } from './previewDataBatch';
@@ -38,16 +67,21 @@ import { t } from '../i18n';
 import '../Assets/base.css';
 import '../Assets/preview.css';
 
-const params = new URLSearchParams(window.location.search);
-const isSwiper = Boolean(params.get('swiper'));
-const txttitle = params.get('title') || '';
+const initialParams = new URLSearchParams(window.location.search);
+const isSwiper = Boolean(initialParams.get('swiper'));
+const isEmbeddedModal = isEmbeddedModalSearch(window.location.search);
 
-const normalizeStageSize = (value, fallback) => {
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-        return fallback;
-    }
-    return Math.round(parsed);
+const disposeChartsInContainer = (container) => {
+    if (!container || typeof container.querySelectorAll !== 'function') return;
+    const nodes = container.querySelectorAll('.chart');
+    nodes.forEach((node) => {
+        try {
+            const instance = echarts.getInstanceByDom(node);
+            if (instance) instance.dispose();
+        } catch (error) {
+            // ignore dispose errors on detached nodes
+        }
+    });
 };
 
 function PreviewApp() {
@@ -75,33 +109,234 @@ function PreviewApp() {
     const [useSlaveId, setUseSlaveId] = useState(() => localStorage.getItem('UseSlaveID') === '1');
     const useSlaveIdRef = useRef(useSlaveId);
     const [loadError, setLoadError] = useState('');
+    const [currentTitle, setCurrentTitle] = useState(() => readPreviewTitleFromSearch(window.location.search));
+    const currentTitleRef = useRef(currentTitle);
+    const navigationHistoryRef = useRef([currentTitle]);
+    const [pageModal, setPageModal] = useState(null);
+    const pageModalRef = useRef(null);
+    const [carouselOverlay, setCarouselOverlay] = useState(null);
+    const carouselOverlayRef = useRef(null);
+    const displayActiveRef = useRef(true);
+    const wakeUpRefreshRef = useRef(null);
+
+    useEffect(() => {
+        currentTitleRef.current = currentTitle;
+    }, [currentTitle]);
+
+    useEffect(() => {
+        pageModalRef.current = pageModal;
+    }, [pageModal]);
+
+    useEffect(() => {
+        carouselOverlayRef.current = carouselOverlay;
+        setLocalOverlayPaused(Boolean(carouselOverlay));
+        return () => {
+            if (carouselOverlay) setLocalOverlayPaused(false);
+        };
+    }, [carouselOverlay]);
 
     useEffect(() => {
         useSlaveIdRef.current = useSlaveId;
     }, [useSlaveId]);
 
-    const handleResize = (stageWidth, stageHeight) => {
-        const normalizedWidth = normalizeStageSize(stageWidth, 1920);
-        const normalizedHeight = normalizeStageSize(stageHeight, 1080);
-        // let sceneWidth = containerRef.current.clientWidth;
-        // let scale = sceneWidth / stageWidth;
-        let sceneWidth = window.innerWidth;//1730
-        // alert(sceneWidth);
-        // let sceneHeight = window.innerHeight;//829
-        // let scaley = sceneHeight / stageHeight;
-        let scalex = sceneWidth / normalizedWidth;
-        console.log(new Date() + t('auto.k0334'))
-        // console.log(stageWidth)
-        // console.log(stageHeight)
-        // console.log(scalex)
-        // console.log(stageWidth * scalex)
-        // console.log(stageHeight * scalex)
-        setStageDimensions({
-            width: normalizedWidth * scalex,
-            height: normalizedHeight * scalex,
-            scalex: scalex,
-            scaley: scalex,
+    const resetCanvasBeforeSwitch = useCallback(() => {
+        disposeChartsInContainer(containerRef.current);
+        previewDataRef.current = null;
+        imagesRef.current = [];
+        alarmCatchRef.current = '1';
+        setalarmCatch('1');
+        setLoadError('');
+        setBackgroundImage(undefined);
+        setImagesstatic([]);
+        setImagesdata([]);
+    }, []);
+
+    const handleSwitchPage = useCallback((target) => {
+        const nextTitle = target && typeof target === 'object' ? String(target.pageTitle || '') : String(target || '');
+        const nextType = target && typeof target === 'object' ? target.pageType : '';
+        if (!nextTitle) return;
+        setPageModal(null);
+        if (isExternalPageTarget(nextTitle, nextType)) {
+            const externalUrl = resolveExternalPageUrl(nextTitle);
+            if (externalUrl) {
+                window.location.href = externalUrl;
+            }
+            return;
+        }
+        if (nextTitle === currentTitleRef.current) return;
+        resetCanvasBeforeSwitch();
+        const nextSearch = buildPreviewSearchForTitle(window.location.search, nextTitle);
+        const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash || ''}`;
+        if (window.history && typeof window.history.pushState === 'function') {
+            window.history.pushState({ previewTitle: nextTitle }, '', nextUrl);
+        }
+        navigationHistoryRef.current = [...navigationHistoryRef.current, nextTitle];
+        setCurrentTitle(nextTitle);
+    }, [resetCanvasBeforeSwitch]);
+
+    const handleOpenPageModal = useCallback((modalConfig) => {
+        if (!modalConfig || !modalConfig.url) return;
+        setPageModal({
+            url: modalConfig.url,
+            title: modalConfig.title || '',
+            width: modalConfig.width || DEFAULT_MODAL_WIDTH,
+            height: modalConfig.height || DEFAULT_MODAL_HEIGHT,
+            maximized: false,
         });
+    }, []);
+
+    const handleClosePageModal = useCallback(() => {
+        setPageModal(null);
+    }, []);
+
+    const handleOpenCarousel = useCallback((carouselConfig) => {
+        if (isSwiper) return;
+        if (!carouselConfig || !Array.isArray(carouselConfig.pages) || carouselConfig.pages.length === 0) return;
+        setPageModal(null);
+        setCarouselOverlay(carouselConfig);
+    }, []);
+
+    const handleCloseCarousel = useCallback(() => {
+        setCarouselOverlay(null);
+    }, []);
+
+    const handleNavigateBack = useCallback(() => {
+        if (pageModalRef.current) {
+            setPageModal(null);
+            return;
+        }
+        if (navigationHistoryRef.current.length > 1) {
+            window.history.back();
+            return;
+        }
+        if (isEmbeddedModal && window.parent && window.parent !== window) {
+            window.parent.postMessage({ type: PAGE_MODAL_CLOSE_MESSAGE }, window.location.origin);
+            return;
+        }
+        if (window.history.length > 1) {
+            window.history.back();
+        }
+    }, []);
+
+    useEffect(() => {
+        const onPopState = () => {
+            const nextTitle = readPreviewTitleFromSearch(window.location.search);
+            setPageModal(null);
+            if (nextTitle === currentTitleRef.current) return;
+            const historyStack = navigationHistoryRef.current;
+            if (historyStack.length > 1 && historyStack[historyStack.length - 2] === nextTitle) {
+                navigationHistoryRef.current = historyStack.slice(0, -1);
+            } else {
+                navigationHistoryRef.current = [...historyStack, nextTitle];
+            }
+            resetCanvasBeforeSwitch();
+            setCurrentTitle(nextTitle);
+        };
+        window.addEventListener('popstate', onPopState);
+        return () => window.removeEventListener('popstate', onPopState);
+    }, [resetCanvasBeforeSwitch]);
+
+    useEffect(() => {
+        const onMessage = (event) => {
+            const activeState = parseDisplayActiveMessage(event.data);
+            if (activeState !== null && (event.origin === window.location.origin || event.source === window.parent)) {
+                const wasActive = displayActiveRef.current;
+                displayActiveRef.current = activeState;
+                setDisplayFrameActive(activeState);
+                if (!wasActive && activeState && typeof wakeUpRefreshRef.current === 'function') {
+                    wakeUpRefreshRef.current();
+                }
+                return;
+            }
+            if (event.origin !== window.location.origin) return;
+            const payload = event.data;
+            if (!payload || typeof payload !== 'object') return;
+            if (payload.type === PAGE_MODAL_CLOSE_MESSAGE) {
+                setPageModal(null);
+            } else if (payload.type === PAGE_MODAL_NAVIGATE_MESSAGE && payload.url) {
+                setPageModal((prev) => ({
+                    url: payload.url,
+                    title: payload.title || (prev && prev.title) || '',
+                    width: payload.width || (prev && prev.width) || DEFAULT_MODAL_WIDTH,
+                    height: payload.height || (prev && prev.height) || DEFAULT_MODAL_HEIGHT,
+                    maximized: Boolean(prev && prev.maximized),
+                }));
+            }
+        };
+        window.addEventListener('message', onMessage);
+        return () => window.removeEventListener('message', onMessage);
+    }, []);
+
+    useEffect(() => {
+        if (!isSwiper || typeof window === 'undefined' || !window.parent || window.parent === window) {
+            return undefined;
+        }
+        let lastSent = 0;
+        const notifyParentActivity = () => {
+            const now = Date.now();
+            if (now - lastSent < 300) return;
+            lastSent = now;
+            try {
+                window.parent.postMessage({ type: CAROUSEL_ACTIVITY_MESSAGE_TYPE }, '*');
+            } catch (error) {
+                // Ignore cross-origin frame postMessage errors.
+            }
+        };
+        const forwardKey = (event) => {
+            const tag = event.target && event.target.tagName ? String(event.target.tagName).toUpperCase() : '';
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+            if (event.key === 'Escape' || event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === ' ') {
+                if (event.key === ' ') event.preventDefault();
+                try {
+                    window.parent.postMessage({ type: CAROUSEL_KEY_MESSAGE_TYPE, key: event.key }, '*');
+                } catch (error) {
+                    // Ignore cross-origin frame postMessage errors.
+                }
+            }
+        };
+        window.addEventListener('mousemove', notifyParentActivity, { passive: true });
+        window.addEventListener('touchstart', notifyParentActivity, { passive: true });
+        window.addEventListener('keydown', forwardKey);
+        return () => {
+            window.removeEventListener('mousemove', notifyParentActivity);
+            window.removeEventListener('touchstart', notifyParentActivity);
+            window.removeEventListener('keydown', forwardKey);
+        };
+    }, []);
+
+    useEffect(() => {
+        if (!pageModal) return undefined;
+        const onKeyDown = (event) => {
+            if (event.key === 'Escape') {
+                setPageModal(null);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [pageModal]);
+
+    const handleResize = (stageWidth, stageHeight) => {
+        const nextDims = computePreviewStageDimensions(
+            stageWidth,
+            stageHeight,
+            window.innerWidth,
+            window.innerHeight
+        );
+        console.log(new Date() + t('auto.k0334'));
+        setStageDimensions(nextDims);
+        if (
+            typeof window !== 'undefined'
+            && typeof window.scrollTo === 'function'
+            && window.innerHeight > 0
+            && nextDims.height <= window.innerHeight + 1
+            && window.scrollY > 0
+        ) {
+            try {
+                window.scrollTo(0, 0);
+            } catch (error) {
+                // Ignore scrollTo errors in non-browser environments.
+            }
+        }
     };
     // Comment translated to English.
     const handlepredata = (previewjson) => {
@@ -119,14 +354,28 @@ function PreviewApp() {
                 scaley: 1,
             });
             handleResize(previewjson.attrs.width, previewjson.attrs.height);
-            previewjson.children[0].children.forEach((element) => {
+            const rawChildren = previewjson.children[0].children;
+            const firstHtmlOverlayIndex = findFirstHtmlOverlayIndex(
+                rawChildren.map((element) => (element && element.attrs ? element.attrs : null))
+            );
+            rawChildren.forEach((element, elementIndex) => {
                 if (element.attrs.id !== 'canvasBackground' && element.attrs.moduleJson) {
-                    if ((element.attrs.moduleJson.attrs.dataKey && element.attrs.moduleJson.attrs.dataKey.length !== 0) || (element.attrs.moduleJson.children && element.attrs.moduleJson.children[0].attrs.cat === 'alarmpie') ||
-                        (element.attrs.moduleJson.children && element.attrs.moduleJson.children[0].className === 'alarmList') ||
-                        element.attrs.moduleJson.children[0].attrs.name === 'ipImage') {
-                        tplimages.push(element.attrs);
+                    const shapeAttrs = {
+                        ...element.attrs,
+                        __layerIndex: elementIndex,
+                        __aboveHtmlOverlay: firstHtmlOverlayIndex >= 0 && elementIndex > firstHtmlOverlayIndex,
+                    };
+                    const firstChildClass = element.attrs.moduleJson.children && element.attrs.moduleJson.children[0] ? element.attrs.moduleJson.children[0].className : '';
+                    const firstChildAttrs = element.attrs.moduleJson.children && element.attrs.moduleJson.children[0] && element.attrs.moduleJson.children[0].attrs ? element.attrs.moduleJson.children[0].attrs : {};
+                    const isUnboundSampleChart = firstChildClass === 'Echart' && firstChildAttrs.previewSampleWhenUnbound !== false;
+                    if ((element.attrs.moduleJson.attrs.dataKey && element.attrs.moduleJson.attrs.dataKey.length !== 0) || firstChildAttrs.cat === 'alarmpie' ||
+                        firstChildClass === 'alarmList' ||
+                        firstChildAttrs.name === 'ipImage' ||
+                        isIndustrialWidgetClass(firstChildClass) ||
+                        isUnboundSampleChart) {
+                        tplimages.push(shapeAttrs);
                     } else {
-                        tplstaticimages.push(element.attrs);
+                        tplstaticimages.push(shapeAttrs);
                     }
                 }
                 if (element.attrs.id === 'canvasBackground') {
@@ -153,8 +402,8 @@ function PreviewApp() {
         // return PreviewDeal.PreviewDeal(tplimages, procotol, allDevcom, historyData, paramData, allsnmplist, historyparamData, alarmData)
     }
 
-    async function gettxtdata() {
-        const conres = await httpsend.getDataLocal('imgData', { action: 'page', name: txttitle });
+    async function gettxtdata(pageTitle) {
+        const conres = await httpsend.getDataLocal('imgData', { action: 'page', name: pageTitle });
         const hasPageData = conres
             && conres.code === 100
             && conres.data
@@ -175,7 +424,7 @@ function PreviewApp() {
     useEffect(() => {
         let isDisposed = false;
         const intervalTimers = [];
-        const timeoutTimers = [];
+        const timeoutTimers = new Set();
         let previewChartTimer = null;
         let pendingPreviewChartIds = [];
         const registerInterval = (callback, delay) => {
@@ -189,18 +438,19 @@ function PreviewApp() {
         };
         const registerTimeout = (callback, delay) => {
             const id = setTimeout(() => {
+                timeoutTimers.delete(id);
                 if (!isDisposed) {
                     callback();
                 }
             }, delay);
-            timeoutTimers.push(id);
+            timeoutTimers.add(id);
             return id;
         };
         const clearAllTimers = () => {
             intervalTimers.forEach((id) => clearInterval(id));
             timeoutTimers.forEach((id) => clearTimeout(id));
             intervalTimers.length = 0;
-            timeoutTimers.length = 0;
+            timeoutTimers.clear();
         };
 
 
@@ -439,20 +689,21 @@ function PreviewApp() {
                         let spareRes = await httpsend.handlePostSubmit(spareUrl, {
                             startDateTime: getDateTime(new Date(new Date() - 1000 * 60 * 60 * 24 * 8)) + ' 00:00:00',
                             endDateTime: getDateTime(new Date(new Date())) + ' 23:59:59',
-                            DevID: spareDevId,
-                            keyword: spareDevCmd,
+                            DevID: Array.isArray(spareDevId) ? spareDevId.join(',') : spareDevId,
+                            keyword: Array.isArray(spareDevCmd) ? spareDevCmd.join(',') : spareDevCmd,
                             ComboBox: 'all'
-                        })
-                        if (spareRes) {
+                        });
+                        if (spareRes && Array.isArray(spareRes.data)) {
                             spareRes.data.forEach((ele) => {
-                                ele.DevID = spareObj[ele.DevID].toString() || ele.DevID.toString()
-                            })
+                                if (!ele) return;
+                                const mapped = spareObj[ele.DevID];
+                                ele.DevID = mapped !== undefined && mapped !== null ? String(mapped) : String(ele.DevID || '');
+                            });
                             if (!waitHistoryData.data) {
                                 waitHistoryData.data = [];
                             }
                             const taggedSpare = tagDataSourceResponse(spareRes, '');
                             waitHistoryData.data = waitHistoryData.data.concat(taggedSpare.data || []);
-                            // console.log(waitHistoryData)
                         }
                     }
                 }
@@ -498,25 +749,28 @@ function PreviewApp() {
                     param: paramData,
                     alarm: alarmData
                 }, batchResult);
-                if (batch.protocol) procotol = mergeDataSourceResponse(procotol, batch.protocol);
-                if (batch.protocol) {
+                if (batch.protocol && batch.protocol !== procotol) {
+                    procotol = mergeDataSourceResponse(procotol, batch.protocol);
                     failedProtocolSourceHosts = mergeFailedDataSourceHosts(
                         failedProtocolSourceHosts,
                         batch.protocol,
                         Object.keys(dataSourceGroups)
                     );
                 }
-                if (batch.realtime) allDevcom = mergeDataSourceResponse(allDevcom, batch.realtime);
-                if (batch.snmp) allsnmplist = mergeDataSourceResponse(allsnmplist, batch.snmp);
-                if (batch.history) historyData = mergeDataSourceResponse(historyData, batch.history);
-                if (batch.historyParam) historyparamData = mergeDataSourceResponse(historyparamData, batch.historyParam);
-                if (batch.param) paramData = mergeDataSourceResponse(paramData, batch.param);
-                if (batch.alarm) alarmData = mergeDataSourceResponse(alarmData, batch.alarm);
+                if (batch.realtime && batch.realtime !== allDevcom) allDevcom = mergeDataSourceResponse(allDevcom, batch.realtime);
+                if (batch.snmp && batch.snmp !== allsnmplist) allsnmplist = mergeDataSourceResponse(allsnmplist, batch.snmp);
+                if (batch.history && batch.history !== historyData) historyData = mergeDataSourceResponse(historyData, batch.history);
+                if (batch.historyParam && batch.historyParam !== historyparamData) historyparamData = mergeDataSourceResponse(historyparamData, batch.historyParam);
+                if (batch.param && batch.param !== paramData) paramData = mergeDataSourceResponse(paramData, batch.param);
+                if (batch.alarm && batch.alarm !== alarmData) alarmData = mergeDataSourceResponse(alarmData, batch.alarm);
             };
             const schedulePreviewChartRender = (changedChartIds) => {
                 if (!changedChartIds.length) return;
                 pendingPreviewChartIds = mergePreviewChartRenderIds(pendingPreviewChartIds, changedChartIds);
-                if (previewChartTimer !== null) clearTimeout(previewChartTimer);
+                if (previewChartTimer !== null) {
+                    clearTimeout(previewChartTimer);
+                    timeoutTimers.delete(previewChartTimer);
+                }
                 previewChartTimer = registerTimeout(() => {
                     previewChartTimer = null;
                     const renderIds = pendingPreviewChartIds;
@@ -634,27 +888,43 @@ function PreviewApp() {
             };
 
             let refreshTimersStarted = false;
+            const triggerRealtimeRefresh = () => {
+                void loadPreviewData(previewRefreshChannels.realtime, {
+                    protocol: !procotol || failedProtocolSourceHosts.size > 0,
+                    realtime: true,
+                    param: true,
+                    alarm: alarmCatchRef.current === '1'
+                });
+            };
+            wakeUpRefreshRef.current = () => {
+                if (isDisposed || carouselOverlayRef.current) return;
+                triggerRealtimeRefresh();
+            };
             const startPreviewRefreshTimers = () => {
                 if (refreshTimersStarted) return;
                 refreshTimersStarted = true;
 
                 registerInterval(() => {
-                    void loadPreviewData(previewRefreshChannels.realtime, {
-                        protocol: !procotol || failedProtocolSourceHosts.size > 0,
-                        realtime: true,
-                        param: true,
-                        alarm: alarmCatchRef.current === '1'
-                    });
+                    if (!displayActiveRef.current || carouselOverlayRef.current || (typeof document !== 'undefined' && document.hidden)) {
+                        return;
+                    }
+                    triggerRealtimeRefresh();
                 }, PREVIEW_REALTIME_INTERVAL_MS);
 
                 if (hasGroupValues('historyDeviceIds') || Object.keys(DevSpareID).length) {
                     registerInterval(() => {
+                        if (!displayActiveRef.current || carouselOverlayRef.current || (typeof document !== 'undefined' && document.hidden)) {
+                            return;
+                        }
                         void loadPreviewData(previewRefreshChannels.background, { history: true });
                     }, 600000);
                 }
 
                 if (hasGroupValues('historyParameterIds')) {
                     registerInterval(() => {
+                        if (!displayActiveRef.current || carouselOverlayRef.current || (typeof document !== 'undefined' && document.hidden)) {
+                            return;
+                        }
                         const todayDate = getDateTime(new Date());
                         if (pageparamHistoryDate !== todayDate) {
                             pageparamHistoryDate = todayDate;
@@ -666,10 +936,27 @@ function PreviewApp() {
             };
 
             const getPageInfo = async () => {
-                if (txttitle) {
-                    previewDataRef.current = await gettxtdata();
+                if (currentTitle && isExternalPageTarget(currentTitle)) {
+                    const externalUrl = resolveExternalPageUrl(currentTitle);
+                    if (externalUrl) {
+                        window.location.replace(externalUrl);
+                        return;
+                    }
+                }
+                if (currentTitle) {
+                    previewDataRef.current = await gettxtdata(currentTitle);
                 } else {
-                    previewDataRef.current = JSON.parse(JSON.parse(localStorage.getItem('stageJson')));
+                    const cachedStage = localStorage.getItem('stageJson');
+                    if (cachedStage) {
+                        try {
+                            const firstParse = JSON.parse(cachedStage);
+                            previewDataRef.current = typeof firstParse === 'string' ? JSON.parse(firstParse) : firstParse;
+                        } catch (error) {
+                            previewDataRef.current = '';
+                        }
+                    } else {
+                        previewDataRef.current = '';
+                    }
                 }
                 if (isDisposed) return;
                 const previewjson = previewDataRef.current;
@@ -695,6 +982,7 @@ function PreviewApp() {
                     imagesRef.current = initialPreviewState.elements;
                     setImagesdata(initialPreviewState.elements);
                     schedulePreviewChartRender(initialPreviewState.chartIds);
+                    if (isAssetOnlyPreview(effectiveChildren)) return;
                     startPreviewRefreshTimers();
                     void loadPreviewData(previewRefreshChannels.realtime, {
                         initial: true,
@@ -709,19 +997,55 @@ function PreviewApp() {
                         historyParam: true
                     });
                 } else {
-                    setLoadError(txttitle + t('auto.k0339'));
+                    setLoadError(currentTitle + t('auto.k0339'));
                 }
             };
             void getPageInfo();
-            // window.addEventListener("resize", handleResize(stageWidthRef.current, stageHeightRef.current), false);
+            let resizeSettleTimer = null;
+            const onWindowResize = () => {
+                handleResize(stageWidthRef.current, stageHeightRef.current);
+                if (resizeSettleTimer !== null) {
+                    clearTimeout(resizeSettleTimer);
+                    timeoutTimers.delete(resizeSettleTimer);
+                }
+                resizeSettleTimer = registerTimeout(() => {
+                    resizeSettleTimer = null;
+                    handleResize(stageWidthRef.current, stageHeightRef.current);
+                }, 120);
+            };
+            const onPageHide = () => {
+                isDisposed = true;
+                if (previewChartTimer !== null) {
+                    clearTimeout(previewChartTimer);
+                    timeoutTimers.delete(previewChartTimer);
+                    previewChartTimer = null;
+                }
+                pendingPreviewChartIds = [];
+                clearAllTimers();
+                disposeChartsInContainer(containerRef.current);
+            };
+            window.addEventListener('resize', onWindowResize);
+            window.addEventListener('pagehide', onPageHide);
+            if (typeof document !== 'undefined') {
+                document.addEventListener('fullscreenchange', onWindowResize);
+            }
 
         return () => {
             isDisposed = true;
-            if (previewChartTimer !== null) clearTimeout(previewChartTimer);
+            window.removeEventListener('resize', onWindowResize);
+            window.removeEventListener('pagehide', onPageHide);
+            if (typeof document !== 'undefined') {
+                document.removeEventListener('fullscreenchange', onWindowResize);
+            }
+            if (previewChartTimer !== null) {
+                clearTimeout(previewChartTimer);
+                timeoutTimers.delete(previewChartTimer);
+            }
             pendingPreviewChartIds = [];
             clearAllTimers();
+            disposeChartsInContainer(containerRef.current);
         };
-    }, []);
+    }, [currentTitle]);
 
     return (
         <>
@@ -751,16 +1075,23 @@ function PreviewApp() {
                         {imagesstatic.map((shape) => (
                             <PreviewElement
                                 id={shape.id}
-                                key={shape.id}
+                                key={`${currentTitle}:${shape.id}`}
+                                layerIndex={shape.__layerIndex}
+                                aboveHtmlOverlay={Boolean(shape.__aboveHtmlOverlay)}
                                 shapeProps={shape}
                                 wheight={stageDimensions.height}
                                 wwidth={stageDimensions.width}
                                 wscale={stageDimensions.scalex}
+                                wscaley={stageDimensions.scaley}
                                 onhandleResize={(type) => {
                                     if (type === 'full') {
                                         handleResize(stageWidthRef.current, stageHeightRef.current);
                                     }
                                 }}
+                                onSwitchPage={handleSwitchPage}
+                                onOpenPageModal={handleOpenPageModal}
+                                onOpenCarousel={handleOpenCarousel}
+                                onNavigateBack={handleNavigateBack}
                                 isSwiper={isSwiper}
                                 useSlaveId={useSlaveId}
                             />
@@ -768,12 +1099,19 @@ function PreviewApp() {
                         {imagesdata.map((shape) => (
                             <PreviewElement
                                 id={shape.id}
-                                key={shape.id}
+                                key={`${currentTitle}:${shape.id}`}
+                                layerIndex={shape.__layerIndex}
+                                aboveHtmlOverlay={Boolean(shape.__aboveHtmlOverlay)}
                                 shapeProps={shape}
                                 wheight={stageDimensions.height}
                                 wwidth={stageDimensions.width}
                                 wscale={stageDimensions.scalex}
+                                wscaley={stageDimensions.scaley}
                                 onhandleResize={() => {}}
+                                onSwitchPage={handleSwitchPage}
+                                onOpenPageModal={handleOpenPageModal}
+                                onOpenCarousel={handleOpenCarousel}
+                                onNavigateBack={handleNavigateBack}
                                 isSwiper={isSwiper}
                                 useSlaveId={useSlaveId}
                             />
@@ -781,6 +1119,67 @@ function PreviewApp() {
                     </Layer>
                 </Stage>
             </div>
+            {pageModal && (
+                <div
+                    className="previewPageModalBackdrop"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label={pageModal.title || t('pageSwitch.modalTitle')}
+                    onClick={(event) => {
+                        if (event.target === event.currentTarget) {
+                            handleClosePageModal();
+                        }
+                    }}
+                >
+                    <div
+                        className={`previewPageModalShell${pageModal.maximized ? ' is-maximized' : ''}`}
+                        style={pageModal.maximized ? undefined : {
+                            width: `min(${pageModal.width}px, 94vw)`,
+                            height: `min(${pageModal.height}px, 92vh)`,
+                        }}
+                    >
+                        <div className="previewPageModalHeader">
+                            <span className="previewPageModalTitle">{pageModal.title || t('pageSwitch.modalTitle')}</span>
+                            <div className="previewPageModalActions">
+                                <button
+                                    type="button"
+                                    className="previewPageModalActionBtn"
+                                    title={pageModal.maximized ? t('pageSwitch.restoreModal') : t('pageSwitch.maximizeModal')}
+                                    aria-label={pageModal.maximized ? t('pageSwitch.restoreModal') : t('pageSwitch.maximizeModal')}
+                                    onClick={() => setPageModal((prev) => (prev ? { ...prev, maximized: !prev.maximized } : prev))}
+                                >
+                                    {pageModal.maximized ? <CloseFullscreen fontSize="small" /> : <OpenInFull fontSize="small" />}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="previewPageModalActionBtn is-close"
+                                    title={t('pageSwitch.closeModal')}
+                                    aria-label={t('pageSwitch.closeModal')}
+                                    onClick={handleClosePageModal}
+                                >
+                                    <Close fontSize="small" />
+                                </button>
+                            </div>
+                        </div>
+                        <div className="previewPageModalBody">
+                            <iframe
+                                title={pageModal.title || 'PreviewPageModal'}
+                                src={pageModal.url}
+                                className="previewPageModalIframe"
+                                frameBorder="0"
+                                allowFullScreen
+                            />
+                        </div>
+                    </div>
+                </div>
+            )}
+            {carouselOverlay && (
+                <PageCarouselPlayer
+                    config={carouselOverlay}
+                    fullscreen
+                    onClose={handleCloseCarousel}
+                />
+            )}
         </>
     );
 }

@@ -33,46 +33,47 @@ export function createHttpClient({
   }
 
   if (withProgress) {
-    let tempConfig = {};
     http.interceptors.request.use(
       (config) => {
-        tempConfig = config;
-        tempConfig.url = decodeURI(encodeURI(tempConfig.url).replace('%E2%80%8B', ''));
+        if (config && typeof config.url === 'string') {
+          config.url = decodeURI(encodeURI(config.url).replace('%E2%80%8B', ''));
+        }
         return config;
       },
       (err) => {
-        if (tempConfig.headers && tempConfig.headers.showLoading !== false) {
+        const errConfig = err && err.config ? err.config : {};
+        if (errConfig.headers && errConfig.headers.showLoading !== false) {
           hideLoading();
         }
-        message.error(t('http.requestTimeout'));
-        return Promise.resolve(err);
+        if (!errConfig.silentErrors) message.error(t('http.requestTimeout'));
+        return Promise.reject(err);
       }
     );
   }
 
   http.interceptors.response.use(
     (response) => {
-      if (withProgress && response.config.headers.showLoading !== false) {
+      if (withProgress && response.config && response.config.headers && response.config.headers.showLoading !== false) {
         hideLoading();
       }
       if (response.data && response.data.code === 300) {
-        message.error(t('auth.sessionExpired'));
+        if (!response.config || !response.config.silentErrors) message.error(t('auth.sessionExpired'));
         return null;
       }
       if (response.data && successCodes.includes(response.data.code)) {
         return response.data;
       }
-      message.error((response.data && response.data.msg) || t(fallbackI18nKey));
+      if (!response.config || !response.config.silentErrors) message.error((response.data && response.data.msg) || t(fallbackI18nKey));
       return failReturn === 'null' ? null : response.data;
     },
     (error) => {
       if (withProgress) {
         hideLoading();
       }
-      if (error.response && error.response.status) {
+      if (error && error.response && error.response.status) {
         return Promise.reject(error.response);
       }
-      return Promise.reject(error.response);
+      return Promise.reject(error || new Error(t(fallbackI18nKey)));
     }
   );
 
