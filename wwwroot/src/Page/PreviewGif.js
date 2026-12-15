@@ -3,6 +3,7 @@ import { Image } from 'react-konva';
 // gifler will be imported into global window object
 import 'gifler';
 import PreviewImage from './PreviewImage';
+import { isFrameActive, subscribeFrameActivity } from './frameActivity';
 import { t } from '../i18n';
 
 const GIF = ({ width, height, imgSRC }) => {
@@ -46,7 +47,6 @@ const GIF = ({ width, height, imgSRC }) => {
               return;
             }
             anim = a;
-            anim.animateInCanvas(canvas);
             anim.onDrawFrame = (ctx, frame) => {
               if (cancelled) {
                 if (anim && typeof anim.stop === 'function') anim.stop();
@@ -57,7 +57,11 @@ const GIF = ({ width, height, imgSRC }) => {
               if (layer && typeof layer.batchDraw === 'function') {
                 layer.batchDraw();
               }
+              if (!isFrameActive() && anim && typeof anim.stop === 'function') {
+                anim.stop();
+              }
             };
+            anim.animateInCanvas(canvas);
           });
         } else {
           console.log(`${imgSRC} ${t('preview.gifFileCorrupted')}`);
@@ -68,6 +72,17 @@ const GIF = ({ width, height, imgSRC }) => {
       }
     };
 
+    const unsubscribeActivity = subscribeFrameActivity((active) => {
+      if (cancelled || !anim) return;
+      if (!active) {
+        if (typeof anim.stop === 'function') {
+          anim.stop();
+        }
+      } else if (typeof anim.start === 'function' && !anim._running) {
+        anim.start();
+      }
+    });
+
     if (imgSRC) {
       void fetchData();
     } else {
@@ -76,9 +91,12 @@ const GIF = ({ width, height, imgSRC }) => {
 
     return () => {
       cancelled = true;
+      unsubscribeActivity();
       if (anim && typeof anim.stop === 'function') {
         anim.stop();
       }
+      canvas.width = 0;
+      canvas.height = 0;
     };
   }, [imgSRC, canvas]);
 

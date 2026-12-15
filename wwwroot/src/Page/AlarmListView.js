@@ -9,6 +9,7 @@ import { useAlarmListPlayback } from './alarmListPlayback';
 import './AlarmListPlayback.css';
 import AlarmListTools from './AlarmListTools';
 import { normalizeAlarmListTools, selectAlarmListRows } from './alarmListQuery';
+import { isFrameActive, subscribeFrameActivity } from './frameActivity';
 
 const EMPTY_CATALOG = {};
 
@@ -45,8 +46,13 @@ export default function AlarmListView({ attrs = {}, scope: value, playback, tool
             }).finally(() => { busy = false; });
         };
         update();
-        const timer = setInterval(update, 30000);
-        return () => { active = false; clearInterval(timer); };
+        const timer = setInterval(() => {
+            if (isFrameActive()) update();
+        }, 30000);
+        const unsubscribeActivity = subscribeFrameActivity((frameActive) => {
+            if (frameActive && active) update();
+        });
+        return () => { active = false; clearInterval(timer); unsubscribeActivity(); };
     }, [sourceHost, needsMetadata, reload]);
     const current = metadata.host === sourceHost ? metadata : { catalog: EMPTY_CATALOG, loading: needsMetadata, failed: false };
     const scopeKey = JSON.stringify({ sourceHost, areaIds: scope.areaIds, deviceIds: scope.deviceIds });

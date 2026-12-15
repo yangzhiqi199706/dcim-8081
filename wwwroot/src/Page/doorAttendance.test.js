@@ -26,6 +26,9 @@ beforeEach(() => {
 
 afterEach(() => {
     localStorage.clear();
+    if (typeof window !== 'undefined') {
+        delete window.__RUNTIME_ENDPOINTS__;
+    }
 });
 
 test('retains explicit device bindings without widening an empty or filtered scope', () => {
@@ -152,12 +155,10 @@ test('normalizes new door status, remote control, and stats configs safely', () 
     });
 });
 
-test('falls back smoothly from 404 GetViDoorAttendanceKey to native GetDeviceListKey and GetDoorZktAttListKey with user name resolution', async () => {
+test('uses native DCIM door endpoints directly by default without probing non-existent GetViDoorAttendanceKey (zero 404s)', async () => {
     httpsend.getData.mockImplementation(async (route) => {
         if (route === 'GetViDoorAttendanceKey') {
-            const err = new Error('Not Found');
-            err.status = 404;
-            throw err;
+            throw new Error('Should not probe GetViDoorAttendanceKey by default');
         }
         if (route === 'GetDeviceListKey') {
             return {
@@ -205,6 +206,31 @@ test('falls back smoothly from 404 GetViDoorAttendanceKey to native GetDeviceLis
         major: '5',
         minor: '1',
     });
+    expect(httpsend.getData).not.toHaveBeenCalledWith('GetViDoorAttendanceKey', expect.anything(), expect.anything());
+});
+
+test('still falls back smoothly from 404 GetViDoorAttendanceKey when enableViDoorAttendanceEndpoint is explicitly enabled', async () => {
+    window.__RUNTIME_ENDPOINTS__ = { enableViDoorAttendanceEndpoint: true };
+    httpsend.getData.mockImplementation(async (route) => {
+        if (route === 'GetViDoorAttendanceKey') {
+            const err = new Error('Not Found');
+            err.status = 404;
+            throw err;
+        }
+        if (route === 'GetDeviceListKey') {
+            return {
+                code: 100,
+                data: [
+                    { id: '43', DeviceName: 'Rear Door', ProtocolCode: '14001', DeviceIP: '10.164.97.234', DeviceStatus: '1', status: '1' },
+                ],
+            };
+        }
+        return { code: 100, data: [] };
+    });
+
+    const devRes = await readAttendance('devices', {}, 'test-token');
+    expect(devRes.devices).toHaveLength(1);
+    expect(httpsend.getData).toHaveBeenCalledWith('GetViDoorAttendanceKey', expect.anything(), expect.anything());
 });
 
 test('prefers Hikvision EventPersonName snapshot even when device user directory is empty and respects empty snapshots', async () => {

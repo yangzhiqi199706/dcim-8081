@@ -6,6 +6,7 @@ export const arePreviewElementPropsEqual = (previous, next) => (
     && previous.wheight === next.wheight
     && previous.wwidth === next.wwidth
     && previous.wscale === next.wscale
+    && (previous.wscaley || previous.wscale) === (next.wscaley || next.wscale)
     && previous.isSwiper === next.isSwiper
     && previous.useSlaveId === next.useSlaveId
     && previous.onSwitchPage === next.onSwitchPage

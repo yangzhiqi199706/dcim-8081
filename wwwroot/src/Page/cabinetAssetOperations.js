@@ -14,6 +14,20 @@ export const operationRows = response => {
     if (value && Array.isArray(value.info)) return value.info;
     return fail('loadFailed');
 };
+export const readAllOperationRows = async (request, route, payload = { ComboBox: 'all' }, maxPageLimit = 50) => {
+    const first = await request(route, payload);
+    const rows = [...operationRows(first)];
+    const meta = first && first.data && first.data.page;
+    const totalPages = meta ? Number(meta.p_n) : 1;
+    if (Number.isInteger(totalPages) && totalPages > 1) {
+        const limit = Math.min(totalPages, maxPageLimit);
+        for (let pageNo = 2; pageNo <= limit; pageNo += 1) {
+            const next = await request(route, { ...payload, pageNo });
+            rows.push(...operationRows(next));
+        }
+    }
+    return rows;
+};
 export const loadCabinetOperationContext = async (cabinet, asset, request = cabinetAssetRequest) => {
     const cabinetIdValue = cabinetId(cabinet), assetId = cabinetId(asset);
     if (!cabinetIdValue || !assetId) return fail('invalidRequest');
@@ -33,17 +47,19 @@ export const loadCabinetOperationContext = async (cabinet, asset, request = cabi
             StoreLocationName: cabinetText(old && old.StoreLocationName), PersonName: cabinetText(old && old.PersonName) } };
 };
 export const loadOperationChoices = async (action, request = cabinetAssetRequest) => {
-    const [departments, stores] = await Promise.all([request('GetDeptListKey', { ComboBox: 'all' }),
-        action === 'offrack' ? request('GetStoreLocationListKey', { ComboBox: 'all' }) : Promise.resolve({code:100,data:[]})]);
-    return { departments: operationRows(departments), stores: operationRows(stores) };
+    const [departments, stores] = await Promise.all([
+        readAllOperationRows(request, 'GetDeptListKey', { ComboBox: 'all' }),
+        action === 'offrack' ? readAllOperationRows(request, 'GetStoreLocationListKey', { ComboBox: 'all' }) : Promise.resolve([]),
+    ]);
+    return { departments, stores };
 };
 export const loadOperationPeople = async (department, request = cabinetAssetRequest) => {
     if (!cabinetId(department)) return [];
-    return operationRows(await request('GetEmpListKey', { ComboBox: 'all', DeptId: cabinetId(department) }));
+    return readAllOperationRows(request, 'GetEmpListKey', { ComboBox: 'all', DeptId: cabinetId(department) });
 };
 const requireChoice = async (route, id, payload, read) => {
     if (!cabinetId(id)) return fail('operationRequired');
-    const rows = operationRows(await read(route, { ComboBox: 'all', ...payload }));
+    const rows = await readAllOperationRows(read, route, { ComboBox: 'all', ...payload });
     if (!rows.some(row => cabinetId(row.id) === id)) return fail('operationChanged');
 };
 const requiredText = (input, limit) => {
@@ -76,19 +92,28 @@ export const runCabinetMutation = async (context, task) => {
     busy.add(key);
     try { return await task(session); } finally { busy.delete(key); }
 };
-export const commitCabinetMutation = async (context, route, payload, session, write) => {
+export const commitCabinetMutation = async (context, route, payload, session, write, verify) => {
     if (!['CreateRepairPlanKey', 'SubmitReturnAssetKey', 'FinishRepairPlanKey', 'ReturnFacilityRepairKey', 'CreateGroundingAssetsKey','ChangeAssetsLocationKey'].includes(route)) return fail('invalidRequest');
     if (cabinetSession() !== session) return fail('authRequired');
     const transport = write || ((path, body) => httpsend.getData(path, { ...body, token: session }, { timeout: 20000, silentErrors: true }));
+    const markUncertain = () => {
+        uncertain.add(JSON.stringify([session, context.assetId]));
+        invalidateCabinetSnapshot(context.cabinetId);
+        return fail('operationUncertain');
+    };
     let response;
     try { response = await transport(route, payload); }
     catch (error) {
         if (error && [401, 403].includes(error.status)) return fail('authRequired');
-        uncertain.add(JSON.stringify([session, context.assetId]));
-        invalidateCabinetSnapshot(context.cabinetId);
-        return fail('operationUncertain');
+        return markUncertain();
     }
     dataOf(response);
+    if (verify) {
+        let verified;
+        try { verified = await verify(); }
+        catch (error) { return markUncertain(); }
+        if (!verified || cabinetSession() !== session) return markUncertain();
+    }
     invalidateCabinetSnapshot(context.cabinetId);
     return true;
 };

@@ -1,8 +1,13 @@
 import {cabinetId,cabinetText} from './cabinetAssets';
 import {cabinetAssetRequest,loadCabinetSnapshot} from './cabinetAssetsApi';
-import {operationRows,runCabinetMutation,commitCabinetMutation} from './cabinetAssetOperations';
+import {operationRows,readAllOperationRows,runCabinetMutation,commitCabinetMutation} from './cabinetAssetOperations';
 const fail=key=>{throw new Error('cabinetAssets.'+key);};
-const heightOf=value=>/^\d+$/.test(cabinetText(value))&&Number(value)>0&&Number(value)<=1000?Number(value):null;
+const heightOf=value=>{
+    const match=/^0*(\d+)(?:\s*u)?$/i.exec(cabinetText(value));
+    if(!match)return null;
+    const num=Number(match[1]);
+    return Number.isInteger(num)&&num>0&&num<=1000?num:null;
+};
 export const recommendCabinetPositions=(summary,height)=>{
     const size=heightOf(height);
     if(!summary||!summary.valid||!size||size>summary.total)return [];
@@ -43,13 +48,30 @@ export const loadRackContext=async(cabinet,candidate,query,start,request=cabinet
     if(!position)return fail('rackPositionChanged');
     return {...fresh,cabinetId:String(cabinet),query:listing.query,scope:listing.scope,start:position.start,end:position.end};
 };
+
+export const verifyCabinetRacking = async (context, read = cabinetAssetRequest) => {
+    const [snapshot, response] = await Promise.all([
+        loadCabinetSnapshot(context.cabinetId, read),
+        read('GetAssetsStoreDetailKey', { id: context.assetId }),
+    ]);
+    const raw = response && Number(response.code) === 100 && response.data;
+    if (!raw || cabinetId(raw.id) !== context.assetId || raw.AssetStatus !== 'F' || !snapshot.summary.valid) return false;
+    const assigned = snapshot.summary.slots.filter(slot => slot.assetId === context.assetId);
+    return assigned.length === context.height && assigned.every(slot =>
+        slot.status === 'installed' && slot.position >= context.start && slot.position <= context.end);
+};
+
 export const submitCabinetRacking=(context,fields,dependencies={})=>runCabinetMutation(context,async session=>{
     const read=dependencies.read||cabinetAssetRequest;
     if(!cabinetId(fields.DeptId)||!cabinetId(fields.EmpId))return fail('operationRequired');
     const fresh=await loadRackContext(context.cabinetId,context,context.query,context.start,read);
     if(fresh.number!==context.number||fresh.name!==context.name||JSON.stringify(fresh.scope)!==JSON.stringify(context.scope))return fail('rackAssetChanged');
-    const [departments,people]=await Promise.all([read('GetDeptListKey',{ComboBox:'all'}),read('GetEmpListKey',{ComboBox:'all',DeptId:fields.DeptId})]);
-    if(!operationRows(departments).some(row=>cabinetId(row.id)===fields.DeptId)||!operationRows(people).some(row=>cabinetId(row.id)===fields.EmpId))return fail('operationChanged');
+    const [departments,people]=await Promise.all([
+        readAllOperationRows(read,'GetDeptListKey',{ComboBox:'all'}),
+        readAllOperationRows(read,'GetEmpListKey',{ComboBox:'all',DeptId:fields.DeptId}),
+    ]);
+    if(!departments.some(row=>cabinetId(row.id)===fields.DeptId)||!people.some(row=>cabinetId(row.id)===fields.EmpId))return fail('operationChanged');
     return commitCabinetMutation(context,'CreateGroundingAssetsKey',{AssetsId:fresh.assetId,PutoutId:fresh.putoutId,CabinetId:fresh.cabinetId,
-        ULocation:fresh.start,UHigh:fresh.height,EmpId:fields.EmpId,AssetsNumber:fresh.number,AssetsDescribe:fresh.name},session,dependencies.write);
+        ULocation:fresh.start,UHigh:fresh.height,EmpId:fields.EmpId,AssetsNumber:fresh.number,AssetsDescribe:fresh.name},session,dependencies.write,
+        dependencies.verifyResult ? () => verifyCabinetRacking(fresh, read) : undefined);
 });

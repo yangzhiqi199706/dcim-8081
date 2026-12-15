@@ -33,6 +33,23 @@ test('a conflicting position or stale cabinet prevents final submission',async()
     await act(async()=>root.render(<CabinetRackingDialog cabinetId="7" enabled={false} onClose={()=>{}} onSuccess={done}/>));
     expect(button('operationReview').disabled).toBe(true);expect(submitCabinetRacking).not.toHaveBeenCalled();
 });
+test('handoff from stock checks the verified asset and outbound IDs together', async () => {
+    const listing = await loadRackCandidates();
+    const unrelated = { ...candidate, assetId: '99', putoutId: '62', name: 'Other server' };
+    jest.clearAllMocks();
+    loadRackCandidates.mockResolvedValue({ ...listing, rows: [unrelated, candidate], page: 2, pages: 2 });
+    await act(async () => root.render(<CabinetRackingDialog cabinetId="7" preferredAssetId="21" preferredPutoutId="61"
+        preferredSearch="N21" preferredPage={2} enabled onClose={() => {}} onSuccess={done} />));
+    expect(loadRackCandidates).toHaveBeenCalledWith('7', 'N21', 2);
+    expect(host.querySelector('[data-rack-candidate="61"]').getAttribute('aria-pressed')).toBe('true');
+    expect(host.querySelector('[data-rack-candidate="62"]')).toBeNull();
+    expect(submitCabinetRacking).not.toHaveBeenCalled();
+
+    loadRackCandidates.mockResolvedValue({ ...listing, rows: [{ ...candidate, putoutId: '63' }] });
+    await act(async () => Simulate.click(button('refresh')));
+    expect(button('operationReview').disabled).toBe(true);
+    expect(host.textContent).toContain(t('cabinetAssets.rackTargetUnavailable'));
+});
 test('identifies a pending asset in the confirmation even when the site has no asset name or number', async () => {
     const unnamed = {...candidate, name: '', number: '', model: '5552'};
     const listing = await loadRackCandidates();
@@ -52,4 +69,42 @@ test('identifies a pending asset in the confirmation even when the site has no a
     expect(review.textContent).toContain('5552');
     expect(review.textContent).toContain('1–2 U');
     expect(submitCabinetRacking).not.toHaveBeenCalled();
+});
+test('inherits preferred department and person from wizard handoff and offers direct shortcut when pending list is empty', async () => {
+    const openIntake = jest.fn();
+    await act(async () => root.render(
+        <CabinetRackingDialog
+            cabinetId="7"
+            preferredAssetId="21"
+            preferredPutoutId="61"
+            preferredDepartment="4"
+            preferredPerson="6"
+            enabled
+            onClose={() => {}}
+            onSuccess={done}
+        />
+    ));
+    expect(host.querySelector(`[aria-label="${t('cabinetAssets.operationDepartment')}"]`).value).toBe('4');
+    expect(host.querySelector(`[aria-label="${t('cabinetAssets.operationPerson')}"]`).value).toBe('6');
+
+    loadRackCandidates.mockResolvedValueOnce({
+        rows: [],
+        snapshot: { summary: { valid: true, total: 4, slots: [] } },
+        query: { search: '', pageNo: 1 },
+        page: 1,
+        pages: 1,
+        total: 0,
+    });
+    await act(async () => root.render(
+        <CabinetRackingDialog
+            key="empty-mode"
+            cabinetId="7"
+            onOpenIntake={openIntake}
+            enabled
+            onClose={() => {}}
+            onSuccess={done}
+        />
+    ));
+    await act(async () => Simulate.click(button('intakeOpenFromRack')));
+    expect(openIntake).toHaveBeenCalledTimes(1);
 });

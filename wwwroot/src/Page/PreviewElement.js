@@ -37,6 +37,7 @@ import PreviewImage from "./PreviewImage";
 import axios from 'axios';
 import { buildMainApiUrl } from '../config/endpoints';
 import PreviewGif from "./PreviewGif.js";
+import { isFrameActive, subscribeFrameActivity } from './frameActivity';
 import { arePreviewElementPropsEqual } from './previewElementMemo';
 import {
     PAGE_MODAL_CLOSE_MESSAGE,
@@ -50,7 +51,8 @@ import {
     resolveWeblinkTarget,
 } from './pageNavigation';
 
-const PreviewElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, wheight, wwidth, wscale, onhandleResize, onSwitchPage, onOpenPageModal, onOpenCarousel, onNavigateBack, isSwiper, useSlaveId }) => {
+const PreviewElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, wheight, wwidth, wscale, wscaley, onhandleResize, onSwitchPage, onOpenPageModal, onOpenCarousel, onNavigateBack, isSwiper, useSlaveId }) => {
+    const effectiveScaleY = Number(wscaley) > 0 ? wscaley : wscale;
     // console.log(shapeProps);
     const clickEvnt = shapeProps.clickEvnt || (shapeProps.moduleJson && shapeProps.moduleJson.clickEvnt) || [];
     const clickEventFirst = clickEvnt.length > 0 ? clickEvnt[0] : null;
@@ -289,8 +291,20 @@ const PreviewElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = fal
         };
         tick();
 
-        const timerId = setInterval(tick, 1000);
-        return () => clearInterval(timerId);
+        const timerId = setInterval(() => {
+            if (isFrameActive()) {
+                tick();
+            }
+        }, 1000);
+        const unsubscribeActivity = subscribeFrameActivity((active) => {
+            if (active) {
+                tick();
+            }
+        });
+        return () => {
+            clearInterval(timerId);
+            unsubscribeActivity();
+        };
     }, [shapeProps, isFirefox, aboveHtmlOverlay]);
 
     const isGifPath = (src) => typeof src === 'string' && src.toLowerCase().includes('.gif');
@@ -1189,7 +1203,7 @@ const PreviewElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = fal
                             title="Myiframe"
                             src={sanitizeNavigationUrl(clickEventFirst['link'])}
                             width={((wwidth / wscale)) + 'px'}
-                            height={((wheight / wscale) - 5) + 'px'}
+                            height={((wheight / effectiveScaleY) - 5) + 'px'}
                             frameBorder="0"
                             allowFullScreen
                         ></iframe>}
@@ -1197,7 +1211,7 @@ const PreviewElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = fal
                             title="Myiframe"
                             src={dealweblink}
                             width={((wwidth / wscale)) + 'px'}
-                            height={((wheight / wscale) - 5) + 'px'}
+                            height={((wheight / effectiveScaleY) - 5) + 'px'}
                             frameBorder="0"
                             allowFullScreen
                         ></iframe>}

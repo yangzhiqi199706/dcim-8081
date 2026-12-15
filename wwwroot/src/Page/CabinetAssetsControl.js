@@ -9,9 +9,11 @@ import './CabinetAssets.css';
 import CabinetAssetOperationDialog from './CabinetAssetOperationDialog';
 import CabinetAssetWorkflowDialog from './CabinetAssetWorkflowDialog';
 import CabinetRackingDialog from './CabinetRackingDialog';
+import CabinetAssetIntakeDialog, { getLastIntakeOwner } from './CabinetAssetIntakeDialog';
 import CabinetMoveDialog from './CabinetMoveDialog';
 import CabinetSpacePlanner from './CabinetSpacePlanner';
 import {assetWorkflowStatus,filterWorkflowAssets,loadPendingRepair} from './cabinetAssetWorkflow';
+import { isFrameActive, subscribeFrameActivity } from './frameActivity';
 
 const text = key => t('cabinetAssets.' + key);
 const display = value => value === null || value === undefined || value === '' ? '\u2014' : value;
@@ -26,11 +28,10 @@ export default function CabinetAssetsControl({ config: input, width = 220, heigh
     const [reload, setReload] = useState(0), [open, setOpen] = useState(false), [now, setNow] = useState(Date.now());
     const lastReload = useRef(reload);
     const full = open || Boolean(onCloseDetails);
-    const [visible, setVisible] = useState(!document.hidden);
+    const [visible, setVisible] = useState(() => isFrameActive());
     useEffect(() => {
-        const update = () => setVisible(!document.hidden);
-        document.addEventListener('visibilitychange', update);
-        return () => document.removeEventListener('visibilitychange', update);
+        setVisible(isFrameActive());
+        return subscribeFrameActivity((active) => setVisible(active));
     }, []);
     useEffect(() => { setOpen(false); }, [key, designMode]);
     useEffect(() => {
@@ -71,10 +72,11 @@ export default function CabinetAssetsControl({ config: input, width = 220, heigh
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [key, config.refreshSeconds, reload, designMode, visible, full]);
     useEffect(() => {
-        if (designMode) return undefined;
+        if (designMode || !visible) return undefined;
+        setNow(Date.now());
         const timer = setInterval(() => setNow(Date.now()), 5000);
         return () => clearInterval(timer);
-    }, [designMode]);
+    }, [designMode, visible]);
     const current = state.key === key ? state : { data: null, error: '', loading: Boolean(config.cabinetId) };
     const data = current.data;
     const stale = data && now - data.checkedAt > Math.max(120000, config.refreshSeconds * 2000);
@@ -125,6 +127,7 @@ function CabinetAssetsDialog({ name, config, data, enabled, error, loading, onRe
     const [operation, setOperation] = useState(null), [operationMessage, setOperationMessage] = useState('');
     const [statusFilter,setStatusFilter]=useState('all'),[records,setRecords]=useState(null);
     const [rack,setRack]=useState(null);
+    const [intake, setIntake] = useState(null);
     const [moving,setMoving]=useState(null);
     const [location,setLocation]=useState(null);
     const uNodes=useRef(new Map());
@@ -220,6 +223,7 @@ function CabinetAssetsDialog({ name, config, data, enabled, error, loading, onRe
                 <select aria-label={text('sort')} value={sort} onChange={event => setSort(event.target.value)}>{['u', 'name', 'number'].map(key => <option key={key} value={key}>{text('sort_' + key)}</option>)}</select>
                 <button type="button" onClick={onRefresh} disabled={loading}>{text(loading ? 'loading' : 'refresh')}</button>
                 <button type="button" onClick={exportRows} disabled={!enabled || !assets.length}>{text('export')}</button>
+                {!readOnly && <button type="button" disabled={!enabled || loading} onClick={() => { setOperationMessage(''); setIntake({}); }}>{text('intakeAction')}</button>}
                 {!readOnly && <button type="button" disabled={!enabled||loading||!summary.valid} onClick={()=>setRack({})}>{text('rackAction')}</button>}
             </div>
             <CabinetSpacePlanner resetKey={layoutKey} summary={summary} enabled={canLocate}
@@ -266,7 +270,24 @@ function CabinetAssetsDialog({ name, config, data, enabled, error, loading, onRe
                 onSuccess={() => { setOperation(null);setSelected('');setOperationMessage(text('operationSucceeded')); }} />}
             {records && <CabinetAssetWorkflowDialog cabinetId={cabinetId} asset={records.asset} allowedIds={JSON.parse(assetKey)} initialKind={records.kind}
                 enabled={enabled && !loading && Boolean(summary && summary.valid)} backgroundColor={backgroundColor} onClose={()=>setRecords(null)} onChanged={()=>setSelected('')}/>}
-            {rack&&<CabinetRackingDialog cabinetId={cabinetId} preferredStart={rack.preferredStart} enabled={enabled&&!loading&&Boolean(summary&&summary.valid)} backgroundColor={backgroundColor}
+            {intake && <CabinetAssetIntakeDialog cabinetId={cabinetId} cabinet={data && data.cabinet} cabinetName={name}
+                summary={summary} preferredStart={intake.preferredStart}
+                enabled={enabled && !loading} backgroundColor={backgroundColor} onClose={() => setIntake(null)}
+                onSuccess={() => { setIntake(null); setOperationMessage(text('operationSucceeded')); }}
+                onRack={selection => {
+                    const savedOwner = getLastIntakeOwner();
+                    setIntake(null);
+                    setRack({
+                        ...(intake.preferredStart ? { preferredStart: intake.preferredStart } : {}),
+                        ...(savedOwner ? { preferredDepartment: savedOwner.DeptId, preferredPerson: savedOwner.EmpId } : {}),
+                        ...(selection || {}),
+                    });
+                }} />}
+            {rack&&<CabinetRackingDialog cabinetId={cabinetId} preferredStart={rack.preferredStart} preferredAssetId={rack.preferredAssetId}
+                preferredPutoutId={rack.preferredPutoutId} preferredSearch={rack.preferredSearch} preferredPage={rack.preferredPage}
+                preferredDepartment={rack.preferredDepartment} preferredPerson={rack.preferredPerson}
+                onOpenIntake={readOnly ? undefined : () => { const start = rack.preferredStart; setRack(null); setIntake({ preferredStart: start }); }}
+                enabled={enabled&&!loading&&Boolean(summary&&summary.valid)} backgroundColor={backgroundColor}
                 onClose={()=>setRack(null)} onSuccess={()=>{setRack(null);setOperationMessage(text('operationSucceeded'));}}/>}
             {moving&&<CabinetMoveDialog cabinetId={cabinetId} asset={moving} enabled={enabled&&!loading&&Boolean(summary&&summary.valid)} backgroundColor={backgroundColor} onClose={()=>setMoving(null)}
                 onSuccess={()=>{setMoving(null);setSelected('');setOperationMessage(text('operationSucceeded'));}}/>}

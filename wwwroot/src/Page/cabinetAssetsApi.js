@@ -1,5 +1,6 @@
 import httpsend from '../Assets/httpsend';
 import { cabinetId, normalizeCabinetCatalog, summarizeCabinetSlots } from './cabinetAssets';
+import { isFrameActive } from './frameActivity';
 
 const routes = ['GetCabinetListKey', 'GetCabinetDetailKey', 'GetCabinetUKey', 'GetAssetVisualizationKey', 'GetAssetsAllDetailKey',
     'GetAssetsStoreDetailKey', 'GetGroundingAssetsListKey', 'GetAssetsLocationKey', 'GetDeptListKey', 'GetEmpListKey', 'GetStoreLocationListKey',
@@ -34,7 +35,7 @@ export const cabinetAssetRequest = async (route, payload) => {
     const schedule = reportRoutes.has(route) ? scheduleReport : scheduleRead;
     return schedule(async () => {
     if (cabinetSession() !== token) throw new Error('cabinetAssets.authRequired');
-    if (typeof document !== 'undefined' && document.hidden) throw new Error('cabinetAssets.paused');
+    if (!isFrameActive()) throw new Error('cabinetAssets.paused');
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     let timer;
     try {

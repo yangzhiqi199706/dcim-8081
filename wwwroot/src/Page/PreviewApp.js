@@ -12,7 +12,12 @@ import {
     CAROUSEL_KEY_MESSAGE_TYPE,
     parseDisplayActiveMessage,
 } from './pageCarousel';
+import {
+    setDisplayFrameActive,
+    setLocalOverlayPaused,
+} from './frameActivity';
 import { findFirstHtmlOverlayIndex } from './layerOrder';
+import { computePreviewStageDimensions, normalizeStageSize } from './previewViewport';
 import PreviewDeal from './PreviewDeal';
 import SvgBackground from './SvgBackground';
 import setChart from './SetChart';
@@ -79,14 +84,6 @@ const disposeChartsInContainer = (container) => {
     });
 };
 
-const normalizeStageSize = (value, fallback) => {
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed) || parsed <= 0) {
-        return fallback;
-    }
-    return Math.round(parsed);
-};
-
 function PreviewApp() {
     const stageRef = useRef();
     const containerRef = useRef();
@@ -132,6 +129,10 @@ function PreviewApp() {
 
     useEffect(() => {
         carouselOverlayRef.current = carouselOverlay;
+        setLocalOverlayPaused(Boolean(carouselOverlay));
+        return () => {
+            if (carouselOverlay) setLocalOverlayPaused(false);
+        };
     }, [carouselOverlay]);
 
     useEffect(() => {
@@ -241,6 +242,7 @@ function PreviewApp() {
             if (activeState !== null && (event.origin === window.location.origin || event.source === window.parent)) {
                 const wasActive = displayActiveRef.current;
                 displayActiveRef.current = activeState;
+                setDisplayFrameActive(activeState);
                 if (!wasActive && activeState && typeof wakeUpRefreshRef.current === 'function') {
                     wakeUpRefreshRef.current();
                 }
@@ -314,27 +316,27 @@ function PreviewApp() {
     }, [pageModal]);
 
     const handleResize = (stageWidth, stageHeight) => {
-        const normalizedWidth = normalizeStageSize(stageWidth, 1920);
-        const normalizedHeight = normalizeStageSize(stageHeight, 1080);
-        // let sceneWidth = containerRef.current.clientWidth;
-        // let scale = sceneWidth / stageWidth;
-        let sceneWidth = window.innerWidth;//1730
-        // alert(sceneWidth);
-        // let sceneHeight = window.innerHeight;//829
-        // let scaley = sceneHeight / stageHeight;
-        let scalex = sceneWidth / normalizedWidth;
-        console.log(new Date() + t('auto.k0334'))
-        // console.log(stageWidth)
-        // console.log(stageHeight)
-        // console.log(scalex)
-        // console.log(stageWidth * scalex)
-        // console.log(stageHeight * scalex)
-        setStageDimensions({
-            width: normalizedWidth * scalex,
-            height: normalizedHeight * scalex,
-            scalex: scalex,
-            scaley: scalex,
-        });
+        const nextDims = computePreviewStageDimensions(
+            stageWidth,
+            stageHeight,
+            window.innerWidth,
+            window.innerHeight
+        );
+        console.log(new Date() + t('auto.k0334'));
+        setStageDimensions(nextDims);
+        if (
+            typeof window !== 'undefined'
+            && typeof window.scrollTo === 'function'
+            && window.innerHeight > 0
+            && nextDims.height <= window.innerHeight + 1
+            && window.scrollY > 0
+        ) {
+            try {
+                window.scrollTo(0, 0);
+            } catch (error) {
+                // Ignore scrollTo errors in non-browser environments.
+            }
+        }
     };
     // Comment translated to English.
     const handlepredata = (previewjson) => {
@@ -422,7 +424,7 @@ function PreviewApp() {
     useEffect(() => {
         let isDisposed = false;
         const intervalTimers = [];
-        const timeoutTimers = [];
+        const timeoutTimers = new Set();
         let previewChartTimer = null;
         let pendingPreviewChartIds = [];
         const registerInterval = (callback, delay) => {
@@ -436,18 +438,19 @@ function PreviewApp() {
         };
         const registerTimeout = (callback, delay) => {
             const id = setTimeout(() => {
+                timeoutTimers.delete(id);
                 if (!isDisposed) {
                     callback();
                 }
             }, delay);
-            timeoutTimers.push(id);
+            timeoutTimers.add(id);
             return id;
         };
         const clearAllTimers = () => {
             intervalTimers.forEach((id) => clearInterval(id));
             timeoutTimers.forEach((id) => clearTimeout(id));
             intervalTimers.length = 0;
-            timeoutTimers.length = 0;
+            timeoutTimers.clear();
         };
 
 
@@ -764,7 +767,10 @@ function PreviewApp() {
             const schedulePreviewChartRender = (changedChartIds) => {
                 if (!changedChartIds.length) return;
                 pendingPreviewChartIds = mergePreviewChartRenderIds(pendingPreviewChartIds, changedChartIds);
-                if (previewChartTimer !== null) clearTimeout(previewChartTimer);
+                if (previewChartTimer !== null) {
+                    clearTimeout(previewChartTimer);
+                    timeoutTimers.delete(previewChartTimer);
+                }
                 previewChartTimer = registerTimeout(() => {
                     previewChartTimer = null;
                     const renderIds = pendingPreviewChartIds;
@@ -995,15 +1001,46 @@ function PreviewApp() {
                 }
             };
             void getPageInfo();
+            let resizeSettleTimer = null;
             const onWindowResize = () => {
                 handleResize(stageWidthRef.current, stageHeightRef.current);
+                if (resizeSettleTimer !== null) {
+                    clearTimeout(resizeSettleTimer);
+                    timeoutTimers.delete(resizeSettleTimer);
+                }
+                resizeSettleTimer = registerTimeout(() => {
+                    resizeSettleTimer = null;
+                    handleResize(stageWidthRef.current, stageHeightRef.current);
+                }, 120);
+            };
+            const onPageHide = () => {
+                isDisposed = true;
+                if (previewChartTimer !== null) {
+                    clearTimeout(previewChartTimer);
+                    timeoutTimers.delete(previewChartTimer);
+                    previewChartTimer = null;
+                }
+                pendingPreviewChartIds = [];
+                clearAllTimers();
+                disposeChartsInContainer(containerRef.current);
             };
             window.addEventListener('resize', onWindowResize);
+            window.addEventListener('pagehide', onPageHide);
+            if (typeof document !== 'undefined') {
+                document.addEventListener('fullscreenchange', onWindowResize);
+            }
 
         return () => {
             isDisposed = true;
             window.removeEventListener('resize', onWindowResize);
-            if (previewChartTimer !== null) clearTimeout(previewChartTimer);
+            window.removeEventListener('pagehide', onPageHide);
+            if (typeof document !== 'undefined') {
+                document.removeEventListener('fullscreenchange', onWindowResize);
+            }
+            if (previewChartTimer !== null) {
+                clearTimeout(previewChartTimer);
+                timeoutTimers.delete(previewChartTimer);
+            }
             pendingPreviewChartIds = [];
             clearAllTimers();
             disposeChartsInContainer(containerRef.current);
@@ -1045,6 +1082,7 @@ function PreviewApp() {
                                 wheight={stageDimensions.height}
                                 wwidth={stageDimensions.width}
                                 wscale={stageDimensions.scalex}
+                                wscaley={stageDimensions.scaley}
                                 onhandleResize={(type) => {
                                     if (type === 'full') {
                                         handleResize(stageWidthRef.current, stageHeightRef.current);
@@ -1068,6 +1106,7 @@ function PreviewApp() {
                                 wheight={stageDimensions.height}
                                 wwidth={stageDimensions.width}
                                 wscale={stageDimensions.scalex}
+                                wscaley={stageDimensions.scaley}
                                 onhandleResize={() => {}}
                                 onSwitchPage={handleSwitchPage}
                                 onOpenPageModal={handleOpenPageModal}

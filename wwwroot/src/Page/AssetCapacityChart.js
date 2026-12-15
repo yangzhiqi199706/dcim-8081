@@ -8,6 +8,7 @@ import { readAssetChartData } from './assetCapacityChartsApi';
 import { chartRowLabel, chartText, isCabinetChart, makeAssetCapacityOption, sampleChartRows, chartCsv } from './assetCapacityChartOptions';
 import { downloadCsv, exportFilename } from './dataDetailsExport';
 import AssetCapacityDrilldown from './AssetCapacityDrilldown';
+import { isFrameActive, subscribeFrameActivity } from './frameActivity';
 import './AssetCapacityChart.css';
 
 export const chartErrorKey = error => error && error.message === 'cabinetAssets.authRequired' ? 'authRequired' : 'loadFailed';
@@ -57,7 +58,7 @@ export default function AssetCapacityChart({ kind, config: input, width, height,
     const [exportFailed, setExportFailed] = useState(false);
     const [reload, setReload] = useState(0);
     const refreshed = useRef(0);
-    const [visible, setVisible] = useState(() => !document.hidden);
+    const [visible, setVisible] = useState(() => isFrameActive());
     const [session, setSession] = useState(cabinetSession);
     const cabinetChart = isCabinetChart(kind);
     const scoped = !cabinetChart || config.cabinetIds.length > 0 || Boolean(config.serverId && config.areaId);
@@ -71,16 +72,21 @@ export default function AssetCapacityChart({ kind, config: input, width, height,
     useEffect(() => {
         if (designMode) return undefined;
         const visibilityChanged = () => {
-            setVisible(!document.hidden);
+            setVisible(isFrameActive());
             setSession(cabinetSession());
         };
+        const unsubscribeActivity = subscribeFrameActivity((active) => {
+            setVisible(active);
+            if (active) setSession(cabinetSession());
+        });
         window.addEventListener('storage', visibilityChanged);
         window.addEventListener('focus', visibilityChanged);
-        document.addEventListener('visibilitychange', visibilityChanged);
-        const watcher = setInterval(() => setSession(cabinetSession()), 1000);
+        const watcher = setInterval(() => {
+            if (isFrameActive()) setSession(cabinetSession());
+        }, 1000);
         return () => {
             clearInterval(watcher);
-            document.removeEventListener('visibilitychange', visibilityChanged);
+            unsubscribeActivity();
             window.removeEventListener('storage', visibilityChanged);
             window.removeEventListener('focus', visibilityChanged);
         };

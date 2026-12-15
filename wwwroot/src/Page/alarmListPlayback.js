@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { normalizeAlarmDetails } from './alarmDetails';
+import { isFrameActive, subscribeFrameActivity } from './frameActivity';
 
 export const normalizeAlarmListPlayback = value => {
     const settings = value && typeof value === 'object' ? value : {};
@@ -26,13 +27,12 @@ export function useAlarmListPlayback(rows, value, scopeKey, detailsOpen) {
     const settings = normalizeAlarmListPlayback(value);
     const viewportRef = useRef(null), pointerFocus = useRef(false);
     const [hovered, setHovered] = useState(false), [focused, setFocused] = useState(false);
-    const [hidden, setHidden] = useState(() => document.hidden);
+    const [hidden, setHidden] = useState(() => !isFrameActive());
     const [snapshot, setSnapshot] = useState(() => ({ scopeKey, rows }));
     const paused = settings.enabled && ((hovered && settings.pauseOnHover) || focused || hidden || detailsOpen);
     useEffect(() => {
-        const update = () => setHidden(document.hidden);
-        document.addEventListener('visibilitychange', update);
-        return () => document.removeEventListener('visibilitychange', update);
+        setHidden(!isFrameActive());
+        return subscribeFrameActivity((active) => setHidden(!active));
     }, []);
     useLayoutEffect(() => {
         // Retain row values as well as order while new data arrives during a pause.

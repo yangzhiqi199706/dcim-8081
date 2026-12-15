@@ -4,6 +4,7 @@ import { readGlobalDataSource } from '../Assets/globalDataSource';
 import { createRegulatorConfig, normalizeRegulatorConfig, getRegulatorTarget } from './setpointRegulator';
 import { loadRegulatorSnapshot, isRegulatorReadingValid, submitRegulatorCommand } from './regulatorApi';
 import { hasCommandPassword, verifyCommandPassword } from './commandPassword';
+import { isFrameActive, subscribeFrameActivity } from './frameActivity';
 import './RegulatorControl.css';
 
 const readWithDeadline = config => new Promise((resolve, reject) => {
@@ -31,6 +32,13 @@ export default function RegulatorControl({ config: input, kind, width = 300, hei
 
     useEffect(() => {
         let active = true, pollTimer;
+        let unsubscribeResume = null;
+        const clearResume = () => {
+            if (unsubscribeResume) {
+                unsubscribeResume();
+                unsubscribeResume = null;
+            }
+        };
         flow.current = null; waiting.current = null;
         setDialog(null); setBusy(false); setMessage(''); setReading(null); setLoading(!designMode); setPassword('');
         const poll = async () => {
@@ -48,23 +56,47 @@ export default function RegulatorControl({ config: input, kind, width = 300, hei
                     if (active) { setReading(null); setLoading(false); setMessage('regulator.loadFailed'); }
                 }
             } else if (active) setLoading(false);
-            if (active && !designMode) pollTimer = setTimeout(poll, 5000);
+            if (active && !designMode) {
+                pollTimer = setTimeout(() => {
+                    if (!active) return;
+                    if (!isFrameActive()) {
+                        clearResume();
+                        unsubscribeResume = subscribeFrameActivity((frameActive) => {
+                            if (active && frameActive) {
+                                clearResume();
+                                void poll();
+                            }
+                        });
+                        return;
+                    }
+                    void poll();
+                }, 5000);
+            }
         };
         poll();
-        return () => { active = false; clearTimeout(pollTimer); flow.current = null; waiting.current = null; };
+        return () => { active = false; clearTimeout(pollTimer); clearResume(); flow.current = null; waiting.current = null; };
         // The signature includes every value that may change the destination or command.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [signature]);
 
     useEffect(() => {
         if (designMode) return undefined;
-        const timer = setInterval(() => {
+        const tick = () => {
             setClock(Date.now());
             if (waiting.current && Date.now() - waiting.current.sentAt > 60000) {
                 waiting.current = null; flow.current = null; setBusy(false); setMessage('regulator.readbackTimeout');
             }
+        };
+        const timer = setInterval(() => {
+            if (isFrameActive()) tick();
         }, 1000);
-        return () => clearInterval(timer);
+        const unsubscribeActivity = subscribeFrameActivity((active) => {
+            if (active) tick();
+        });
+        return () => {
+            clearInterval(timer);
+            unsubscribeActivity();
+        };
     }, [designMode]);
 
     useEffect(() => {

@@ -15,6 +15,42 @@ export const DISPLAY_ACTIVE_MESSAGE_TYPE = 'display-page-active';
 export const CAROUSEL_ACTIVITY_MESSAGE_TYPE = 'vibuilder-carousel-activity';
 export const CAROUSEL_KEY_MESSAGE_TYPE = 'vibuilder-carousel-key';
 export const CAROUSEL_FULLSCREEN_MESSAGE_TYPE = 'vibuilder-carousel-fullscreen';
+export const CAROUSEL_MAX_SLIDE_LIFETIME_MS = 30 * 60 * 1000;
+
+export const computeCarouselMountedIndices = ({
+    slideCount = 0,
+    activeIndex = 0,
+    prevIndex = -1,
+    keepPrev = false,
+}) => {
+    const count = Math.max(0, Number(slideCount) || 0);
+    const mounted = new Set();
+    if (count === 0) return mounted;
+    const safeActive = ((Number(activeIndex) || 0) % count + count) % count;
+    mounted.add(safeActive);
+    if (count > 1) {
+        mounted.add((safeActive + 1) % count);
+    }
+    if (keepPrev && Number.isInteger(prevIndex) && prevIndex >= 0 && prevIndex < count) {
+        mounted.add(prevIndex);
+    }
+    return mounted;
+};
+
+export const shouldRecycleInactiveSlide = ({
+    index,
+    activeIndex,
+    prevIndex = -1,
+    keepPrev = false,
+    mountedAt = 0,
+    now = Date.now(),
+    maxLifetimeMs = CAROUSEL_MAX_SLIDE_LIFETIME_MS,
+}) => {
+    if (index === activeIndex) return false;
+    if (keepPrev && index === prevIndex) return false;
+    if (!Number.isFinite(mountedAt) || mountedAt <= 0) return false;
+    return (now - mountedAt) >= maxLifetimeMs;
+};
 
 const KNOWN_DISPLAY_ACTIVE_TYPES = new Set([
     'display-page-active',

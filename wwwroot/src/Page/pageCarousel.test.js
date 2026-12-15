@@ -1,11 +1,14 @@
 import {
+    CAROUSEL_MAX_SLIDE_LIFETIME_MS,
     buildCarouselConfigFromLegacyPlay,
+    computeCarouselMountedIndices,
     evaluateCarouselAlarms,
     getRecommendedCarouselSize,
     normalizeCarouselConfig,
     parseDisplayActiveMessage,
     resizeCarouselShape,
     resolveCarouselSlides,
+    shouldRecycleInactiveSlide,
 } from './pageCarousel';
 
 test('normalizes carousel config with clamped defaults and deduplicated pages', () => {
@@ -158,4 +161,72 @@ test('supports compact icon mode, icon shapes, and recommended shape resizing', 
     expect(resized.width).toBe(44);
     expect(resized.height).toBe(44);
     expect(resized.moduleJson.children[0].attrs).toEqual({ width: 44, height: 44 });
+});
+
+test('limits mounted carousel iframes to a sliding window of at most 2 steady-state slides', () => {
+    const asSorted = (opts) => Array.from(computeCarouselMountedIndices(opts)).sort((a, b) => a - b);
+
+    expect(asSorted({ slideCount: 0, activeIndex: 0 })).toEqual([]);
+    expect(asSorted({ slideCount: 1, activeIndex: 0 })).toEqual([0]);
+    expect(asSorted({ slideCount: 2, activeIndex: 0 })).toEqual([0, 1]);
+    expect(asSorted({ slideCount: 2, activeIndex: 1 })).toEqual([0, 1]);
+
+    // With 10 pages, steady-state only keeps active + next mounted (<= 2 iframes).
+    expect(asSorted({ slideCount: 10, activeIndex: 4, prevIndex: 3, keepPrev: false })).toEqual([4, 5]);
+    // During transition animation, prevIndex stays mounted briefly and wraps cleanly at boundaries.
+    expect(asSorted({ slideCount: 10, activeIndex: 0, prevIndex: 9, keepPrev: true })).toEqual([0, 1, 9]);
+    // After transition completes, prevIndex is dropped so its iframe can be released.
+    expect(asSorted({ slideCount: 10, activeIndex: 0, prevIndex: 9, keepPrev: false })).toEqual([0, 1]);
+});
+
+test('recycles long-lived off-screen carousel slides while never recycling the active or transitioning slide', () => {
+    const now = 1000000 + CAROUSEL_MAX_SLIDE_LIFETIME_MS;
+    const oldMountedAt = 1000000;
+    const freshMountedAt = now - 60000;
+
+    expect(shouldRecycleInactiveSlide({
+        index: 1,
+        activeIndex: 0,
+        prevIndex: -1,
+        keepPrev: false,
+        mountedAt: oldMountedAt,
+        now,
+    })).toBe(true);
+
+    expect(shouldRecycleInactiveSlide({
+        index: 1,
+        activeIndex: 0,
+        prevIndex: -1,
+        keepPrev: false,
+        mountedAt: freshMountedAt,
+        now,
+    })).toBe(false);
+
+    // Active slide is never recycled mid-view.
+    expect(shouldRecycleInactiveSlide({
+        index: 0,
+        activeIndex: 0,
+        prevIndex: -1,
+        keepPrev: false,
+        mountedAt: oldMountedAt,
+        now,
+    })).toBe(false);
+
+    // Transitioning previous slide is never recycled mid-fade, but can be recycled once keepPrev is false.
+    expect(shouldRecycleInactiveSlide({
+        index: 1,
+        activeIndex: 0,
+        prevIndex: 1,
+        keepPrev: true,
+        mountedAt: oldMountedAt,
+        now,
+    })).toBe(false);
+    expect(shouldRecycleInactiveSlide({
+        index: 1,
+        activeIndex: 0,
+        prevIndex: 1,
+        keepPrev: false,
+        mountedAt: oldMountedAt,
+        now,
+    })).toBe(true);
 });

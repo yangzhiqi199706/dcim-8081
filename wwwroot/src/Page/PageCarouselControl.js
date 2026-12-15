@@ -5,10 +5,13 @@ import {
     CAROUSEL_ACTIVITY_MESSAGE_TYPE,
     CAROUSEL_FULLSCREEN_MESSAGE_TYPE,
     CAROUSEL_KEY_MESSAGE_TYPE,
+    CAROUSEL_MAX_SLIDE_LIFETIME_MS,
     DISPLAY_ACTIVE_MESSAGE_TYPE,
+    computeCarouselMountedIndices,
     evaluateCarouselAlarms,
     normalizeCarouselConfig,
     resolveCarouselSlides,
+    shouldRecycleInactiveSlide,
 } from './pageCarousel';
 import './PageCarousel.css';
 
@@ -26,19 +29,87 @@ const postFrameActiveState = (iframe, active) => {
     }
 };
 
+const teardownIframeNode = (iframe) => {
+    if (!iframe) return;
+    postFrameActiveState(iframe, false);
+    try {
+        // Force immediate release of the child browsing context, GPU canvas & V8 heap.
+        if (iframe.src !== 'about:blank') {
+            iframe.src = 'about:blank';
+        }
+    } catch (error) {
+        // Ignore cross-origin teardown restrictions.
+    }
+};
+
+const CarouselSlideFrame = React.memo(function CarouselSlideFrame({
+    index,
+    title,
+    url,
+    isActive,
+    registerFrame,
+}) {
+    const frameRef = useRef(null);
+    const activeRef = useRef(isActive);
+    activeRef.current = isActive;
+
+    useEffect(() => {
+        const node = frameRef.current;
+        if (!node) return undefined;
+        registerFrame(index, node);
+        node.dataset.displayActive = activeRef.current ? '1' : '0';
+        postFrameActiveState(node, activeRef.current);
+        return () => {
+            registerFrame(index, null);
+            teardownIframeNode(node);
+        };
+    }, [index, registerFrame]);
+
+    useEffect(() => {
+        const node = frameRef.current;
+        if (!node) return;
+        node.dataset.displayActive = isActive ? '1' : '0';
+        postFrameActiveState(node, isActive);
+    }, [isActive]);
+
+    return (
+        <iframe
+            ref={frameRef}
+            title={title}
+            src={url}
+            className="page-carousel-iframe"
+            allowFullScreen
+            onLoad={() => {
+                const node = frameRef.current;
+                if (!node) return;
+                const activeNow = activeRef.current;
+                node.dataset.displayActive = activeNow ? '1' : '0';
+                postFrameActiveState(node, activeNow);
+            }}
+        />
+    );
+});
+
 export function PageCarouselPlayer({
     config,
     fullscreen = false,
     onClose,
 }) {
     const normalized = useMemo(() => normalizeCarouselConfig(config), [config]);
+    const normalizedRef = useRef(normalized);
+    normalizedRef.current = normalized;
+
     const containerRef = useRef(null);
     const iframeRefs = useRef(new Map());
+    const mountedAtRef = useRef(new Map());
+    const progressFillRef = useRef(null);
+
     const [slides, setSlides] = useState([]);
     const [loading, setLoading] = useState(true);
     const [activeIndex, setActiveIndex] = useState(0);
     const [prevIndex, setPrevIndex] = useState(-1);
-    const [mountedSet, setMountedSet] = useState(() => new Set([0]));
+    const [keepPrev, setKeepPrev] = useState(false);
+    const [slideEpochs, setSlideEpochs] = useState({});
     const [manualPaused, setManualPaused] = useState(() => (!fullscreen && !normalized.autoStart));
     const [hoverPaused, setHoverPaused] = useState(false);
     const [hudVisible, setHudVisible] = useState(true);
@@ -46,7 +117,7 @@ export function PageCarouselPlayer({
     const [isNativeFullscreen, setIsNativeFullscreen] = useState(
         () => Boolean(typeof document !== 'undefined' && document.fullscreenElement)
     );
-    const [elapsedMs, setElapsedMs] = useState(0);
+    const [remainingSec, setRemainingSec] = useState(normalized.intervalSec);
     const [alarmState, setAlarmState] = useState({
         triggered: false,
         count: 0,
@@ -58,7 +129,21 @@ export function PageCarouselPlayer({
 
     const hudTimerRef = useRef(null);
     const hudHoveredRef = useRef(false);
-    const configKey = useMemo(() => JSON.stringify(normalized.pages), [normalized.pages]);
+    const prevCleanupTimerRef = useRef(null);
+    const configKey = useMemo(
+        () => JSON.stringify({ pages: normalized.pages, intervalSec: normalized.intervalSec }),
+        [normalized.pages, normalized.intervalSec]
+    );
+
+    const registerFrame = useCallback((index, node) => {
+        if (node) {
+            iframeRefs.current.set(index, node);
+            mountedAtRef.current.set(index, Date.now());
+        } else {
+            iframeRefs.current.delete(index);
+            mountedAtRef.current.delete(index);
+        }
+    }, []);
 
     // Load page tree once per page-list change (async, non-blocking).
     useEffect(() => {
@@ -69,12 +154,13 @@ export function PageCarouselPlayer({
                 const res = await httpsend.getData('GetDmpageListKey', { ComboBox: '1' }, { silentErrors: true });
                 if (cancelled) return;
                 const tree = res && Array.isArray(res.data) ? res.data : [];
-                const resolved = resolveCarouselSlides(normalized, tree, httpsend.mainURL());
+                const resolved = resolveCarouselSlides(normalizedRef.current, tree, httpsend.mainURL());
                 setSlides(resolved);
                 setActiveIndex(0);
                 setPrevIndex(-1);
-                setMountedSet(new Set(resolved.length > 1 ? [0, 1] : [0]));
-                setElapsedMs(0);
+                setKeepPrev(false);
+                setSlideEpochs({});
+                mountedAtRef.current.clear();
             } catch (error) {
                 if (!cancelled) {
                     setSlides([]);
@@ -85,32 +171,72 @@ export function PageCarouselPlayer({
         };
         void loadPages();
         return () => { cancelled = true; };
-    }, [configKey, normalized]);
+    }, [configKey]);
 
-    // Keep current + next slide mounted (lazy mount on demand to conserve memory).
+    // Sliding window of mounted slides: active + preloaded next (+ briefly prev during transition).
+    const mountedIndices = useMemo(() => computeCarouselMountedIndices({
+        slideCount: slides.length,
+        activeIndex,
+        prevIndex,
+        keepPrev,
+    }), [slides.length, activeIndex, prevIndex, keepPrev]);
+
+    // Unmount previous slide shortly after transition finishes to keep steady-state iframes <= 2.
     useEffect(() => {
-        if (!slides.length) return;
-        const nextIdx = slides.length > 1 ? (activeIndex + 1) % slides.length : activeIndex;
-        setMountedSet((prev) => {
-            if (prev.has(activeIndex) && prev.has(nextIdx)) return prev;
-            const next = new Set(prev);
-            next.add(activeIndex);
-            next.add(nextIdx);
-            return next;
-        });
-    }, [activeIndex, slides.length]);
+        if (prevCleanupTimerRef.current) {
+            clearTimeout(prevCleanupTimerRef.current);
+            prevCleanupTimerRef.current = null;
+        }
+        if (!keepPrev) return undefined;
+        const transitionMs = normalized.effect === 'none' ? 0 : normalized.speedMs;
+        prevCleanupTimerRef.current = setTimeout(() => {
+            prevCleanupTimerRef.current = null;
+            setKeepPrev(false);
+        }, transitionMs + 180);
+        return () => {
+            if (prevCleanupTimerRef.current) {
+                clearTimeout(prevCleanupTimerRef.current);
+                prevCleanupTimerRef.current = null;
+            }
+        };
+    }, [keepPrev, activeIndex, normalized.effect, normalized.speedMs]);
 
-    // Sync display-page-active state to every mounted slide iframe so hidden slides pause polling.
+    // Periodically recycle long-lived inactive iframes (critical for 2-slide 24/7 patrols).
     useEffect(() => {
-        iframeRefs.current.forEach((iframe, index) => {
-            if (!iframe) return;
-            const isActive = index === activeIndex;
-            iframe.dataset.displayActive = isActive ? '1' : '0';
-            postFrameActiveState(iframe, isActive);
-        });
-    }, [activeIndex, slides]);
+        if (slides.length <= 1) return undefined;
+        const recycleAgedInactiveSlides = () => {
+            const now = Date.now();
+            const toRecycle = [];
+            mountedIndices.forEach((index) => {
+                const mountedAt = mountedAtRef.current.get(index) || 0;
+                if (shouldRecycleInactiveSlide({
+                    index,
+                    activeIndex,
+                    prevIndex,
+                    keepPrev,
+                    mountedAt,
+                    now,
+                    maxLifetimeMs: CAROUSEL_MAX_SLIDE_LIFETIME_MS,
+                })) {
+                    toRecycle.push(index);
+                }
+            });
+            if (toRecycle.length > 0) {
+                setSlideEpochs((prev) => {
+                    const next = { ...prev };
+                    toRecycle.forEach((idx) => {
+                        next[idx] = (next[idx] || 0) + 1;
+                    });
+                    return next;
+                });
+            }
+        };
+        recycleAgedInactiveSlides();
+        const timer = setInterval(recycleAgedInactiveSlides, 60000);
+        return () => clearInterval(timer);
+    }, [slides.length, activeIndex, prevIndex, keepPrev, mountedIndices]);
 
-    // Poll active alarms when alarmPause is enabled.
+    // Non-overlapping alarm polling when alarmPause is enabled.
     const alarmPauseCfg = normalized.alarmPause;
     useEffect(() => {
         if (!alarmPauseCfg.enabled) {
@@ -119,11 +245,20 @@ export function PageCarouselPlayer({
         }
         let cancelled = false;
         let timer = null;
+        const scheduleNext = () => {
+            if (cancelled) return;
+            timer = setTimeout(() => {
+                void pollAlarms();
+            }, alarmPauseCfg.pollSec * 1000);
+        };
         const pollAlarms = async () => {
             if (cancelled) return;
-            if (typeof document !== 'undefined' && document.hidden) return;
+            if (typeof document !== 'undefined' && document.hidden) {
+                scheduleNext();
+                return;
+            }
             try {
-                const res = await httpsend.getData('GetAlarmListKey', { type: '1', ComboBox: 'all' }, { silentErrors: true });
+                const res = await httpsend.getData('GetAlarmListKey', { type: '1', ComboBox: 'all' }, { silentErrors: true, timeout: 15000 });
                 if (cancelled) return;
                 const rows = res && Array.isArray(res.data) ? res.data : [];
                 const evaluated = evaluateCarouselAlarms(rows, alarmPauseCfg);
@@ -133,13 +268,14 @@ export function PageCarouselPlayer({
                 }
             } catch (error) {
                 // Keep last known alarm state on transient error.
+            } finally {
+                scheduleNext();
             }
         };
         void pollAlarms();
-        timer = setInterval(pollAlarms, alarmPauseCfg.pollSec * 1000);
         return () => {
             cancelled = true;
-            clearInterval(timer);
+            if (timer) clearTimeout(timer);
         };
     }, [alarmPauseCfg.enabled, alarmPauseCfg.minLevel, alarmPauseCfg.autoResume, alarmPauseCfg.pollSec]);
 
@@ -159,10 +295,10 @@ export function PageCarouselPlayer({
         setActiveIndex((current) => {
             if (current !== wrapped) {
                 setPrevIndex(current);
+                setKeepPrev(true);
             }
             return wrapped;
         });
-        setElapsedMs(0);
     }, [slides.length]);
 
     const goNext = useCallback(() => {
@@ -183,12 +319,18 @@ export function PageCarouselPlayer({
     const durationMs = Math.max(3000, ((activeSlide && activeSlide.durationSec) || normalized.intervalSec) * 1000);
 
     const elapsedMsRef = useRef(0);
+    const remainingSecRef = useRef(Math.ceil(durationMs / 1000));
     useEffect(() => {
         elapsedMsRef.current = 0;
-        setElapsedMs(0);
+        const initialSec = Math.max(0, Math.ceil(durationMs / 1000));
+        remainingSecRef.current = initialSec;
+        setRemainingSec(initialSec);
+        if (progressFillRef.current) {
+            progressFillRef.current.style.width = '0%';
+        }
     }, [activeIndex, durationMs]);
 
-    // Smooth countdown ticker (200ms resolution).
+    // Smooth countdown ticker: updates progress bar via DOM ref directly (zero 5Hz React re-renders).
     useEffect(() => {
         if (isPaused || !slides.length) return undefined;
         let lastTick = Date.now();
@@ -203,12 +345,22 @@ export function PageCarouselPlayer({
             const next = elapsedMsRef.current + delta;
             if (next >= durationMs) {
                 elapsedMsRef.current = 0;
-                setElapsedMs(0);
+                if (progressFillRef.current) {
+                    progressFillRef.current.style.width = '0%';
+                }
                 goNext();
                 return;
             }
             elapsedMsRef.current = next;
-            setElapsedMs(next);
+            if (progressFillRef.current) {
+                const pct = Math.min(100, Math.max(0, (next / durationMs) * 100));
+                progressFillRef.current.style.width = `${pct.toFixed(1)}%`;
+            }
+            const nextSec = Math.max(0, Math.ceil((durationMs - next) / 1000));
+            if (nextSec !== remainingSecRef.current) {
+                remainingSecRef.current = nextSec;
+                setRemainingSec(nextSec);
+            }
         }, 200);
         return () => clearInterval(timer);
     }, [durationMs, goNext, isPaused, slides.length]);
@@ -328,8 +480,6 @@ export function PageCarouselPlayer({
         return () => document.removeEventListener('fullscreenchange', onFsChange);
     }, [revealHud]);
 
-    const remainingSec = Math.max(0, Math.ceil((durationMs - elapsedMs) / 1000));
-    const progressPct = Math.min(100, Math.max(0, (elapsedMs / durationMs) * 100));
     const transitionStyle = normalized.effect === 'none'
         ? undefined
         : { transition: `opacity ${normalized.speedMs}ms ease, transform ${normalized.speedMs}ms ease` };
@@ -364,8 +514,9 @@ export function PageCarouselPlayer({
                 )}
                 {!loading && slides.map((slide, index) => {
                     const isActive = index === activeIndex;
-                    const isPrev = index === prevIndex && !isActive;
-                    const isMounted = mountedSet.has(index);
+                    const isPrev = keepPrev && index === prevIndex && !isActive;
+                    const isMounted = mountedIndices.has(index);
+                    const epoch = slideEpochs[index] || 0;
                     const slideCls = [
                         'page-carousel-slide',
                         `effect-${normalized.effect}`,
@@ -375,21 +526,13 @@ export function PageCarouselPlayer({
                     return (
                         <div key={`${slide.id}-${index}`} className={slideCls} style={transitionStyle}>
                             {isMounted && (
-                                <iframe
-                                    ref={(node) => {
-                                        if (node) iframeRefs.current.set(index, node);
-                                        else iframeRefs.current.delete(index);
-                                    }}
+                                <CarouselSlideFrame
+                                    key={`${slide.id}-${index}-ep${epoch}`}
+                                    index={index}
                                     title={slide.name}
-                                    src={slide.url}
-                                    className="page-carousel-iframe"
-                                    allowFullScreen
-                                    onLoad={(event) => {
-                                        const frame = event.currentTarget;
-                                        const activeNow = index === activeIndex;
-                                        frame.dataset.displayActive = activeNow ? '1' : '0';
-                                        postFrameActiveState(frame, activeNow);
-                                    }}
+                                    url={slide.url}
+                                    isActive={isActive}
+                                    registerFrame={registerFrame}
                                 />
                             )}
                         </div>
@@ -419,8 +562,9 @@ export function PageCarouselPlayer({
             {normalized.showProgress && slides.length > 1 && (
                 <div className="page-carousel-progress-track">
                     <div
+                        ref={progressFillRef}
                         className={`page-carousel-progress-fill${alarmPaused ? ' is-alarm' : ''}`}
-                        style={{ width: `${progressPct}%` }}
+                        style={{ width: '0%' }}
                     />
                 </div>
             )}

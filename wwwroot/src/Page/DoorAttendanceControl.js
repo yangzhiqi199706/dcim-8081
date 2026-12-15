@@ -10,6 +10,7 @@ import {
     validAttendanceDates,
 } from './doorAttendance';
 import { attendanceSession, readAttendance } from './doorAttendanceApi';
+import { isFrameActive, subscribeFrameActivity } from './frameActivity';
 import './DoorAttendance.css';
 
 export const attendanceText = key => t('doorAttendance.' + key);
@@ -18,11 +19,17 @@ export function useAttendanceSession() {
     const [value, setValue] = useState(attendanceSession);
     useEffect(() => {
         const update = () => setValue(attendanceSession());
-        const timer = setInterval(update, 1000);
+        const timer = setInterval(() => {
+            if (isFrameActive()) update();
+        }, 1000);
+        const unsubscribeActivity = subscribeFrameActivity((active) => {
+            if (active) update();
+        });
         window.addEventListener('storage', update);
         window.addEventListener('focus', update);
         return () => {
             clearInterval(timer);
+            unsubscribeActivity();
             window.removeEventListener('storage', update);
             window.removeEventListener('focus', update);
         };
@@ -38,7 +45,23 @@ function useRecords(query, token, refreshSeconds = 0) {
         if (!key || !token) return undefined;
         let stopped = false;
         let timer;
+        let unsubscribeResume = null;
         const controller = new AbortController();
+        const clearResume = () => {
+            if (unsubscribeResume) {
+                unsubscribeResume();
+                unsubscribeResume = null;
+            }
+        };
+        const waitForActive = () => {
+            clearResume();
+            unsubscribeResume = subscribeFrameActivity((active) => {
+                if (!stopped && active) {
+                    clearResume();
+                    void request();
+                }
+            });
+        };
         const request = async () => {
             try {
                 const data = await readAttendance('records', JSON.parse(key), token, controller.signal);
@@ -47,27 +70,22 @@ function useRecords(query, token, refreshSeconds = 0) {
                 if (!stopped) setState({ key, token, error: error.message });
             } finally {
                 if (!stopped && refreshSeconds) timer = setTimeout(() => {
-                    if (document.hidden) {
-                        document.addEventListener('visibilitychange', resume);
+                    if (stopped) return;
+                    if (!isFrameActive()) {
+                        waitForActive();
                     } else {
                         void request();
                     }
                 }, refreshSeconds * 1000);
             }
         };
-        const resume = () => {
-            if (!document.hidden) {
-                document.removeEventListener('visibilitychange', resume);
-                void request();
-            }
-        };
-        if (refreshSeconds && document.hidden) document.addEventListener('visibilitychange', resume);
+        if (refreshSeconds && !isFrameActive()) waitForActive();
         else void request();
         return () => {
             stopped = true;
             controller.abort();
             clearTimeout(timer);
-            document.removeEventListener('visibilitychange', resume);
+            clearResume();
         };
     }, [key, token, refreshSeconds, reload]);
     return [state && state.key === key && state.token === token ? state : null, () => setReload(i => i + 1)];

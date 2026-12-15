@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { aggregateDoorStats, DOOR_STATS_CHART_TYPES, normalizeDoorStatsConfig } from './doorAttendance';
 import { readDoorStatsRecords } from './doorAttendanceApi';
 import { attendanceText, useAttendanceSession } from './DoorAttendanceControl';
+import { isFrameActive, subscribeFrameActivity } from './frameActivity';
 import './DoorAttendance.css';
 
 const doorText = key => t('doorAccess.' + key);
@@ -232,7 +233,14 @@ function RuntimeDoorStatsChart({ config, width, height }) {
         if (!token || !config.devices.length) return undefined;
         let stopped = false;
         let timer;
+        let unsubscribeResume = null;
         const controller = new AbortController();
+        const clearResume = () => {
+            if (unsubscribeResume) {
+                unsubscribeResume();
+                unsubscribeResume = null;
+            }
+        };
 
         const load = async () => {
             try {
@@ -258,14 +266,14 @@ function RuntimeDoorStatsChart({ config, width, height }) {
                 if (!stopped && config.refresh) {
                     timer = setTimeout(() => {
                         if (stopped) return;
-                        if (typeof document !== 'undefined' && document.hidden) {
-                            const onVisible = () => {
-                                if (!document.hidden && !stopped) {
-                                    document.removeEventListener('visibilitychange', onVisible);
+                        if (!isFrameActive()) {
+                            clearResume();
+                            unsubscribeResume = subscribeFrameActivity((active) => {
+                                if (!stopped && active) {
+                                    clearResume();
                                     void load();
                                 }
-                            };
-                            document.addEventListener('visibilitychange', onVisible);
+                            });
                             return;
                         }
                         void load();
@@ -279,6 +287,7 @@ function RuntimeDoorStatsChart({ config, width, height }) {
             stopped = true;
             controller.abort();
             clearTimeout(timer);
+            clearResume();
         };
     }, [token, deviceIdsKey, config.range, config.refresh]); // eslint-disable-line react-hooks/exhaustive-deps
 

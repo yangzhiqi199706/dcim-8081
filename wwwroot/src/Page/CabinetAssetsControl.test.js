@@ -30,6 +30,19 @@ test('design mode names the saved cabinet and performs no read requests', async 
     expect(readCabinetOverview).not.toHaveBeenCalled();
     expect(readCabinetSnapshot).not.toHaveBeenCalled();
 });
+test('opens the intake wizard from the cabinet dialog and keeps chart drilldown read-only', async () => {
+    const action = () => Array.from(host.querySelectorAll('button'))
+        .find(button => button.textContent === t('cabinetAssets.intakeAction'));
+    await act(async () => root.render(<CabinetAssetsControl config={{ cabinetId: '7' }} />));
+    await act(async () => Simulate.click(host.querySelector('.cabinet-assets-card')));
+    await act(async () => Simulate.click(action()));
+    expect(host.querySelector('.ca-intake-sources').textContent).toContain(t('cabinetAssets.intakeNew'));
+    expect(host.querySelector('.ca-intake .ca-operation-identity').textContent).toContain('A-1');
+
+    await act(async () => root.render(<CabinetAssetsControl config={{ cabinetId: '7' }} onCloseDetails={() => {}} />));
+    expect(action()).toBeUndefined();
+    expect(host.querySelector('.ca-intake-sources')).toBeNull();
+});
 test('shows capacity, opens assets, searches, and opens only an asset from the bound cabinet', async () => {
     await act(async () => root.render(<CabinetAssetsControl config={{cabinetId:'7'}} />));
     expect(host.textContent).toContain('50%'); expect(host.querySelector('.cabinet-assets-card').style.backgroundColor).toBe('rgb(23, 184, 244)');

@@ -33,6 +33,11 @@ const getDoorCollectorBase = () => {
     return '';
 };
 
+const isViDoorEndpointEnabled = () => {
+    const runtime = typeof window !== 'undefined' && window.__RUNTIME_ENDPOINTS__;
+    return Boolean(runtime && runtime.enableViDoorAttendanceEndpoint === true);
+};
+
 export async function triggerHikCollector(devId, signal, timeoutMs = 6000) {
     const base = getDoorCollectorBase();
     if (!base || typeof fetch !== 'function') return false;
@@ -349,7 +354,7 @@ async function readFallbackRecords(payload, token, signal) {
 export async function readAttendance(action, payload, token, signal) {
     if (!token || token !== attendanceSession()) throw new Error('auth');
 
-    if (!viEndpointUnsupported) {
+    if (isViDoorEndpointEnabled() && !viEndpointUnsupported) {
         let response;
         let shouldFallback = false;
         try {

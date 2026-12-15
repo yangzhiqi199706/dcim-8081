@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { normalizeDoorRemoteConfig } from './doorAttendance';
 import { readDoorDevicesLive, readDoorRemoteHistory, sendDoorRemoteCommand } from './doorAttendanceApi';
 import { attendanceText, useAttendanceSession } from './DoorAttendanceControl';
+import { isFrameActive, subscribeFrameActivity } from './frameActivity';
 import { hasCommandPassword } from './commandPassword';
 import CommandPasswordDialog from './CommandPasswordDialog';
 import './DoorAttendance.css';
@@ -183,10 +184,14 @@ function RuntimeDoorRemoteControl({ config, width, height }) {
             };
         }
         const timer = setInterval(() => {
-            if (!document.hidden) void refreshData();
+            if (isFrameActive()) void refreshData();
         }, intervalSec * 1000);
+        const unsubscribeActivity = subscribeFrameActivity((active) => {
+            if (active) void refreshData();
+        });
         return () => {
             clearInterval(timer);
+            unsubscribeActivity();
             if (refreshAbortRef.current) refreshAbortRef.current.abort();
             if (abortRef.current) abortRef.current.abort();
         };

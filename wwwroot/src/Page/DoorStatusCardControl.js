@@ -3,6 +3,7 @@ import { t } from '../i18n';
 import { deriveDoorState, normalizeDoorStatusConfig } from './doorAttendance';
 import { readDoorDevicesLive, readDoorDeviceUsers, readDoorStatsRecords } from './doorAttendanceApi';
 import { AttendanceDetails, attendanceText, formatEventLabel, useAttendanceSession } from './DoorAttendanceControl';
+import { isFrameActive, subscribeFrameActivity } from './frameActivity';
 import './DoorAttendance.css';
 
 const doorText = key => t('doorAccess.' + key);
@@ -208,7 +209,14 @@ function RuntimeDoorStatusCard({ config, width, height }) {
         if (!token || !config.devices.length) return undefined;
         let stopped = false;
         let timer;
+        let unsubscribeResume = null;
         const controller = new AbortController();
+        const clearResume = () => {
+            if (unsubscribeResume) {
+                unsubscribeResume();
+                unsubscribeResume = null;
+            }
+        };
 
         const load = async () => {
             try {
@@ -244,14 +252,14 @@ function RuntimeDoorStatusCard({ config, width, height }) {
                 if (!stopped && config.refresh) {
                     timer = setTimeout(() => {
                         if (stopped) return;
-                        if (typeof document !== 'undefined' && document.hidden) {
-                            const onVisible = () => {
-                                if (!document.hidden && !stopped) {
-                                    document.removeEventListener('visibilitychange', onVisible);
+                        if (!isFrameActive()) {
+                            clearResume();
+                            unsubscribeResume = subscribeFrameActivity((active) => {
+                                if (!stopped && active) {
+                                    clearResume();
                                     void load();
                                 }
-                            };
-                            document.addEventListener('visibilitychange', onVisible);
+                            });
                             return;
                         }
                         void load();
@@ -265,6 +273,7 @@ function RuntimeDoorStatusCard({ config, width, height }) {
             stopped = true;
             controller.abort();
             clearTimeout(timer);
+            clearResume();
         };
     }, [token, deviceIdsKey, config.refresh, reloadTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
