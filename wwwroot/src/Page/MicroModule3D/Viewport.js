@@ -154,6 +154,7 @@ export default function MicroModule3DViewport({
     selectedUid: controlledSelectedUid,
     onSelectDevice,
     sceneApiRef,
+    rendererFactory,
 }) {
     const parsed = useMemo(() => parseMicroModule3DSource(config), [config]);
     const layout = useMemo(() => computeMicroModuleLayout(parsed.draft), [parsed.draft]);
@@ -167,8 +168,8 @@ export default function MicroModule3DViewport({
     const gestureRef = useRef(null);
 
     const [measuredSize, setMeasuredSize] = useState(() => ({
-        w: Math.max(240, Number(width) || 800),
-        h: Math.max(180, Number(height) || 480),
+        w: Math.max(120, Number(width) || 800),
+        h: Math.max(120, Number(height) || 480),
     }));
     const [uncontrolledUid, setUncontrolledUid] = useState(null);
     const [anchor, setAnchor] = useState(null);
@@ -183,6 +184,8 @@ export default function MicroModule3DViewport({
 
     const isControlledSelection = controlledSelectedUid !== undefined;
     const activeSelectedUid = isControlledSelection ? controlledSelectedUid : uncontrolledUid;
+    const activeSelectedUidRef = useRef(activeSelectedUid);
+    activeSelectedUidRef.current = activeSelectedUid;
 
     const updateSelection = useCallback((nextUid) => {
         const validUid = nextUid && layout.allByUid[nextUid] && layout.allByUid[nextUid].visible
@@ -208,8 +211,8 @@ export default function MicroModule3DViewport({
     // Keep container size synchronized via explicit props or ResizeObserver
     useEffect(() => {
         if (Number(width) > 0 && Number(height) > 0) {
-            const nextW = Math.round(Number(width));
-            const nextH = Math.round(Number(height));
+            const nextW = Math.max(120, Math.round(Number(width)));
+            const nextH = Math.max(120, Math.round(Number(height)));
             setMeasuredSize({ w: nextW, h: nextH });
             if (sceneRef.current) {
                 sceneRef.current.resize(nextW, nextH);
@@ -220,8 +223,8 @@ export default function MicroModule3DViewport({
         if (!el) return undefined;
         const measure = () => {
             const rect = el.getBoundingClientRect();
-            const nextW = Math.max(240, Math.round(el.clientWidth || rect.width || 640));
-            const nextH = Math.max(180, Math.round(el.clientHeight || rect.height || 380));
+            const nextW = Math.max(120, Math.round(el.clientWidth || rect.width || 640));
+            const nextH = Math.max(120, Math.round(el.clientHeight || rect.height || 380));
             setMeasuredSize((prev) => (prev.w === nextW && prev.h === nextH ? prev : { w: nextW, h: nextH }));
             if (sceneRef.current) {
                 sceneRef.current.resize(nextW, nextH);
@@ -257,6 +260,7 @@ export default function MicroModule3DViewport({
             onError: (code) => {
                 setFallbackError(code || 'webgl-unavailable');
             },
+            rendererFactory,
         });
 
         sceneRef.current = instance;
@@ -269,8 +273,8 @@ export default function MicroModule3DViewport({
         if (editorMode) {
             instance.setAutoRotatePreference(false);
         }
-        if (activeSelectedUid) {
-            instance.setSelectedUid(activeSelectedUid);
+        if (activeSelectedUidRef.current) {
+            instance.setSelectedUid(activeSelectedUidRef.current);
         }
         instance.setActive(editorMode ? true : isFrameActive());
 
@@ -567,10 +571,10 @@ export default function MicroModule3DViewport({
                     anchor={fallbackError ? null : anchor}
                     viewportWidth={measuredSize.w}
                     viewportHeight={measuredSize.h}
-                    viewMode={sceneState.viewMode}
+                    viewMode={fallbackError ? 'fallback' : sceneState.viewMode}
                     onClose={() => updateSelection(null)}
-                    onLocateInside={layout.rowMode === 'double' ? handleLocateInside : null}
-                    onExitInside={sceneState.viewMode === 'inside' ? handleExitInside : null}
+                    onLocateInside={!fallbackError && layout.rowMode === 'double' ? handleLocateInside : null}
+                    onExitInside={!fallbackError && sceneState.viewMode === 'inside' ? handleExitInside : null}
                 />
             )}
 
@@ -597,13 +601,7 @@ export default function MicroModule3DViewport({
                     <button
                         type="button"
                         className={`mm3d-ctrl-btn${sceneState.viewMode === 'orbit' ? ' is-active' : ''}`}
-                        onClick={() => {
-                            if (sceneState.viewMode === 'inside') {
-                                handleExitInside();
-                            } else if (sceneRef.current) {
-                                sceneRef.current.setViewMode('orbit');
-                            }
-                        }}
+                        onClick={() => sceneRef.current && sceneRef.current.setViewMode('orbit')}
                     >
                         {t('microModule3D.viewOverview')}
                     </button>

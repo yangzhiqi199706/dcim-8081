@@ -25,6 +25,16 @@ function EndDoorElevationPreview({ endKey, layout }) {
     const surfaces = layout.endSurfaces[endKey];
     const screens = layout.screens[endKey];
 
+    const leftW = Math.max(100, Number(surfaces.left.widthMm) || 1100);
+    const centerW = Math.max(100, Number(surfaces.header.widthMm) || 1280);
+    const rightW = Math.max(100, Number(surfaces.right.widthMm) || 1100);
+    const envelopeH = Math.max(
+        600,
+        Number(surfaces.envelopeHeightMm)
+        || Math.max(Number(surfaces.left.heightMm) || 2100, Number(surfaces.right.heightMm) || 2100)
+    );
+    const headerHPct = Math.min(60, Math.max(8, ((Number(surfaces.header.heightMm) || 240) / envelopeH) * 100));
+
     const renderScreenRect = (slotKey) => {
         const sc = screens[slotKey];
         const surf = surfaces[slotKey];
@@ -47,13 +57,55 @@ function EndDoorElevationPreview({ endKey, layout }) {
         );
     };
 
-    return (
-        <div className="mm3d-end-schematic" data-testid={`mm3d-end-schematic-${endKey}`}>
-            <div className="mm3d-end-side-wall" title={t('microModule3D.slotLeft')}>
-                {renderScreenRect('left')}
+    const renderSideColumn = (sideKey, label) => {
+        const surf = surfaces[sideKey];
+        const sideHPct = Math.min(100, Math.max(15, ((Number(surf.heightMm) || envelopeH) / envelopeH) * 100));
+        const topGapMm = Math.max(0, Number(surf.topGapMm) || (envelopeH - (Number(surf.heightMm) || envelopeH)));
+        return (
+            <div
+                className="mm3d-end-side-col"
+                data-side-col={sideKey}
+                data-width-mm={surf.widthMm}
+                data-height-mm={surf.heightMm}
+            >
+                {topGapMm > 0 && (
+                    <div
+                        className="mm3d-end-height-gap"
+                        style={{ height: `${Math.max(8, 100 - sideHPct)}%` }}
+                        title={t('microModule3D.heightGapBadge').replace('{gap}', String(topGapMm))}
+                    >
+                        <span>{t('microModule3D.heightGapBadge').replace('{gap}', String(topGapMm))}</span>
+                    </div>
+                )}
+                <div
+                    className="mm3d-end-side-wall"
+                    style={{ height: `${sideHPct}%` }}
+                    title={`${label} (${surf.widthMm} x ${surf.heightMm} mm)`}
+                >
+                    {renderScreenRect(sideKey)}
+                </div>
             </div>
-            <div className="mm3d-end-center-bay">
-                <div className="mm3d-end-header-beam" title={t('microModule3D.slotHeader')}>
+        );
+    };
+
+    return (
+        <div
+            className="mm3d-end-schematic"
+            data-testid={`mm3d-end-schematic-${endKey}`}
+            data-col-widths={`${leftW}:${centerW}:${rightW}`}
+            data-header-height-pct={headerHPct.toFixed(2)}
+            style={{
+                gridTemplateColumns: `${leftW}fr ${centerW}fr ${rightW}fr`,
+            }}
+        >
+            {renderSideColumn('left', t('microModule3D.slotLeft'))}
+            <div className="mm3d-end-center-bay" data-width-mm={centerW}>
+                <div
+                    className="mm3d-end-header-beam"
+                    data-height-mm={surfaces.header.heightMm}
+                    style={{ height: `${headerHPct.toFixed(2)}%` }}
+                    title={`${t('microModule3D.slotHeader')} (${surfaces.header.widthMm} x ${surfaces.header.heightMm} mm)`}
+                >
                     {renderScreenRect('header')}
                 </div>
                 <div className="mm3d-end-glass-doors">
@@ -61,9 +113,7 @@ function EndDoorElevationPreview({ endKey, layout }) {
                     <div className="mm3d-end-glass-leaf" />
                 </div>
             </div>
-            <div className="mm3d-end-side-wall" title={t('microModule3D.slotRight')}>
-                {renderScreenRect('right')}
-            </div>
+            {renderSideColumn('right', t('microModule3D.slotRight'))}
         </div>
     );
 }
@@ -97,14 +147,14 @@ export default function MicroModule3DEndPanels({
         }
     };
 
-    const commitCurrentEnd = (nextEndObj) => {
+    const commitCurrentEnd = (nextEndObj, clearedPath = `ends.${activeEnd}`) => {
         setCopyBanner(null);
         const nextEnds = {
             front: deepClone((draft.ends && draft.ends.front) || { left: { kind: 'none' }, right: { kind: 'none' }, header: { kind: 'none' } }),
             rear: deepClone((draft.ends && draft.ends.rear) || { left: { kind: 'none' }, right: { kind: 'none' }, header: { kind: 'none' } }),
             [activeEnd]: nextEndObj,
         };
-        onUpdateEnds(nextEnds);
+        onUpdateEnds(nextEnds, clearedPath);
     };
 
     const handleSlotKindChange = (slotKey, nextKind) => {
@@ -116,7 +166,7 @@ export default function MicroModule3DEndPanels({
         commitCurrentEnd({
             ...deepClone(endConfig),
             [slotKey]: nextSlot,
-        });
+        }, `ends.${activeEnd}.${slotKey}`);
     };
 
     const handleSlotFieldChange = (slotKey, field, value) => {
@@ -125,7 +175,7 @@ export default function MicroModule3DEndPanels({
         commitCurrentEnd({
             ...deepClone(endConfig),
             [slotKey]: currentSlot,
-        });
+        }, `ends.${activeEnd}.${slotKey}`);
     };
 
     const handlePreset = (presetKey) => {
@@ -133,11 +183,11 @@ export default function MicroModule3DEndPanels({
             moduleName: draft.name,
             aisleWidthMm: draft.aisleWidthMm,
         });
-        commitCurrentEnd(nextEndObj);
+        commitCurrentEnd(nextEndObj, `ends.${activeEnd}`);
     };
 
     const handleSwap = () => {
-        commitCurrentEnd(swapEndSideScreens(endConfig));
+        commitCurrentEnd(swapEndSideScreens(endConfig), `ends.${activeEnd}`);
     };
 
     const handleCopyToOpposite = () => {
@@ -149,7 +199,8 @@ export default function MicroModule3DEndPanels({
             });
             return;
         }
-        onUpdateEnds(result.nextConfig.ends);
+        const oppositeKey = activeEnd === 'front' ? 'rear' : 'front';
+        onUpdateEnds(result.nextConfig.ends, `ends.${oppositeKey}`);
         setCopyBanner({
             type: 'info',
             text: t('microModule3D.copySuccess'),

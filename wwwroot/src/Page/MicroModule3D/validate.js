@@ -98,6 +98,12 @@ export const formatValidationIssueMessage = (issue) => {
             });
         case 'invalid-view-param':
             return t('microModule3D.err_invalidViewParam');
+        case 'corrupted-root':
+            return t('microModule3D.err_corruptedRoot');
+        case 'corrupted-field':
+            return formatTemplate('microModule3D.err_corruptedField', { field: p.field || issue.path || 'root' });
+        case 'invalid-row-data':
+            return formatTemplate('microModule3D.err_invalidRowData', { row: rowLabel(p.rowKey) });
         case 'row-length-mismatch':
             return formatTemplate('microModule3D.warn_rowLengthGap', {
                 shortRow: rowLabel(p.shortRow),
@@ -105,6 +111,20 @@ export const formatValidationIssueMessage = (issue) => {
                 lenA: p.lengthAMm,
                 lenB: p.lengthBMm,
             });
+        case 'height-enclosure-gap': {
+            let loc = `${rowLabel(p.rowKey)} ${p.code || ''}`.trim();
+            if (p.isFrontEnd && p.frontSlotKey) {
+                loc = `${endLabel('front')} ${slotLabel(p.frontSlotKey)} (${loc})`;
+            } else if (p.isRearEnd && p.rearSlotKey) {
+                loc = `${endLabel('rear')} ${slotLabel(p.rearSlotKey)} (${loc})`;
+            }
+            return formatTemplate('microModule3D.warn_heightEnclosureGap', {
+                location: loc,
+                gap: p.gapMm,
+                actualH: p.actualHeightMm,
+                targetH: p.targetHeightMm,
+            });
+        }
         default:
             return issue.code;
     }
@@ -147,6 +167,21 @@ export const validateMicroModule3DConfig = (rawConfig) => {
         };
     }
 
+    // Surface unrepaired stored structural corruption tracked by parseMicroModule3DSource (P1-04).
+    const corruptedMap = rawConfig.__corrupted && typeof rawConfig.__corrupted === 'object'
+        ? rawConfig.__corrupted
+        : null;
+    if (corruptedMap) {
+        Object.keys(corruptedMap).forEach((cPath) => {
+            const meta = corruptedMap[cPath] || {};
+            addIssue(meta.code || 'corrupted-field', 'error', cPath, {
+                field: meta.field || cPath,
+                rowKey: meta.rowKey,
+                repairable: true,
+            });
+        });
+    }
+
     if (rawConfig.schemaVersion !== MICRO_MODULE_3D_SCHEMA_VERSION) {
         addIssue('invalid-schema-version', 'error', 'schemaVersion', {
             version: rawConfig.schemaVersion,
@@ -166,12 +201,24 @@ export const validateMicroModule3DConfig = (rawConfig) => {
         addIssue('invalid-aisle-width', 'error', 'aisleWidthMm', {});
     }
 
-    const rowsObj = rawConfig.rows && typeof rawConfig.rows === 'object' ? rawConfig.rows : {};
+    const rowsIsObject = Boolean(rawConfig.rows && typeof rawConfig.rows === 'object' && !Array.isArray(rawConfig.rows));
+    const rowsObj = rowsIsObject ? rawConfig.rows : {};
+    if (!rowsIsObject && !(corruptedMap && corruptedMap.rows)) {
+        addIssue('corrupted-field', 'error', 'rows', { field: 'rows' });
+    }
+
     const activeRows = rawConfig.rowMode === 'single' ? ['A'] : ['A', 'B'];
 
-    activeRows.forEach((rk) => {
+    ROW_KEYS.forEach((rk) => {
         const list = rowsObj[rk];
-        if (!Array.isArray(list) || list.length === 0) {
+        const isActive = activeRows.includes(rk);
+        if (!Array.isArray(list)) {
+            if (isActive || list !== undefined) {
+                if (!(corruptedMap && corruptedMap[`rows.${rk}`])) {
+                    addIssue('invalid-row-data', 'error', `rows.${rk}`, { rowKey: rk });
+                }
+            }
+        } else if (isActive && list.length === 0) {
             addIssue('empty-active-row', 'error', `rows.${rk}`, { rowKey: rk });
         }
     });
@@ -184,7 +231,7 @@ export const validateMicroModule3DConfig = (rawConfig) => {
         // When single-row mode is selected, hidden Row B items still retain their integrity checks if present.
         list.forEach((device, idx) => {
             const basePath = `rows.${rk}[${idx}]`;
-            if (!device || typeof device !== 'object' || Array.isArray(device)) {
+            if (!device || typeof device !== 'object' || Array.isArray(device) || device.__invalidDevice) {
                 addIssue('invalid-device', 'error', basePath, { rowKey: rk, index: idx });
                 return;
             }
@@ -351,13 +398,31 @@ export const validateMicroModule3DConfig = (rawConfig) => {
         }
     }
 
-    // 4. Row length mismatch warning (allowed open layout with warning, rear door hidden).
+    // 4. Row length mismatch & cabinet height-enclosure gap warnings.
     if (layout.gap.hasGap) {
         addIssue('row-length-mismatch', 'warning', `rows.${layout.gap.shortRow}`, {
             shortRow: layout.gap.shortRow,
             gapMm: layout.gap.gapMm,
             lengthAMm: layout.lengthAMm,
             lengthBMm: layout.lengthBMm,
+        });
+    }
+
+    if (Array.isArray(layout.heightGaps) && layout.heightGaps.length > 0) {
+        layout.heightGaps.forEach((hg) => {
+            addIssue('height-enclosure-gap', 'warning', `rows.${hg.rowKey}[${hg.index}].heightMm`, {
+                uid: hg.uid,
+                code: hg.code,
+                rowKey: hg.rowKey,
+                index: hg.index,
+                actualHeightMm: hg.actualHeightMm,
+                targetHeightMm: hg.targetHeightMm,
+                gapMm: hg.gapMm,
+                isFrontEnd: hg.isFrontEnd,
+                isRearEnd: hg.isRearEnd,
+                frontSlotKey: hg.frontSlotKey,
+                rearSlotKey: hg.rearSlotKey,
+            });
         });
     }
 
@@ -410,6 +475,8 @@ export const copyEndConfigToOpposite = (config, sourceEndKey) => {
                 ? t('microModule3D.slotLeft')
                 : (slotKey === 'right' ? t('microModule3D.slotRight') : t('microModule3D.slotHeader'));
             conflicts.push({
+                code: 'screen-out-of-bounds',
+                path: `ends.${dstKey}.${slotKey}`,
                 slotKey,
                 reqW,
                 reqH,
@@ -480,13 +547,23 @@ export const validateMicroModule3DPageElements = (elements) => {
                 elementId,
                 index,
             });
-        } else if (report.warnings.some((w) => w.code === 'row-length-mismatch')) {
-            findings.push({
-                code: 'micromodule3d-row-gap',
-                severity: 'warning',
-                elementId,
-                index,
-            });
+        } else {
+            if (report.warnings.some((w) => w.code === 'row-length-mismatch')) {
+                findings.push({
+                    code: 'micromodule3d-row-gap',
+                    severity: 'warning',
+                    elementId,
+                    index,
+                });
+            }
+            if (report.warnings.some((w) => w.code === 'height-enclosure-gap')) {
+                findings.push({
+                    code: 'micromodule3d-height-gap',
+                    severity: 'warning',
+                    elementId,
+                    index,
+                });
+            }
         }
     });
     return findings;

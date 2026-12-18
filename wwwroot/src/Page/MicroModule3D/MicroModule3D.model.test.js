@@ -6,6 +6,7 @@ import {
     deepClone,
     parseMicroModule3DSource,
     rekeyMicroModule3DConfig,
+    repairStoredCorruptedPath,
     resizeMicroModule3DShape,
     sanitizeDraftForCommit,
     swapEndSideScreens,
@@ -250,5 +251,100 @@ describe('MicroModule3D V1 model, layout, and samples 01-12 validation', () => {
 
         const findingsOk = validateMicroModule3DPageElements([resized]);
         expect(findingsOk).toEqual([]);
+    });
+
+    test('P1-03: uneven end-cabinet height constrains screen mounting, emits enclosure height-gap warning, and rejects overflowing cross-end copy', () => {
+        const cfg = createDefaultMicroModule3DConfig();
+        // Lower front-right B-PDU (rows.B[7]) to 1800 mm while others remain 2100 mm
+        cfg.rows.B[cfg.rows.B.length - 1].heightMm = 1800;
+        // Front right portrait screen is 1450 mm tall; shift up by 200 mm -> requires 1450 + 2*200 = 1850 mm > 1800 mm
+        cfg.ends.front.right.offsetYMm = 200;
+
+        const layout = computeMicroModuleLayout(cfg);
+        expect(layout.endSurfaces.front.right.heightMm).toBe(1800);
+        expect(layout.endSurfaces.front.right.topGapMm).toBe(300);
+        expect(layout.heightGaps).toHaveLength(1);
+        expect(layout.heightGaps[0]).toMatchObject({
+            code: 'B-PDU',
+            rowKey: 'B',
+            actualHeightMm: 1800,
+            targetHeightMm: 2100,
+            gapMm: 300,
+            isFrontEnd: true,
+            frontSlotKey: 'right',
+        });
+
+        const report = validateMicroModule3DConfig(cfg);
+        expect(report.valid).toBe(false);
+        expect(report.errors.some((e) => e.code === 'screen-out-of-bounds' && e.path === 'ends.front.right')).toBe(true);
+        expect(report.warnings.some((w) => w.code === 'height-enclosure-gap')).toBe(true);
+
+        // Cross-end copy reproduction: front B-PDU at 2100 mm (offsetYMm=200 fits 1850 <= 2100),
+        // rear right A-PDU (rows.A[0]) lowered to 1800 mm -> copying front to rear MUST fail and preserve rear
+        const copyCfg = createDefaultMicroModule3DConfig();
+        copyCfg.ends.front.right.offsetYMm = 200;
+        copyCfg.rows.A[0].heightMm = 1800;
+        expect(validateMicroModule3DConfig(copyCfg).valid).toBe(true);
+
+        const copyRes = copyEndConfigToOpposite(copyCfg, 'front');
+        expect(copyRes.ok).toBe(false);
+        expect(copyRes.conflicts.some((c) => c.code === 'screen-out-of-bounds' && c.path === 'ends.rear.right')).toBe(true);
+        expect(copyRes.nextConfig.ends.rear.right.kind).toBe('none');
+
+        // Page-level preflight emits micromodule3d-height-gap warning when screens fit but end-cabinet height gap exists
+        const shapeWithGap = {
+            id: 'mm-gap-1',
+            x: 100,
+            y: 80,
+            width: 960,
+            height: 540,
+            moduleJson: {
+                width: 960,
+                height: 540,
+                attrs: { microModule3D: copyCfg },
+                children: [{ className: 'microModule3D', attrs: { name: 'microModule3D' } }],
+            },
+        };
+        const pageFindings = validateMicroModule3DPageElements([shapeWithGap]);
+        expect(pageFindings.some((f) => f.code === 'micromodule3d-height-gap' && f.severity === 'warning')).toBe(true);
+    });
+
+    test('P1-04: parseMicroModule3DSource only fills default 16 devices on new creation and preserves missing/corrupted stored fields', () => {
+        // New creation (null / undefined) -> mode: created with 16 sample devices
+        const created = parseMicroModule3DSource(null);
+        expect(created.mode).toBe('created');
+        expect(created.draft.rows.A).toHaveLength(8);
+        expect(created.draft.rows.B).toHaveLength(8);
+
+        // Stored config with deleted rows.B -> NEVER backfills 8 sample devices
+        const missingRowB = createDefaultMicroModule3DConfig();
+        delete missingRowB.rows.B;
+        const parsedMissing = parseMicroModule3DSource(missingRowB);
+        expect(parsedMissing.mode).toBe('stored');
+        expect(parsedMissing.draft.rows.B).toEqual([]);
+        expect(parsedMissing.rawSnapshot.rows.B).toBeUndefined();
+        const reportMissing = validateMicroModule3DConfig(parsedMissing.draft);
+        expect(reportMissing.valid).toBe(false);
+        expect(reportMissing.errors.map((e) => e.code)).toEqual(
+            expect.arrayContaining(['invalid-row-data', 'empty-active-row'])
+        );
+
+        // Stored config with string rows.B -> NEVER backfills 8 sample devices
+        const stringRowB = createDefaultMicroModule3DConfig();
+        stringRowB.rows.B = 'corrupted-row-string';
+        const parsedString = parseMicroModule3DSource(stringRowB);
+        expect(parsedString.draft.rows.B).toEqual([]);
+        expect(parsedString.rawSnapshot.rows.B).toBe('corrupted-row-string');
+        const reportString = validateMicroModule3DConfig(parsedString.draft);
+        expect(reportString.valid).toBe(false);
+        expect(reportString.errors.some((e) => e.code === 'invalid-row-data' && e.path === 'rows.B')).toBe(true);
+
+        // Explicit repair clears structural corruption flag while keeping rows.B empty until user adds real devices
+        const repairedDraft = repairStoredCorruptedPath(parsedString.draft, 'rows.B');
+        expect(repairedDraft.__corrupted).toBeUndefined();
+        expect(repairedDraft.rows.B).toEqual([]);
+        const reportAfterRepair = validateMicroModule3DConfig(repairedDraft);
+        expect(reportAfterRepair.valid).toBe(false);
+        expect(reportAfterRepair.errors.map((e) => e.code)).toEqual(['empty-active-row']);
     });
 });

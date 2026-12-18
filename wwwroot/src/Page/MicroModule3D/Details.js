@@ -41,9 +41,9 @@ export default function MicroModule3DDetails({
 }) {
     if (!device) return null;
 
-    const safeW = Math.max(240, Number(viewportWidth) || 640);
-    const safeH = Math.max(180, Number(viewportHeight) || 380);
-    const isCompactBottom = safeW < 520 || safeH < 300;
+    const safeW = Math.max(120, Number(viewportWidth) || 640);
+    const safeH = Math.max(120, Number(viewportHeight) || 380);
+    const isCompactBottom = safeW < 520 || safeH < 320;
 
     const typeLabel = t(`microModule3D.type_${device.type}`) || device.type;
     const rowLabel = device.rowKey === 'B' ? t('microModule3D.rowB') : t('microModule3D.rowA');
@@ -54,20 +54,44 @@ export default function MicroModule3DDetails({
         && anchor.visible
         && Number.isFinite(anchor.x)
         && Number.isFinite(anchor.y)
+        && anchor.x >= 0
+        && anchor.x <= safeW
+        && anchor.y >= 0
+        && anchor.y <= safeH
     );
 
-    const cardWidth = isCompactBottom ? Math.min(safeW - 24, 360) : 244;
+    const cardWidth = isCompactBottom ? Math.max(120, Math.min(safeW - 20, 360)) : 248;
     const placeOnLeft = hasValidAnchor && anchor.x > safeW * 0.56;
+
+    const bottomReserve = viewMode === 'fallback'
+        ? 10
+        : (safeH <= 240 ? 42 : 52);
+    const topReserve = safeH <= 240 ? 44 : 52;
+    const compactMaxHeight = Math.max(72, safeH - bottomReserve - topReserve);
+    const desktopMaxHeight = Math.max(120, safeH - 28);
+    const desktopTop = Math.round(
+        Math.max(
+            14,
+            Math.min(
+                Math.max(14, safeH - Math.min(230, desktopMaxHeight) - 14),
+                hasValidAnchor ? anchor.y - 36 : 18
+            )
+        )
+    );
 
     const cardStyle = isCompactBottom
         ? {
-            left: '12px',
-            right: '12px',
-            bottom: '54px',
+            left: '10px',
+            right: '10px',
+            bottom: `${bottomReserve}px`,
+            maxHeight: `${compactMaxHeight}px`,
+            overflowY: 'auto',
             width: 'auto',
         }
         : {
-            top: `${Math.round(Math.max(14, Math.min(safeH - 220, hasValidAnchor ? anchor.y - 36 : 18)))}px`,
+            top: `${desktopTop}px`,
+            maxHeight: `${desktopMaxHeight}px`,
+            overflowY: 'auto',
             width: `${cardWidth}px`,
             ...(placeOnLeft
                 ? { left: '16px' }
@@ -76,8 +100,7 @@ export default function MicroModule3DDetails({
 
     let leaderPoints = null;
     if (hasValidAnchor && !isCompactBottom) {
-        const cardTop = Math.round(Math.max(14, Math.min(safeH - 220, anchor.y - 36)));
-        const targetY = cardTop + 26;
+        const targetY = desktopTop + 26;
         const cardEdgeX = placeOnLeft ? (16 + cardWidth) : (safeW - 16 - cardWidth);
         const elbowX = placeOnLeft
             ? Math.max(cardEdgeX + 18, anchor.x - 36)

@@ -285,4 +285,240 @@ describe('MicroModule3D integration, controls, fallback UI, and editor transacti
         expect(commits[0].rows.A).toHaveLength(9);
         expect(closed).toBe(true);
     });
+
+    test('P1-04: corrupted stored config is never silently backfilled with 8 sample devices and blocks Apply until explicit repair', () => {
+        const corruptedStored = createDefaultMicroModule3DConfig();
+        delete corruptedStored.rows.B;
+
+        const commits = [];
+        let closed = false;
+        const findBtnByText = (label) => Array.from(container.querySelectorAll('button'))
+            .find((b) => b.textContent.trim() === label);
+
+        act(() => {
+            root.render(
+                <MicroModule3DEditorModal
+                    open
+                    session={{
+                        shapeId: 'mm-corrupted-1',
+                        pageToken: 'page-1',
+                        initialConfig: corruptedStored,
+                        initialSignature: JSON.stringify(corruptedStored),
+                    }}
+                    onClose={() => { closed = true; }}
+                    onApply={(cfg) => {
+                        commits.push(cfg);
+                        return { conflict: false };
+                    }}
+                />
+            );
+        });
+
+        // Row B strip must be empty (0 devices, NOT 8 sample devices)
+        expect(container.querySelectorAll('[data-row-strip="B"] [data-strip-uid]')).toHaveLength(0);
+
+        // Editing only module name and clicking Apply MUST be blocked
+        act(() => {
+            findBtnByText(t('microModule3D.tabGlobal')).click();
+        });
+        const nameInput = container.querySelector(`input[aria-label="${t('microModule3D.moduleName')}"]`);
+        act(() => {
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+            setter.call(nameInput, 'Edited Corrupted Module');
+            nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        act(() => {
+            findBtnByText(t('microModule3D.apply')).click();
+        });
+        expect(commits).toHaveLength(0);
+        expect(closed).toBe(false);
+
+        // Click explicit repair button for rows.B -> clears structural corruption flag, still requires >=1 device in Row B
+        const repairBtn = container.querySelector('button[data-repair-path="rows.B"]');
+        expect(repairBtn).toBeTruthy();
+        act(() => {
+            repairBtn.click();
+        });
+        act(() => {
+            findBtnByText(t('microModule3D.apply')).click();
+        });
+        expect(commits).toHaveLength(0);
+
+        // Explicitly add 1 IT device to Row B -> Apply succeeds and commits only that 1 Row B device
+        const addRowBIt = container.querySelector('[data-row-strip="B"] .mm3d-strip-add-btn');
+        act(() => {
+            addRowBIt.click();
+        });
+        act(() => {
+            findBtnByText(t('microModule3D.apply')).click();
+        });
+        expect(commits).toHaveLength(1);
+        expect(commits[0].rows.B).toHaveLength(1);
+        expect(closed).toBe(true);
+
+        // Also verify repairing a non-row corrupted field (e.g. appearance = "bad") is not skipped by no-op Apply
+        const badAppearance = createDefaultMicroModule3DConfig();
+        badAppearance.appearance = 'corrupted-string';
+        commits.length = 0;
+        closed = false;
+
+        act(() => {
+            root.render(
+                <MicroModule3DEditorModal
+                    open
+                    session={{
+                        shapeId: 'mm-corrupted-2',
+                        pageToken: 'page-1',
+                        initialConfig: badAppearance,
+                        initialSignature: JSON.stringify(badAppearance),
+                    }}
+                    onClose={() => { closed = true; }}
+                    onApply={(cfg) => {
+                        commits.push(cfg);
+                        return { conflict: false };
+                    }}
+                />
+            );
+        });
+        act(() => {
+            findBtnByText(t('microModule3D.apply')).click();
+        });
+        expect(commits).toHaveLength(0);
+
+        const repairAppBtn = container.querySelector('button[data-repair-path="appearance"]');
+        expect(repairAppBtn).toBeTruthy();
+        act(() => {
+            repairAppBtn.click();
+        });
+        act(() => {
+            findBtnByText(t('microModule3D.apply')).click();
+        });
+        expect(commits).toHaveLength(1);
+        expect(commits[0].appearance).toEqual({
+            roof: true,
+            trays: true,
+            labels: true,
+            background: 'light',
+        });
+    });
+
+    test('P2-03 & P2-04: single-row mode blocks moving devices to Row B while preserving Row B order, and EndPanels renders dynamic 2:4:3 schematic', () => {
+        const cfg = createDefaultMicroModule3DConfig();
+        const originalRowBCodes = cfg.rows.B.map((d) => d.code);
+        // Set front surfaces to 800 : 1600 : 1200 (2:4:3) and front right B-PDU height to 1800 mm
+        cfg.rows.A[cfg.rows.A.length - 1].depthMm = 800; // A06 front-left
+        cfg.aisleWidthMm = 1600;
+        cfg.rows.B[cfg.rows.B.length - 1].depthMm = 1200; // B-PDU front-right
+        cfg.rows.B[cfg.rows.B.length - 1].heightMm = 1800;
+
+        const findBtnByText = (label) => Array.from(container.querySelectorAll('button'))
+            .find((b) => b.textContent.trim() === label);
+
+        act(() => {
+            root.render(
+                <MicroModule3DEditorModal
+                    open
+                    session={{
+                        shapeId: 'mm-p203-p204',
+                        pageToken: 'page-1',
+                        initialConfig: cfg,
+                        initialSignature: JSON.stringify(cfg),
+                    }}
+                    onClose={() => {}}
+                    onApply={() => ({ conflict: false })}
+                />
+            );
+        });
+
+        // P2-04: Open End Doors tab -> verify front schematic uses dynamic 800fr 1600fr 1200fr (2:4:3) and shows 300mm height gap
+        act(() => {
+            findBtnByText(t('microModule3D.tabEndDoors')).click();
+        });
+        const frontSchematic = container.querySelector('[data-testid="mm3d-end-schematic-front"]');
+        expect(frontSchematic).toBeTruthy();
+        expect(frontSchematic.getAttribute('data-col-widths')).toBe('800:1600:1200');
+        expect(frontSchematic.style.gridTemplateColumns).toBe('800fr 1600fr 1200fr');
+        expect(frontSchematic.querySelector('.mm3d-end-height-gap')).toBeTruthy();
+
+        // Switch to Rear door tab -> rear uses rear cabinet depths (1100:1600:1100)
+        act(() => {
+            findBtnByText(t('microModule3D.rearDoorTitle')).click();
+        });
+        const rearSchematic = container.querySelector('[data-testid="mm3d-end-schematic-rear"]');
+        expect(rearSchematic).toBeTruthy();
+        expect(rearSchematic.getAttribute('data-col-widths')).toBe('1100:1600:1100');
+
+        // P2-03: Select B-AC in Row B, then switch to single-row mode
+        const bAcChip = container.querySelector('[data-row-strip="B"] [data-strip-code="B-AC"]');
+        act(() => {
+            bAcChip.click();
+        });
+        act(() => {
+            findBtnByText(t('microModule3D.tabGlobal')).click();
+        });
+        act(() => {
+            findBtnByText(t('microModule3D.rowMode_single')).click();
+        });
+
+        // Row B strip is hidden; switch back to Devices tab -> selection moved to Row A, and Row B button is disabled
+        expect(container.querySelector('[data-row-strip="B"]')).toBeNull();
+        act(() => {
+            findBtnByText(t('microModule3D.tabDevices')).click();
+        });
+        const inspector = container.querySelector('[data-testid="mm3d-device-inspector"]');
+        expect(inspector).toBeTruthy();
+        const rowBBtn = Array.from(inspector.querySelectorAll('.mm3d-segmented-item'))
+            .find((b) => b.textContent.trim() === t('microModule3D.rowB'));
+        expect(rowBBtn.disabled).toBe(true);
+        act(() => {
+            rowBBtn.click();
+        });
+        expect(container.querySelectorAll('[data-row-strip="A"] [data-strip-uid]')).toHaveLength(8);
+
+        // Switch back to double-row mode -> Row B devices reappear in exact original order
+        act(() => {
+            findBtnByText(t('microModule3D.tabGlobal')).click();
+        });
+        act(() => {
+            findBtnByText(t('microModule3D.rowMode_double')).click();
+        });
+        const restoredRowBCodes = Array.from(
+            container.querySelectorAll('[data-row-strip="B"] [data-strip-code]')
+        ).map((el) => el.getAttribute('data-strip-code'));
+        expect(restoredRowBCodes).toEqual(originalRowBCodes);
+    });
+
+    test('P2-01, P2-02 & P2-05: 2D fallback hides locateInside, displays full long codes, and compact 320x200 card close button stays reachable', () => {
+        const cfg = createDefaultMicroModule3DConfig();
+        cfg.rows.A[3].code = 'DC01-A-ROW01-01';
+        cfg.rows.A[4].code = 'DC01-A-ROW01-02';
+
+        act(() => {
+            root.render(
+                <MicroModule3DViewport config={cfg} width={320} height={200} />
+            );
+        });
+
+        const longCodeBtn = container.querySelector('button[data-code="DC01-A-ROW01-01"]');
+        expect(longCodeBtn).toBeTruthy();
+        act(() => {
+            longCodeBtn.click();
+        });
+
+        const card = container.querySelector('.mm3d-detail-card.is-bottom');
+        expect(card).toBeTruthy();
+        expect(card.textContent).toContain('DC01-A-ROW01-01');
+        // P2-05: 2D fallback must NOT render 3D locateInside button
+        expect(card.textContent).not.toContain(t('microModule3D.locateInside'));
+        // P2-01: At 320x200, card maxHeight is clamped to <= 150px with auto scroll, and close button closes card
+        expect(parseInt(card.style.maxHeight, 10)).toBeLessThanOrEqual(150);
+        expect(card.style.overflowY).toBe('auto');
+
+        const closeBtn = card.querySelector('.mm3d-detail-close');
+        expect(closeBtn).toBeTruthy();
+        act(() => {
+            closeBtn.click();
+        });
+        expect(container.querySelector('.mm3d-detail-card')).toBeNull();
+    });
 });

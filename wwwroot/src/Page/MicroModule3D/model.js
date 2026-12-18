@@ -135,7 +135,7 @@ const prepareStoredSlot = (slotRaw) => {
         cloned.text = resolveI18nToken(cloned.text);
     }
     if (!cloned.kind) {
-        cloned.kind = 'none';
+        cloned.kind = '';
     }
     return cloned;
 };
@@ -149,21 +149,22 @@ const prepareStoredEnd = (endRaw) => {
     };
 };
 
-const prepareStoredDevice = (item) => {
+const prepareStoredDevice = (item, rowKey = 'A', index = 0) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
         return {
-            uid: generateDeviceUid('d'),
+            __invalidDevice: true,
+            __tempKey: `__invalid_${rowKey}_${index}`,
+            uid: `__invalid_${rowKey}_${index}`,
             code: '',
-            type: 'it',
-            widthMm: 600,
-            depthMm: DEFAULT_CABINET_DEPTH_MM,
-            heightMm: DEFAULT_CABINET_HEIGHT_MM,
-            uCapacity: 42,
+            type: '',
+            widthMm: '',
+            depthMm: '',
+            heightMm: '',
         };
     }
     const cloned = deepClone(item);
     if (typeof cloned.uid !== 'string' || !cloned.uid.trim()) {
-        cloned.uid = generateDeviceUid('d');
+        cloned.__tempKey = `__missing_uid_${rowKey}_${index}`;
     }
     if (typeof cloned.code === 'string') {
         cloned.code = resolveI18nToken(cloned.code);
@@ -174,9 +175,92 @@ const prepareStoredDevice = (item) => {
     return cloned;
 };
 
+export const clearStoredCorruptedPath = (draft, path) => {
+    if (!draft || typeof draft !== 'object' || !draft.__corrupted) {
+        return draft;
+    }
+    const nextCorrupted = { ...draft.__corrupted };
+    delete nextCorrupted[path];
+    if ((path === 'rows.A' || path === 'rows.B') && !nextCorrupted['rows.A'] && !nextCorrupted['rows.B']) {
+        delete nextCorrupted.rows;
+    }
+    if (path.startsWith('ends.front.') && !Object.keys(nextCorrupted).some((k) => k.startsWith('ends.front.'))) {
+        delete nextCorrupted['ends.front'];
+    }
+    if (path.startsWith('ends.rear.') && !Object.keys(nextCorrupted).some((k) => k.startsWith('ends.rear.'))) {
+        delete nextCorrupted['ends.rear'];
+    }
+    if ((path.startsWith('ends.')) && !Object.keys(nextCorrupted).some((k) => k !== 'ends' && k.startsWith('ends.'))) {
+        delete nextCorrupted.ends;
+    }
+    const next = { ...draft };
+    if (Object.keys(nextCorrupted).length > 0) {
+        next.__corrupted = nextCorrupted;
+    } else {
+        delete next.__corrupted;
+    }
+    return next;
+};
+
+export const repairStoredCorruptedPath = (draft, path) => {
+    if (!draft || typeof draft !== 'object') return draft;
+    const defaults = createDefaultMicroModule3DConfig({ freshUids: false });
+    let next = deepClone(draft);
+
+    if (path === '') {
+        next = {
+            ...defaults,
+            rows: { A: [], B: [] },
+        };
+        delete next.__corrupted;
+        return next;
+    }
+    if (path === 'schemaVersion') {
+        next.schemaVersion = MICRO_MODULE_3D_SCHEMA_VERSION;
+    } else if (path === 'rowMode') {
+        next.rowMode = ROW_MODES.includes(next.rowMode) ? next.rowMode : 'double';
+    } else if (path === 'rows') {
+        next.rows = {
+            A: Array.isArray(next.rows && next.rows.A) ? next.rows.A : [],
+            B: Array.isArray(next.rows && next.rows.B) ? next.rows.B : [],
+        };
+    } else if (path === 'rows.A') {
+        if (!next.rows || typeof next.rows !== 'object') next.rows = { A: [], B: [] };
+        if (!Array.isArray(next.rows.A)) next.rows.A = [];
+    } else if (path === 'rows.B') {
+        if (!next.rows || typeof next.rows !== 'object') next.rows = { A: [], B: [] };
+        if (!Array.isArray(next.rows.B)) next.rows.B = [];
+    } else if (path === 'ends') {
+        next.ends = deepClone(defaults.ends);
+        ['ends.front', 'ends.rear', 'ends.front.left', 'ends.front.right', 'ends.front.header', 'ends.rear.left', 'ends.rear.right', 'ends.rear.header'].forEach((sub) => {
+            next = clearStoredCorruptedPath(next, sub);
+        });
+    } else if (path === 'ends.front' || path === 'ends.rear') {
+        const ek = path.split('.')[1];
+        if (!next.ends || typeof next.ends !== 'object') next.ends = deepClone(defaults.ends);
+        next.ends[ek] = deepClone(defaults.ends[ek]);
+        ['left', 'right', 'header'].forEach((sk) => {
+            next = clearStoredCorruptedPath(next, `ends.${ek}.${sk}`);
+        });
+    } else if (path.startsWith('ends.front.') || path.startsWith('ends.rear.')) {
+        const [, ek, sk] = path.split('.');
+        if (!next.ends || typeof next.ends !== 'object') next.ends = deepClone(defaults.ends);
+        if (!next.ends[ek] || typeof next.ends[ek] !== 'object') next.ends[ek] = { left: { kind: 'none' }, right: { kind: 'none' }, header: { kind: 'none' } };
+        next.ends[ek][sk] = { kind: 'none' };
+    } else if (path === 'appearance') {
+        next.appearance = deepClone(defaults.appearance);
+    } else if (path === 'view') {
+        next.view = deepClone(defaults.view);
+    }
+
+    return clearStoredCorruptedPath(next, path);
+};
+
 /**
- * Parses raw config while strictly distinguishing first creation vs stored readback
- * and preserving unknown higher schema versions read-only without mutation.
+ * Parses raw config while strictly distinguishing first creation vs stored readback:
+ * - Only newly created widgets (rawConfig == null) receive the 16-device default sample.
+ * - Stored configs preserve missing/malformed errors and rawSnapshot without silent device backfill.
+ * - Unknown higher schema versions (> 1) are preserved read-only without mutation.
  */
 export const parseMicroModule3DSource = (rawConfig) => {
     if (rawConfig === undefined || rawConfig === null) {
@@ -199,51 +283,126 @@ export const parseMicroModule3DSource = (rawConfig) => {
         };
     }
 
+    const defaults = createDefaultMicroModule3DConfig({ freshUids: false });
+
     if (typeof rawConfig !== 'object' || Array.isArray(rawConfig)) {
         return {
             mode: 'invalid-root',
             readOnly: false,
             unknownVersion: null,
-            draft: createDefaultMicroModule3DConfig({ freshUids: false }),
-            rawSnapshot: rawConfig,
+            draft: {
+                schemaVersion: MICRO_MODULE_3D_SCHEMA_VERSION,
+                name: '',
+                rowMode: 'double',
+                aisleWidthMm: DEFAULT_AISLE_WIDTH_MM,
+                rows: { A: [], B: [] },
+                ends: {
+                    front: { left: { kind: 'none' }, right: { kind: 'none' }, header: { kind: 'none' } },
+                    rear: { left: { kind: 'none' }, right: { kind: 'none' }, header: { kind: 'none' } },
+                },
+                appearance: deepClone(defaults.appearance),
+                view: deepClone(defaults.view),
+                __corrupted: {
+                    '': { code: 'corrupted-root', path: '' },
+                },
+            },
+            rawSnapshot: deepClone(rawConfig),
         };
     }
 
-    const defaults = createDefaultMicroModule3DConfig({ freshUids: false });
-    const rowsRaw = rawConfig.rows && typeof rawConfig.rows === 'object' ? rawConfig.rows : {};
-    const endsRaw = rawConfig.ends && typeof rawConfig.ends === 'object' ? rawConfig.ends : {};
-    const appearanceRaw = rawConfig.appearance && typeof rawConfig.appearance === 'object' ? rawConfig.appearance : {};
-    const viewRaw = rawConfig.view && typeof rawConfig.view === 'object' ? rawConfig.view : {};
+    const corrupted = {};
+    const rowsValidObj = Boolean(rawConfig.rows && typeof rawConfig.rows === 'object' && !Array.isArray(rawConfig.rows));
+    const rowsRaw = rowsValidObj ? rawConfig.rows : {};
+    if (!rowsValidObj) {
+        corrupted.rows = { code: 'corrupted-field', path: 'rows', field: 'rows' };
+        corrupted['rows.A'] = { code: 'invalid-row-data', path: 'rows.A', rowKey: 'A' };
+        corrupted['rows.B'] = { code: 'invalid-row-data', path: 'rows.B', rowKey: 'B' };
+    } else {
+        if (!Array.isArray(rowsRaw.A)) {
+            corrupted['rows.A'] = { code: 'invalid-row-data', path: 'rows.A', rowKey: 'A' };
+        }
+        if (rawConfig.rowMode === 'single') {
+            if (rowsRaw.B !== undefined && !Array.isArray(rowsRaw.B)) {
+                corrupted['rows.B'] = { code: 'invalid-row-data', path: 'rows.B', rowKey: 'B' };
+            }
+        } else if (!Array.isArray(rowsRaw.B)) {
+            corrupted['rows.B'] = { code: 'invalid-row-data', path: 'rows.B', rowKey: 'B' };
+        }
+    }
+
+    const endsValidObj = Boolean(rawConfig.ends && typeof rawConfig.ends === 'object' && !Array.isArray(rawConfig.ends));
+    const endsRaw = endsValidObj ? rawConfig.ends : {};
+    if (!endsValidObj) {
+        corrupted.ends = { code: 'corrupted-field', path: 'ends', field: 'ends' };
+    } else {
+        ['front', 'rear'].forEach((ek) => {
+            const eVal = endsRaw[ek];
+            if (!eVal || typeof eVal !== 'object' || Array.isArray(eVal)) {
+                corrupted[`ends.${ek}`] = { code: 'corrupted-field', path: `ends.${ek}`, field: `ends.${ek}` };
+            } else {
+                ['left', 'right', 'header'].forEach((sk) => {
+                    const sVal = eVal[sk];
+                    if (!sVal || typeof sVal !== 'object' || Array.isArray(sVal) || typeof sVal.kind !== 'string') {
+                        corrupted[`ends.${ek}.${sk}`] = { code: 'corrupted-field', path: `ends.${ek}.${sk}`, field: `ends.${ek}.${sk}` };
+                    }
+                });
+            }
+        });
+    }
+
+    const appValidObj = Boolean(rawConfig.appearance && typeof rawConfig.appearance === 'object' && !Array.isArray(rawConfig.appearance));
+    const appearanceRaw = appValidObj ? rawConfig.appearance : {};
+    if (!appValidObj) {
+        corrupted.appearance = { code: 'corrupted-field', path: 'appearance', field: 'appearance' };
+    }
+
+    const viewValidObj = Boolean(rawConfig.view && typeof rawConfig.view === 'object' && !Array.isArray(rawConfig.view));
+    const viewRaw = viewValidObj ? rawConfig.view : {};
+    if (!viewValidObj) {
+        corrupted.view = { code: 'corrupted-field', path: 'view', field: 'view' };
+    }
+
+    if (!ROW_MODES.includes(rawConfig.rowMode)) {
+        corrupted.rowMode = { code: 'corrupted-field', path: 'rowMode', field: 'rowMode' };
+    }
 
     const draft = {
-        schemaVersion: rawConfig.schemaVersion === undefined ? MICRO_MODULE_3D_SCHEMA_VERSION : rawConfig.schemaVersion,
-        name: rawConfig.name === undefined ? defaults.name : (typeof rawConfig.name === 'string' ? resolveI18nToken(rawConfig.name) : rawConfig.name),
-        rowMode: rawConfig.rowMode === undefined ? defaults.rowMode : rawConfig.rowMode,
-        aisleWidthMm: rawConfig.aisleWidthMm === undefined ? defaults.aisleWidthMm : rawConfig.aisleWidthMm,
+        schemaVersion: rawConfig.schemaVersion,
+        name: typeof rawConfig.name === 'string' ? resolveI18nToken(rawConfig.name) : rawConfig.name,
+        rowMode: rawConfig.rowMode,
+        aisleWidthMm: rawConfig.aisleWidthMm,
         rows: {
-            A: Array.isArray(rowsRaw.A) ? rowsRaw.A.map(prepareStoredDevice) : deepClone(defaults.rows.A),
-            B: Array.isArray(rowsRaw.B) ? rowsRaw.B.map(prepareStoredDevice) : deepClone(defaults.rows.B),
+            A: Array.isArray(rowsRaw.A) ? rowsRaw.A.map((it, idx) => prepareStoredDevice(it, 'A', idx)) : [],
+            B: Array.isArray(rowsRaw.B) ? rowsRaw.B.map((it, idx) => prepareStoredDevice(it, 'B', idx)) : [],
         },
         ends: {
-            front: endsRaw.front ? prepareStoredEnd(endsRaw.front) : deepClone(defaults.ends.front),
-            rear: endsRaw.rear ? prepareStoredEnd(endsRaw.rear) : deepClone(defaults.ends.rear),
+            front: endsRaw.front ? prepareStoredEnd(endsRaw.front) : { left: { kind: 'none' }, right: { kind: 'none' }, header: { kind: 'none' } },
+            rear: endsRaw.rear ? prepareStoredEnd(endsRaw.rear) : { left: { kind: 'none' }, right: { kind: 'none' }, header: { kind: 'none' } },
         },
-        appearance: {
-            roof: appearanceRaw.roof === undefined ? defaults.appearance.roof : appearanceRaw.roof,
-            trays: appearanceRaw.trays === undefined ? defaults.appearance.trays : appearanceRaw.trays,
-            labels: appearanceRaw.labels === undefined ? defaults.appearance.labels : appearanceRaw.labels,
-            background: appearanceRaw.background === undefined ? defaults.appearance.background : appearanceRaw.background,
-        },
-        view: {
-            azimuthDeg: viewRaw.azimuthDeg === undefined ? defaults.view.azimuthDeg : viewRaw.azimuthDeg,
-            elevationDeg: viewRaw.elevationDeg === undefined ? defaults.view.elevationDeg : viewRaw.elevationDeg,
-            zoom: viewRaw.zoom === undefined ? defaults.view.zoom : viewRaw.zoom,
-            autoRotate: viewRaw.autoRotate === undefined ? defaults.view.autoRotate : viewRaw.autoRotate,
-            direction: viewRaw.direction === undefined ? defaults.view.direction : viewRaw.direction,
-            speedDegPerSec: viewRaw.speedDegPerSec === undefined ? defaults.view.speedDegPerSec : viewRaw.speedDegPerSec,
-            resumeDelayMs: viewRaw.resumeDelayMs === undefined ? defaults.view.resumeDelayMs : viewRaw.resumeDelayMs,
-        },
+        appearance: appValidObj
+            ? {
+                roof: appearanceRaw.roof,
+                trays: appearanceRaw.trays,
+                labels: appearanceRaw.labels,
+                background: appearanceRaw.background,
+            }
+            : deepClone(defaults.appearance),
+        view: viewValidObj
+            ? {
+                azimuthDeg: viewRaw.azimuthDeg,
+                elevationDeg: viewRaw.elevationDeg,
+                zoom: viewRaw.zoom,
+                autoRotate: viewRaw.autoRotate,
+                direction: viewRaw.direction,
+                speedDegPerSec: viewRaw.speedDegPerSec,
+                resumeDelayMs: viewRaw.resumeDelayMs,
+            }
+            : deepClone(defaults.view),
     };
+
+    if (Object.keys(corrupted).length > 0) {
+        draft.__corrupted = corrupted;
+    }
 
     return {
         mode: 'stored',

@@ -180,18 +180,23 @@ export const computeMicroModuleLayout = (rawConfig) => {
         : DEFAULT_CABINET_HEIGHT_MM;
     const structureHeightMm = Math.max(HEADER_BEAM_HEIGHT_MM + 600, maxDeviceHeightMm);
 
-    const frontADepth = rowA.items.length > 0
-        ? rowA.items[rowA.items.length - 1].depthMm
-        : DEFAULT_CABINET_DEPTH_MM;
-    const frontBDepth = rowB.items.length > 0
-        ? rowB.items[rowB.items.length - 1].depthMm
-        : DEFAULT_CABINET_DEPTH_MM;
-    const rearADepth = rowA.items.length > 0
-        ? rowA.items[0].depthMm
-        : DEFAULT_CABINET_DEPTH_MM;
-    const rearBDepth = rowB.items.length > 0
-        ? rowB.items[0].depthMm
-        : DEFAULT_CABINET_DEPTH_MM;
+    const frontAItem = rowA.items.length > 0 ? rowA.items[rowA.items.length - 1] : null;
+    const frontBItem = rowB.items.length > 0 ? rowB.items[rowB.items.length - 1] : null;
+    const rearAItem = rowA.items.length > 0 ? rowA.items[0] : null;
+    const rearBItem = rowB.items.length > 0 ? rowB.items[0] : null;
+
+    const frontADepth = frontAItem ? frontAItem.depthMm : DEFAULT_CABINET_DEPTH_MM;
+    const frontAHeight = frontAItem ? frontAItem.heightMm : DEFAULT_CABINET_HEIGHT_MM;
+    const frontBDepth = frontBItem ? frontBItem.depthMm : DEFAULT_CABINET_DEPTH_MM;
+    const frontBHeight = frontBItem ? frontBItem.heightMm : DEFAULT_CABINET_HEIGHT_MM;
+
+    const rearADepth = rearAItem ? rearAItem.depthMm : DEFAULT_CABINET_DEPTH_MM;
+    const rearAHeight = rearAItem ? rearAItem.heightMm : DEFAULT_CABINET_HEIGHT_MM;
+    const rearBDepth = rearBItem ? rearBItem.depthMm : DEFAULT_CABINET_DEPTH_MM;
+    const rearBHeight = rearBItem ? rearBItem.heightMm : DEFAULT_CABINET_HEIGHT_MM;
+
+    const frontEnvelopeHeightMm = Math.max(HEADER_BEAM_HEIGHT_MM + 600, frontAHeight, frontBHeight);
+    const rearEnvelopeHeightMm = Math.max(HEADER_BEAM_HEIGHT_MM + 600, rearAHeight, rearBHeight);
 
     const rearPlaneX = -maxLengthMm;
 
@@ -199,25 +204,33 @@ export const computeMicroModuleLayout = (rawConfig) => {
         front: {
             planeX: 0,
             normalX: 1,
-            doorClearHeightMm: structureHeightMm - HEADER_BEAM_HEIGHT_MM,
+            envelopeHeightMm: frontEnvelopeHeightMm,
+            doorClearHeightMm: frontEnvelopeHeightMm - HEADER_BEAM_HEIGHT_MM,
+            heightGapMm: Math.abs(frontAHeight - frontBHeight),
             left: {
                 rowSide: 'A',
+                deviceUid: frontAItem ? frontAItem.uid : null,
+                deviceCode: frontAItem ? frontAItem.code : '',
                 widthMm: frontADepth,
-                heightMm: structureHeightMm,
+                heightMm: frontAHeight,
+                topGapMm: Math.max(0, frontEnvelopeHeightMm - frontAHeight),
                 centerMm: {
                     x: 0,
-                    y: structureHeightMm / 2,
+                    y: frontAHeight / 2,
                     z: aisleWidthMm / 2 + frontADepth / 2,
                 },
                 normalX: 1,
             },
             right: {
                 rowSide: 'B',
+                deviceUid: frontBItem ? frontBItem.uid : null,
+                deviceCode: frontBItem ? frontBItem.code : '',
                 widthMm: frontBDepth,
-                heightMm: structureHeightMm,
+                heightMm: frontBHeight,
+                topGapMm: Math.max(0, frontEnvelopeHeightMm - frontBHeight),
                 centerMm: {
                     x: 0,
-                    y: structureHeightMm / 2,
+                    y: frontBHeight / 2,
                     z: -(aisleWidthMm / 2 + frontBDepth / 2),
                 },
                 normalX: 1,
@@ -228,7 +241,7 @@ export const computeMicroModuleLayout = (rawConfig) => {
                 heightMm: HEADER_BEAM_HEIGHT_MM,
                 centerMm: {
                     x: 0,
-                    y: structureHeightMm - HEADER_BEAM_HEIGHT_MM / 2,
+                    y: frontEnvelopeHeightMm - HEADER_BEAM_HEIGHT_MM / 2,
                     z: 0,
                 },
                 normalX: 1,
@@ -237,25 +250,33 @@ export const computeMicroModuleLayout = (rawConfig) => {
         rear: {
             planeX: rearPlaneX,
             normalX: -1,
-            doorClearHeightMm: structureHeightMm - HEADER_BEAM_HEIGHT_MM,
+            envelopeHeightMm: rearEnvelopeHeightMm,
+            doorClearHeightMm: rearEnvelopeHeightMm - HEADER_BEAM_HEIGHT_MM,
+            heightGapMm: Math.abs(rearAHeight - rearBHeight),
             left: {
                 rowSide: 'B',
+                deviceUid: rearBItem ? rearBItem.uid : null,
+                deviceCode: rearBItem ? rearBItem.code : '',
                 widthMm: rearBDepth,
-                heightMm: structureHeightMm,
+                heightMm: rearBHeight,
+                topGapMm: Math.max(0, rearEnvelopeHeightMm - rearBHeight),
                 centerMm: {
                     x: rearPlaneX,
-                    y: structureHeightMm / 2,
+                    y: rearBHeight / 2,
                     z: -(aisleWidthMm / 2 + rearBDepth / 2),
                 },
                 normalX: -1,
             },
             right: {
                 rowSide: 'A',
+                deviceUid: rearAItem ? rearAItem.uid : null,
+                deviceCode: rearAItem ? rearAItem.code : '',
                 widthMm: rearADepth,
-                heightMm: structureHeightMm,
+                heightMm: rearAHeight,
+                topGapMm: Math.max(0, rearEnvelopeHeightMm - rearAHeight),
                 centerMm: {
                     x: rearPlaneX,
-                    y: structureHeightMm / 2,
+                    y: rearAHeight / 2,
                     z: aisleWidthMm / 2 + rearADepth / 2,
                 },
                 normalX: -1,
@@ -266,13 +287,46 @@ export const computeMicroModuleLayout = (rawConfig) => {
                 heightMm: HEADER_BEAM_HEIGHT_MM,
                 centerMm: {
                     x: rearPlaneX,
-                    y: structureHeightMm - HEADER_BEAM_HEIGHT_MM / 2,
+                    y: rearEnvelopeHeightMm - HEADER_BEAM_HEIGHT_MM / 2,
                     z: 0,
                 },
                 normalX: -1,
             },
         },
     };
+
+    // Detect vertical containment gaps caused by shorter cabinets in dual-row contained mode.
+    const heightGaps = [];
+    if (rowMode === 'double' && visibleItems.length > 0) {
+        visibleItems.forEach((item) => {
+            if (item.heightMm < maxDeviceHeightMm) {
+                const rowItems = item.rowKey === 'A' ? rowA.items : rowB.items;
+                const isFrontEnd = item.index === rowItems.length - 1;
+                const isRearEnd = item.index === 0 && (!hasGap || shortRow !== item.rowKey);
+                heightGaps.push({
+                    uid: item.uid,
+                    code: item.code,
+                    rowKey: item.rowKey,
+                    index: item.index,
+                    actualHeightMm: item.heightMm,
+                    targetHeightMm: maxDeviceHeightMm,
+                    gapMm: maxDeviceHeightMm - item.heightMm,
+                    isFrontEnd,
+                    isRearEnd,
+                    frontSlotKey: isFrontEnd ? (item.rowKey === 'A' ? 'left' : 'right') : null,
+                    rearSlotKey: isRearEnd ? (item.rowKey === 'B' ? 'left' : 'right') : null,
+                    boxMm: {
+                        minX: item.boxMm.minX,
+                        maxX: item.boxMm.maxX,
+                        minY: item.heightMm,
+                        maxY: maxDeviceHeightMm,
+                        minZ: item.boxMm.minZ,
+                        maxZ: item.boxMm.maxZ,
+                    },
+                });
+            }
+        });
+    }
 
     const endsRaw = cfg.ends && typeof cfg.ends === 'object' ? cfg.ends : {};
     const frontRaw = endsRaw.front && typeof endsRaw.front === 'object' ? endsRaw.front : {};
@@ -346,6 +400,9 @@ export const computeMicroModuleLayout = (rawConfig) => {
         z: (minZ + maxZ) / 2,
     };
     const radiusMm = Math.hypot(sizeMm.x, sizeMm.y, sizeMm.z) / 2;
+    // Include architectural plinth step (+300 mm total in X/Z, +82 mm below Y=0) & end-door bezel depth
+    // so narrow aspect ratios (e.g. 360x800) frame the complete base and top without horizontal clipping.
+    const visualEnvelopeRadiusMm = Math.hypot(sizeMm.x + 320, sizeMm.y + 160, sizeMm.z + 320) / 2;
 
     return {
         rowMode,
@@ -369,6 +426,7 @@ export const computeMicroModuleLayout = (rawConfig) => {
             end: hasGap ? 'rear' : null,
             rangeX: gapRangeX,
         },
+        heightGaps,
         visibility: {
             frontDoor: frontDoorVisible,
             rearDoor: rearDoorVisible,
@@ -389,6 +447,7 @@ export const computeMicroModuleLayout = (rawConfig) => {
             size: sizeMm,
             center: centerMm,
             radius: radiusMm,
+            visualRadius: visualEnvelopeRadiusMm,
         },
     };
 };

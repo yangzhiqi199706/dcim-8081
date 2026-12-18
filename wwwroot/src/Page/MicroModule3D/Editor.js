@@ -6,9 +6,11 @@ import {
     ROTATE_DIRECTIONS,
     ROW_KEYS,
     changeDeviceType,
+    clearStoredCorruptedPath,
     createNewDeviceForRow,
     deepClone,
     parseMicroModule3DSource,
+    repairStoredCorruptedPath,
     sanitizeDraftForCommit,
 } from './model';
 import { computeMicroModuleLayout } from './layout';
@@ -21,6 +23,16 @@ const parseInputNumber = (raw) => {
     if (raw === '') return '';
     const num = Number(raw);
     return Number.isNaN(num) ? raw : num;
+};
+
+const getDeviceSelectKey = (item, rowKey, index) => {
+    if (item && typeof item.uid === 'string' && item.uid.trim()) {
+        return item.uid;
+    }
+    if (item && item.__tempKey) {
+        return item.__tempKey;
+    }
+    return `${rowKey}-${index}`;
 };
 
 /**
@@ -193,11 +205,15 @@ export default function MicroModule3DEditorModal({
     ROW_KEYS.forEach((rk) => {
         const list = (draft.rows && Array.isArray(draft.rows[rk])) ? draft.rows[rk] : [];
         list.forEach((item, index) => {
-            if (item && item.uid === selectedUid) {
+            if (item && getDeviceSelectKey(item, rk, index) === selectedUid) {
                 selectedLocation = { rowKey: rk, index, device: item, rowLength: list.length };
             }
         });
     });
+
+    const handleRepairCorrupted = (path) => {
+        pushDraft((next) => repairStoredCorruptedPath(next, path));
+    };
 
     const handleAddDevice = (rowKey, type, customWidthMm, prepend = false) => {
         const created = createNewDeviceForRow(draft, rowKey, type, customWidthMm);
@@ -209,20 +225,22 @@ export default function MicroModule3DEditorModal({
             } else {
                 next.rows[rowKey].push(created);
             }
-            return next;
+            return clearStoredCorruptedPath(next, `rows.${rowKey}`);
         });
         setSelectedUid(created.uid);
         setActiveTab('devices');
     };
 
     const handleMoveDevice = (uid, targetRow, targetIndex) => {
+        if (draft.rowMode === 'single' && targetRow === 'B') return;
         pushDraft((next) => {
+            if (next.rowMode === 'single' && targetRow === 'B') return next;
             let removed = null;
             let sourceRow = null;
             let sourceIndex = -1;
             ROW_KEYS.forEach((rk) => {
                 const arr = Array.isArray(next.rows[rk]) ? next.rows[rk] : [];
-                const idx = arr.findIndex((it) => it && it.uid === uid);
+                const idx = arr.findIndex((it, i) => it && getDeviceSelectKey(it, rk, i) === uid);
                 if (idx >= 0) {
                     sourceRow = rk;
                     sourceIndex = idx;
@@ -237,7 +255,7 @@ export default function MicroModule3DEditorModal({
             }
             destArr.splice(insertAt, 0, removed);
             next.rows[targetRow] = destArr;
-            return next;
+            return clearStoredCorruptedPath(next, `rows.${targetRow}`);
         });
     };
 
@@ -257,25 +275,27 @@ export default function MicroModule3DEditorModal({
 
     const handleSwitchSelectedRow = (targetRow) => {
         if (!selectedLocation || selectedLocation.rowKey === targetRow) return;
-        const { device } = selectedLocation;
+        if (draft.rowMode === 'single' && targetRow === 'B') return;
+        const { index, device } = selectedLocation;
         pushDraft((next) => {
-            next.rows[selectedLocation.rowKey] = next.rows[selectedLocation.rowKey].filter((d) => d.uid !== device.uid);
+            if (next.rowMode === 'single' && targetRow === 'B') return next;
+            next.rows[selectedLocation.rowKey] = (next.rows[selectedLocation.rowKey] || []).filter((_, i) => i !== index);
             if (!Array.isArray(next.rows[targetRow])) next.rows[targetRow] = [];
             next.rows[targetRow].push(deepClone(device));
-            return next;
+            return clearStoredCorruptedPath(next, `rows.${targetRow}`);
         });
     };
 
     const handleRemoveSelected = () => {
         if (!selectedLocation) return;
-        const { rowKey, index, device } = selectedLocation;
+        const { rowKey, index } = selectedLocation;
         let fallbackUid = null;
         const sameRow = draft.rows[rowKey] || [];
-        if (sameRow[index + 1]) fallbackUid = sameRow[index + 1].uid;
-        else if (sameRow[index - 1]) fallbackUid = sameRow[index - 1].uid;
+        if (sameRow[index + 1]) fallbackUid = getDeviceSelectKey(sameRow[index + 1], rowKey, index + 1);
+        else if (sameRow[index - 1]) fallbackUid = getDeviceSelectKey(sameRow[index - 1], rowKey, index - 1);
 
         pushDraft((next) => {
-            next.rows[rowKey] = (next.rows[rowKey] || []).filter((d) => d.uid !== device.uid);
+            next.rows[rowKey] = (next.rows[rowKey] || []).filter((_, i) => i !== index);
             return next;
         });
         setSelectedUid(fallbackUid);
@@ -319,7 +339,7 @@ export default function MicroModule3DEditorModal({
                 elevationDeg: angles.elevationDeg,
                 zoom: angles.zoom,
             };
-            return next;
+            return clearStoredCorruptedPath(next, 'view');
         });
     };
 
@@ -335,8 +355,9 @@ export default function MicroModule3DEditorModal({
         const committedConfig = sanitizeDraftForCommit(draft);
         const initialSanitized = sanitizeDraftForCommit(parsedInitial.draft);
 
-        // No-op Apply closes cleanly without creating an extra undo step on the host canvas
-        if (JSON.stringify(committedConfig) === JSON.stringify(initialSanitized)) {
+        // No-op Apply closes cleanly without creating an extra undo step on the host canvas,
+        // unless the user explicitly repaired a structurally corrupted stored configuration.
+        if (!parsedInitial.draft.__corrupted && JSON.stringify(committedConfig) === JSON.stringify(initialSanitized)) {
             if (onClose) onClose();
             return;
         }
@@ -417,7 +438,8 @@ export default function MicroModule3DEditorModal({
                             </button>
                         )}
                         {items.map((item, idx) => {
-                            const isSelected = item.uid === selectedUid;
+                            const itemKey = getDeviceSelectKey(item, rowKey, idx);
+                            const isSelected = itemKey === selectedUid;
                             const isDropBefore = Boolean(
                                 dragState
                                 && dragState.targetRow === rowKey
@@ -426,24 +448,24 @@ export default function MicroModule3DEditorModal({
                             const hasItemError = getDeviceIssues(rowKey, idx).some((i) => i.severity === 'error');
                             return (
                                 <button
-                                    key={item.uid}
+                                    key={itemKey}
                                     type="button"
                                     draggable={!parsedInitial.readOnly}
-                                    data-strip-uid={item.uid}
-                                    data-strip-code={item.code}
-                                    className={`mm3d-strip-chip is-${item.type}${isSelected ? ' is-selected' : ''}${isDropBefore ? ' is-drop-before' : ''}`}
+                                    data-strip-uid={itemKey}
+                                    data-strip-code={item && item.code}
+                                    className={`mm3d-strip-chip is-${(item && item.type) || 'it'}${isSelected ? ' is-selected' : ''}${isDropBefore ? ' is-drop-before' : ''}`}
                                     style={hasItemError ? { borderColor: '#dc2626', background: '#fef2f2', color: '#b91c1c' } : undefined}
                                     onClick={() => {
-                                        setSelectedUid(item.uid);
+                                        setSelectedUid(itemKey);
                                         setActiveTab('devices');
                                     }}
                                     onDragStart={(e) => {
                                         if (e.dataTransfer) {
                                             e.dataTransfer.effectAllowed = 'move';
-                                            e.dataTransfer.setData('text/plain', item.uid);
+                                            e.dataTransfer.setData('text/plain', itemKey);
                                         }
                                         setDragState({
-                                            uid: item.uid,
+                                            uid: itemKey,
                                             fromRow: rowKey,
                                             targetRow: rowKey,
                                             targetIndex: idx,
@@ -470,7 +492,7 @@ export default function MicroModule3DEditorModal({
                                     onDragEnd={() => setDragState(null)}
                                 >
                                     <span className="mm3d-strip-grip" aria-hidden="true">⋮⋮</span>
-                                    <span>{item.code || `#${idx + 1}`}</span>
+                                    <span>{(item && item.code) || `#${idx + 1}`}</span>
                                 </button>
                             );
                         })}
@@ -509,7 +531,17 @@ export default function MicroModule3DEditorModal({
                 </div>
                 {rowEmptyErrors.map((err, i) => (
                     <div key={i} className="mm3d-inline-error" role="alert" style={{ marginLeft: 46 }}>
-                        {err.message}
+                        <span>{err.message}</span>
+                        {err.params && err.params.repairable && (
+                            <button
+                                type="button"
+                                className="mm3d-repair-inline-btn"
+                                data-repair-path={err.path}
+                                onClick={() => handleRepairCorrupted(err.path)}
+                            >
+                                {t('microModule3D.repairCorruptedField')}
+                            </button>
+                        )}
                     </div>
                 ))}
             </div>
@@ -535,8 +567,8 @@ export default function MicroModule3DEditorModal({
         return (
             <div className="mm3d-panel-section" data-testid="mm3d-device-inspector">
                 <h3 className="mm3d-panel-heading">
-                    <span className={`mm3d-type-dot is-${device.type}`} />
-                    <span>{t(`microModule3D.type_${device.type}`)}</span>
+                    <span className={`mm3d-type-dot is-${device.type || 'it'}`} />
+                    <span>{DEVICE_TYPES.includes(device.type) ? t(`microModule3D.type_${device.type}`) : t('microModule3D.tabDeviceAttr')}</span>
                 </h3>
 
                 <label className="mm3d-field">
@@ -568,7 +600,7 @@ export default function MicroModule3DEditorModal({
                     <select
                         aria-label={t('microModule3D.deviceType')}
                         className="mm3d-select"
-                        value={device.type}
+                        value={DEVICE_TYPES.includes(device.type) ? device.type : 'it'}
                         onChange={(e) => handleUpdateSelectedField('type', e.target.value)}
                     >
                         {DEVICE_TYPES.map((tp) => (
@@ -586,6 +618,7 @@ export default function MicroModule3DEditorModal({
                             <button
                                 key={rk}
                                 type="button"
+                                disabled={draft.rowMode === 'single' && rk === 'B'}
                                 className={`mm3d-segmented-item${rowKey === rk ? ' is-active' : ''}`}
                                 onClick={() => handleSwitchSelectedRow(rk)}
                             >
@@ -712,7 +745,23 @@ export default function MicroModule3DEditorModal({
                                 key={rm}
                                 type="button"
                                 className={`mm3d-segmented-item${draft.rowMode === rm ? ' is-active' : ''}`}
-                                onClick={() => pushDraft((next) => ({ ...next, rowMode: rm }))}
+                                onClick={() => {
+                                    pushDraft((next) => clearStoredCorruptedPath({ ...next, rowMode: rm }, 'rowMode'));
+                                    if (rm === 'single') {
+                                        if (selectedLocation && selectedLocation.rowKey === 'B') {
+                                            const firstA = draft.rows && Array.isArray(draft.rows.A) && draft.rows.A[0];
+                                            setSelectedUid(firstA ? getDeviceSelectKey(firstA, 'A', 0) : null);
+                                        }
+                                        if (sceneApiRef.current && typeof sceneApiRef.current.setViewMode === 'function') {
+                                            const stats = typeof sceneApiRef.current.getDebugStats === 'function'
+                                                ? sceneApiRef.current.getDebugStats()
+                                                : null;
+                                            if (!stats || stats.viewMode === 'inside') {
+                                                sceneApiRef.current.setViewMode('orbit');
+                                            }
+                                        }
+                                    }
+                                }}
                             >
                                 {t(`microModule3D.rowMode_${rm}`)}
                             </button>
@@ -740,10 +789,10 @@ export default function MicroModule3DEditorModal({
                     <input
                         type="checkbox"
                         checked={app.roof !== false}
-                        onChange={(e) => pushDraft((next) => ({
+                        onChange={(e) => pushDraft((next) => clearStoredCorruptedPath({
                             ...next,
                             appearance: { ...next.appearance, roof: e.target.checked },
-                        }))}
+                        }, 'appearance'))}
                     />
                 </label>
                 <label className="mm3d-check-row">
@@ -751,10 +800,10 @@ export default function MicroModule3DEditorModal({
                     <input
                         type="checkbox"
                         checked={app.trays !== false}
-                        onChange={(e) => pushDraft((next) => ({
+                        onChange={(e) => pushDraft((next) => clearStoredCorruptedPath({
                             ...next,
                             appearance: { ...next.appearance, trays: e.target.checked },
-                        }))}
+                        }, 'appearance'))}
                     />
                 </label>
                 <label className="mm3d-check-row">
@@ -762,10 +811,10 @@ export default function MicroModule3DEditorModal({
                     <input
                         type="checkbox"
                         checked={app.labels !== false}
-                        onChange={(e) => pushDraft((next) => ({
+                        onChange={(e) => pushDraft((next) => clearStoredCorruptedPath({
                             ...next,
                             appearance: { ...next.appearance, labels: e.target.checked },
-                        }))}
+                        }, 'appearance'))}
                     />
                 </label>
 
@@ -775,10 +824,10 @@ export default function MicroModule3DEditorModal({
                         aria-label={t('microModule3D.backgroundMode')}
                         className="mm3d-select"
                         value={app.background || 'light'}
-                        onChange={(e) => pushDraft((next) => ({
+                        onChange={(e) => pushDraft((next) => clearStoredCorruptedPath({
                             ...next,
                             appearance: { ...next.appearance, background: e.target.value },
-                        }))}
+                        }, 'appearance'))}
                     >
                         {BACKGROUND_MODES.map((bg) => (
                             <option key={bg} value={bg}>
@@ -806,10 +855,10 @@ export default function MicroModule3DEditorModal({
                             type="number"
                             className="mm3d-input"
                             value={vw.azimuthDeg === undefined ? '' : vw.azimuthDeg}
-                            onChange={(e) => pushDraft((next) => ({
+                            onChange={(e) => pushDraft((next) => clearStoredCorruptedPath({
                                 ...next,
                                 view: { ...next.view, azimuthDeg: parseInputNumber(e.target.value) },
-                            }))}
+                            }, 'view'))}
                         />
                     </label>
                     <label className="mm3d-field">
@@ -818,10 +867,10 @@ export default function MicroModule3DEditorModal({
                             type="number"
                             className="mm3d-input"
                             value={vw.elevationDeg === undefined ? '' : vw.elevationDeg}
-                            onChange={(e) => pushDraft((next) => ({
+                            onChange={(e) => pushDraft((next) => clearStoredCorruptedPath({
                                 ...next,
                                 view: { ...next.view, elevationDeg: parseInputNumber(e.target.value) },
-                            }))}
+                            }, 'view'))}
                         />
                     </label>
                 </div>
@@ -833,10 +882,10 @@ export default function MicroModule3DEditorModal({
                         step="0.1"
                         className="mm3d-input"
                         value={vw.zoom === undefined ? '' : vw.zoom}
-                        onChange={(e) => pushDraft((next) => ({
+                        onChange={(e) => pushDraft((next) => clearStoredCorruptedPath({
                             ...next,
                             view: { ...next.view, zoom: parseInputNumber(e.target.value) },
-                        }))}
+                        }, 'view'))}
                     />
                 </label>
 
@@ -845,10 +894,10 @@ export default function MicroModule3DEditorModal({
                     <input
                         type="checkbox"
                         checked={vw.autoRotate !== false}
-                        onChange={(e) => pushDraft((next) => ({
+                        onChange={(e) => pushDraft((next) => clearStoredCorruptedPath({
                             ...next,
                             view: { ...next.view, autoRotate: e.target.checked },
-                        }))}
+                        }, 'view'))}
                     />
                 </label>
 
@@ -858,10 +907,10 @@ export default function MicroModule3DEditorModal({
                         <select
                             className="mm3d-select"
                             value={vw.direction || 'cw'}
-                            onChange={(e) => pushDraft((next) => ({
+                            onChange={(e) => pushDraft((next) => clearStoredCorruptedPath({
                                 ...next,
                                 view: { ...next.view, direction: e.target.value },
-                            }))}
+                            }, 'view'))}
                         >
                             {ROTATE_DIRECTIONS.map((dir) => (
                                 <option key={dir} value={dir}>
@@ -876,10 +925,10 @@ export default function MicroModule3DEditorModal({
                             type="number"
                             className="mm3d-input"
                             value={vw.speedDegPerSec === undefined ? '' : vw.speedDegPerSec}
-                            onChange={(e) => pushDraft((next) => ({
+                            onChange={(e) => pushDraft((next) => clearStoredCorruptedPath({
                                 ...next,
                                 view: { ...next.view, speedDegPerSec: parseInputNumber(e.target.value) },
-                            }))}
+                            }, 'view'))}
                         />
                     </label>
                 </div>
@@ -891,10 +940,10 @@ export default function MicroModule3DEditorModal({
                         step="500"
                         className="mm3d-input"
                         value={vw.resumeDelayMs === undefined ? '' : vw.resumeDelayMs}
-                        onChange={(e) => pushDraft((next) => ({
+                        onChange={(e) => pushDraft((next) => clearStoredCorruptedPath({
                             ...next,
                             view: { ...next.view, resumeDelayMs: parseInputNumber(e.target.value) },
-                        }))}
+                        }, 'view'))}
                     />
                 </label>
 
@@ -1062,8 +1111,20 @@ export default function MicroModule3DEditorModal({
                                             .replace('{count}', String(validation.errors.length))}
                                     </div>
                                     <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-                                        {validation.errors.slice(0, 4).map((err, i) => (
-                                            <li key={i}>{err.message}</li>
+                                        {validation.errors.slice(0, 6).map((err, i) => (
+                                            <li key={i} style={{ marginBottom: 4 }}>
+                                                <span>{err.message}</span>
+                                                {err.params && err.params.repairable && (
+                                                    <button
+                                                        type="button"
+                                                        className="mm3d-repair-inline-btn"
+                                                        data-repair-path={err.path}
+                                                        onClick={() => handleRepairCorrupted(err.path)}
+                                                    >
+                                                        {t('microModule3D.repairCorruptedField')}
+                                                    </button>
+                                                )}
+                                            </li>
                                         ))}
                                     </ul>
                                 </div>
@@ -1101,7 +1162,9 @@ export default function MicroModule3DEditorModal({
                                     draft={draft}
                                     layout={layout}
                                     validation={validation}
-                                    onUpdateEnds={(nextEnds) => pushDraft((next) => ({ ...next, ends: nextEnds }))}
+                                    onUpdateEnds={(nextEnds, clearedPath) => pushDraft((next) => (
+                                        clearStoredCorruptedPath({ ...next, ends: nextEnds }, clearedPath || 'ends')
+                                    ))}
                                     onAimEndDoor={handleAimEndDoor}
                                 />
                             )}
