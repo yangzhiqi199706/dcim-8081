@@ -1,4 +1,4 @@
-﻿import React, { memo, useState, useEffect, useReducer, useRef, useCallback } from 'react';
+import React, { memo, useState, useEffect, useReducer, useRef, useCallback } from 'react';
 import Close from '@mui/icons-material/Close';
 import Lock from '@mui/icons-material/Lock';
 import PermMedia from '@mui/icons-material/PermMedia';
@@ -39,6 +39,7 @@ import {
 } from './IndustrialWidgetsV4Editors';
 import SetpointRegulatorEditor from './SetpointRegulatorEditor';
 import CabinetAssetsEditor from './CabinetAssetsEditor';
+import MicroModule3DInspectorSummary from './MicroModule3D/InspectorSummary';
 import DoorAttendanceEditor from './DoorAttendanceEditor';
 import { DoorRemoteControlEditor, DoorStatsChartEditor, DoorStatusCardEditor } from './DoorAccessEditors';
 import PageCarouselEditor from './PageCarouselEditor';
@@ -1561,6 +1562,19 @@ const ElementAttr = memo((props) => {
             onChange={cabinetAssets => props.onChange({ ...dragShape,
                 moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, cabinetAssets } },
             })} />);
+    }
+    const microModuleChild = shapeAttr.children && shapeAttr.children.find(child => child.className === 'microModule3D');
+    if (microModuleChild) {
+        const canOpenMicroModule = dragShape.draggable !== false
+            && !props.isSimulationMode
+            && (!Array.isArray(props.selectedShapes) || props.selectedShapes.length <= 1);
+        attrList.push(<div className="attrTitle" key="micro-module-3d-title">{t('microModule3D.title')}</div>);
+        attrList.push(<MicroModule3DInspectorSummary
+            key={`micro-module-3d:${shapeId}`}
+            config={shapeAttr.attrs.microModule3D}
+            canOpenEditor={canOpenMicroModule}
+            onOpenEditor={() => props.onOpenMicroModuleEditor && props.onOpenMicroModuleEditor(shapeId)}
+        />);
     }
     const regulatorChild = shapeAttr.children && shapeAttr.children.find(child => child.className === 'setpointRegulator');
     if (regulatorChild) {

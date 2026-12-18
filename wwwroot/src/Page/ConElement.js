@@ -14,6 +14,8 @@ import { hasEnhancedRectStyle, isIndustrialWidgetClass } from './industrialWidge
 import { hasCustomUnitStyle } from './dataEnhancements';
 import { normalizeAlarmListTools } from './alarmListQuery';
 import { resizeCabinetAssetsShape } from './cabinetAssets';
+import { MicroModule3DCanvasPreview } from './MicroModule3D/Viewport';
+import { isMicroModule3DShape, resizeMicroModule3DShape } from './MicroModule3D/model';
 import useTextQuickEditGestures from './useTextQuickEditGestures';
 import { isTextBoxShape, resizeTextBox } from './textBoxModel';
 import React, { useRef, useState, useEffect, Fragment } from 'react';
@@ -26,7 +28,7 @@ import { t } from '../i18n';
 import { normalizeImageAssetSrc } from '../Assets/imageSource';
 // import httpsend from '../Assets/httpsend';
 // import * as echarts from "echarts";
-const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, isSelected, showSelectionFrame, isAlignmentAnchor, isHoverHighlighted, isElementHover, onHoverEnter, onHoverLeave, onSelect, onChange, onDragStart: onDragStartProp, onDragMove, isSimulationMode = false, onTextQuickEdit, inlineEditor }) => {
+const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, isSelected, showSelectionFrame, isAlignmentAnchor, isHoverHighlighted, isElementHover, onHoverEnter, onHoverLeave, onSelect, onChange, onDragStart: onDragStartProp, onDragMove, isSimulationMode = false, onTextQuickEdit, inlineEditor, onOpenMicroModuleEditor }) => {
 
     const isFirefox = typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent || '');
     const htmlZIndex = 10 + Number(layerIndex || 0);
@@ -230,6 +232,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
         }
         newshapeProps = resizeTextBox(newshapeProps);
         newshapeProps = resizeCabinetAssetsShape(newshapeProps);
+        newshapeProps = resizeMicroModule3DShape(newshapeProps);
         group.scaleX(newshapeProps.scaleX);
         group.scaleY(newshapeProps.scaleY);
         onChange(newshapeProps);
@@ -274,6 +277,18 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                 onMouseLeave={() => { if (onHoverLeave) onHoverLeave(shapeProps); }}
                 onClick={event => { if (!quickEditGestures.consumeClick(event)) onSelect(event); }}
                 onTap={onSelect}
+                onDblClick={(event) => {
+                    if (canEdit && isMicroModule3DShape(shapeProps) && onOpenMicroModuleEditor) {
+                        event.cancelBubble = true;
+                        onOpenMicroModuleEditor(shapeProps.id);
+                    }
+                }}
+                onDblTap={(event) => {
+                    if (canEdit && isMicroModule3DShape(shapeProps) && onOpenMicroModuleEditor) {
+                        event.cancelBubble = true;
+                        onOpenMicroModuleEditor(shapeProps.id);
+                    }
+                }}
                 {...shapeProps}
                 draggable={canEdit && !inlineEditor}
                 ref={groupRef}
@@ -533,6 +548,14 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                                     width={img.attrs.width} height={img.attrs.height} />
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'microModule3D') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <MicroModule3DCanvasPreview config={shapeProps.moduleJson.attrs.microModule3D}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} fill="#000000" opacity={0} />
                         </Fragment>
                     } else if (isIndustrialWidgetClass(Ele)) {
                         return <Fragment key={i}>

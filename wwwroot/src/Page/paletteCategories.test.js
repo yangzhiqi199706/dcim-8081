@@ -113,6 +113,7 @@ describe('paletteCategories 6-category scheme', () => {
         const asset = getCategoryPaletteItems(ASSET_COMPONENTS_NAV_ID, localizedBasic, localizedTemplates);
         expect(asset.map(getSignature)).toEqual([
             'cabinetAssets',
+            'microModule3D',
             'assetCapacityChart:overview',
             'assetCapacityChart:columnCapacity',
             'assetCapacityChart:cabinetRank',

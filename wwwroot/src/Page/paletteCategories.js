@@ -25,7 +25,7 @@ const NAV_ID_TO_CATEGORY = {
     [DOOR_COMPONENTS_NAV_ID]: 'door',
 };
 
-const ASSET_CLASSES = ['cabinetAssets', 'assetCapacityChart'];
+const ASSET_CLASSES = ['cabinetAssets', 'microModule3D', 'assetCapacityChart'];
 const DOOR_CLASSES = ['doorAttendance', 'doorStatusCard', 'doorRemoteControl', 'doorStatsChart'];
 const INDUSTRIAL_CLASSES = [
     'headerBar',
@@ -209,6 +209,7 @@ export const getPaletteSortOrder = (item, categoryKey) => {
 
     if (categoryKey === 'asset') {
         if (className === 'cabinetAssets') return 0;
+        if (className === 'microModule3D') return 0.5;
         if (className === 'assetCapacityChart') {
             return ASSET_KIND_ORDER[attrs.kind] || 99;
         }

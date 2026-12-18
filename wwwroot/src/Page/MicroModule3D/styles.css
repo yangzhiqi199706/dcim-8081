@@ -1,0 +1,1457 @@
+/* Scoped styles for MicroModule3D (prefixed with .mm3d- to prevent leakage into host designer or other Html overlays). */
+
+.mm3d-viewport {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    border-radius: 10px;
+    background: linear-gradient(180deg, #e8eff8 0%, #f3f7fc 55%, #e5edf7 100%);
+    color: #0f172a;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    box-sizing: border-box;
+    user-select: none;
+    outline: none;
+}
+
+.mm3d-viewport.is-transparent {
+    background: transparent;
+}
+
+.mm3d-corner-probe {
+    position: absolute;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+}
+
+.mm3d-corner-probe.is-p00 {
+    left: 0;
+    top: 0;
+}
+
+.mm3d-corner-probe.is-p10 {
+    left: 100%;
+    top: 0;
+}
+
+.mm3d-corner-probe.is-p01 {
+    left: 0;
+    top: 100%;
+}
+
+.mm3d-stage-mount {
+    position: absolute;
+    inset: 0;
+    touch-action: none;
+    cursor: grab;
+}
+
+.mm3d-stage-mount:active {
+    cursor: grabbing;
+}
+
+.mm3d-hud-top {
+    position: absolute;
+    top: 14px;
+    left: 16px;
+    right: 16px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    pointer-events: none;
+    z-index: 3;
+}
+
+.mm3d-hud-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(255, 255, 255, 0.84);
+    border: 1px solid rgba(148, 163, 184, 0.34);
+    border-radius: 10px;
+    padding: 7px 12px;
+    box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+}
+
+.mm3d-cube-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    background: linear-gradient(135deg, #0284c7, #0ea5e9);
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    flex-shrink: 0;
+}
+
+.mm3d-hud-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 15px;
+    font-weight: 700;
+    color: #0f172a;
+    line-height: 1.25;
+}
+
+.mm3d-dcim-tag {
+    font-size: 11px;
+    font-weight: 600;
+    color: #64748b;
+    padding-left: 6px;
+    border-left: 1px solid #cbd5e1;
+}
+
+.mm3d-hud-sub {
+    font-size: 11.5px;
+    color: #475569;
+    margin-top: 2px;
+}
+
+.mm3d-hud-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.86);
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #334155;
+}
+
+.mm3d-live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #94a3b8;
+}
+
+.mm3d-live-dot.is-rotating {
+    background: #0ea5e9;
+    box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.2);
+}
+
+.mm3d-editor-overlay-bar {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+    z-index: 4;
+}
+
+.mm3d-seg-btn,
+.mm3d-icon-btn {
+    border: none;
+    background: transparent;
+    color: #334155;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.mm3d-seg-btn:hover,
+.mm3d-icon-btn:hover {
+    background: #f1f5f9;
+}
+
+.mm3d-seg-btn.is-active {
+    background: #0284c7;
+    color: #ffffff;
+}
+
+.mm3d-top-aisle-pill {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    padding: 5px 14px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid #cbd5e1;
+    font-size: 12px;
+    font-weight: 600;
+    color: #1e293b;
+    pointer-events: none;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
+    z-index: 3;
+}
+
+.mm3d-top-quick-picker {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: 56px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    align-items: center;
+    z-index: 4;
+    pointer-events: auto;
+}
+
+.mm3d-top-quick-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    background: rgba(255, 255, 255, 0.9);
+    border: 1px solid rgba(148, 163, 184, 0.45);
+    border-radius: 8px;
+    padding: 3px 8px;
+    max-width: 100%;
+}
+
+.mm3d-top-quick-tag {
+    font-size: 11px;
+    font-weight: 700;
+    color: #475569;
+    margin-right: 4px;
+}
+
+.mm3d-top-chip {
+    border: 1px solid #cbd5e1;
+    background: #f8fafc;
+    color: #0f172a;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 5px;
+    cursor: pointer;
+}
+
+.mm3d-top-chip.is-cooling {
+    border-color: #5eead4;
+    background: #f0fdfa;
+    color: #0f766e;
+}
+
+.mm3d-top-chip.is-power {
+    border-color: #fde047;
+    background: #fefce8;
+    color: #854d0e;
+}
+
+.mm3d-top-chip.is-selected {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+}
+
+.mm3d-control-bar {
+    position: absolute;
+    left: 50%;
+    bottom: 12px;
+    transform: translateX(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 7px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid rgba(148, 163, 184, 0.42);
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.12);
+    z-index: 5;
+    max-width: calc(100% - 20px);
+    overflow-x: auto;
+}
+
+.mm3d-ctrl-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: none;
+    background: transparent;
+    color: #334155;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.mm3d-ctrl-btn:hover {
+    background: #f1f5f9;
+}
+
+.mm3d-ctrl-btn.is-active {
+    background: #0284c7;
+    color: #ffffff;
+}
+
+.mm3d-gesture-hint {
+    position: absolute;
+    right: 14px;
+    bottom: 16px;
+    font-size: 11px;
+    color: #64748b;
+    pointer-events: none;
+    z-index: 3;
+}
+
+/* Callout SVG & Single Device Detail Card */
+.mm3d-callout-svg {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 5;
+}
+
+.mm3d-detail-card {
+    position: absolute;
+    background: rgba(255, 255, 255, 0.97);
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    padding: 12px 14px;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+    z-index: 6;
+    color: #0f172a;
+    box-sizing: border-box;
+}
+
+.mm3d-detail-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid #e2e8f0;
+}
+
+.mm3d-detail-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.mm3d-type-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #0284c7;
+    flex-shrink: 0;
+}
+
+.mm3d-type-dot.is-cooling {
+    background: #14b8a6;
+}
+
+.mm3d-type-dot.is-power {
+    background: #f59e0b;
+}
+
+.mm3d-type-dot.is-blank {
+    background: #64748b;
+}
+
+.mm3d-detail-code {
+    font-size: 15px;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+.mm3d-detail-type {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #334155;
+}
+
+.mm3d-detail-subname {
+    font-size: 12px;
+    color: #475569;
+    margin-top: 2px;
+}
+
+.mm3d-detail-subtitle {
+    font-size: 11.5px;
+    color: #64748b;
+    margin-top: 3px;
+}
+
+.mm3d-detail-close {
+    border: none;
+    background: #f1f5f9;
+    color: #475569;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.mm3d-detail-close:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+}
+
+.mm3d-detail-grid {
+    margin: 9px 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.mm3d-detail-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+}
+
+.mm3d-detail-row dt {
+    color: #64748b;
+    margin: 0;
+}
+
+.mm3d-detail-row dd {
+    color: #0f172a;
+    font-weight: 600;
+    margin: 0;
+}
+
+.mm3d-detail-actions {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid #e2e8f0;
+    display: flex;
+    justify-content: flex-end;
+}
+
+.mm3d-detail-action-btn {
+    border: 1px solid #bae6fd;
+    background: #f0f9ff;
+    color: #0369a1;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 12px;
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+.mm3d-detail-action-btn:hover {
+    background: #e0f2fe;
+}
+
+/* 2D Fallback View */
+.mm3d-fallback {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 58px 20px 56px;
+    box-sizing: border-box;
+    background: linear-gradient(180deg, #eef3f9 0%, #e2ebf5 100%);
+}
+
+.mm3d-fallback-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 12px;
+    margin-bottom: 12px;
+    border-radius: 8px;
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    color: #92400e;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.mm3d-fallback-retry {
+    border: 1px solid #d97706;
+    background: #ffffff;
+    color: #b45309;
+    border-radius: 6px;
+    padding: 3px 10px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.mm3d-fb-diagram {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    background: #1e293b;
+    border: 2px solid #334155;
+    border-radius: 10px;
+    padding: 12px;
+    min-height: 180px;
+}
+
+.mm3d-fb-end-pillar {
+    width: 28px;
+    border-radius: 6px;
+    background: #334155;
+    color: #cbd5e1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    writing-mode: vertical-rl;
+    font-size: 11px;
+    font-weight: 600;
+    flex-shrink: 0;
+}
+
+.mm3d-fb-core {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.mm3d-fb-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.mm3d-fb-row-tag {
+    width: 40px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #e2e8f0;
+    flex-shrink: 0;
+}
+
+.mm3d-fb-row-track {
+    flex: 1;
+    display: flex;
+    align-items: stretch;
+    gap: 3px;
+    min-height: 56px;
+}
+
+.mm3d-fb-gap-cell {
+    border: 1.5px dashed #f59e0b;
+    border-radius: 6px;
+    background: rgba(245, 158, 11, 0.14);
+    color: #fcd34d;
+    font-size: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+}
+
+.mm3d-fb-device {
+    border: 1.5px solid #475569;
+    border-radius: 6px;
+    background: #0f172a;
+    color: #f8fafc;
+    padding: 6px 2px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    cursor: pointer;
+    min-width: 24px;
+    overflow: hidden;
+    box-sizing: border-box;
+}
+
+.mm3d-fb-device.is-it {
+    border-color: #38bdf8;
+    background: linear-gradient(180deg, #162436 0%, #0f172a 100%);
+}
+
+.mm3d-fb-device.is-cooling {
+    border-color: #2dd4bf;
+    background: linear-gradient(180deg, #11383b 0%, #0d2629 100%);
+}
+
+.mm3d-fb-device.is-power {
+    border-color: #facc15;
+    background: linear-gradient(180deg, #3b2f13 0%, #241d0c 100%);
+}
+
+.mm3d-fb-device.is-blank {
+    border-color: #64748b;
+    background: #334155;
+    color: #cbd5e1;
+}
+
+.mm3d-fb-device.is-selected {
+    outline: 2px solid #22d3ee;
+    box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.35);
+}
+
+.mm3d-fb-device-code {
+    font-size: 11px;
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+}
+
+.mm3d-fb-device-meta {
+    font-size: 9.5px;
+    opacity: 0.78;
+}
+
+.mm3d-fb-aisle {
+    padding: 8px 12px;
+    border-radius: 6px;
+    background: rgba(148, 163, 184, 0.14);
+    border: 1px dashed rgba(148, 163, 184, 0.35);
+    text-align: center;
+    color: #cbd5e1;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/* Design Canvas Lightweight Card */
+.mm3d-canvas-card {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 14px 16px;
+    border-radius: 10px;
+    background: linear-gradient(180deg, #162233 0%, #0f1826 100%);
+    border: 1.5px solid rgba(56, 189, 248, 0.42);
+    color: #e2e8f0;
+    box-sizing: border-box;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+}
+
+.mm3d-canvas-card.is-transparent {
+    background: rgba(15, 23, 42, 0.56);
+}
+
+.mm3d-canvas-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.mm3d-canvas-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.mm3d-canvas-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: #f8fafc;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.mm3d-canvas-subtitle {
+    font-size: 11.5px;
+    color: #94a3b8;
+    margin-top: 2px;
+}
+
+.mm3d-canvas-pills {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.mm3d-pill {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    color: #bae6fd;
+}
+
+.mm3d-canvas-schematic {
+    flex: 1;
+    margin: 12px 0;
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    min-height: 0;
+}
+
+.mm3d-mini-door {
+    width: 24px;
+    border-radius: 5px;
+    background: rgba(56, 189, 248, 0.18);
+    border: 1px solid rgba(56, 189, 248, 0.4);
+    color: #bae6fd;
+    font-size: 10px;
+    font-weight: 600;
+    writing-mode: vertical-rl;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.mm3d-mini-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-around;
+    gap: 6px;
+}
+
+.mm3d-mini-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-height: 24px;
+}
+
+.mm3d-mini-row-label {
+    width: 34px;
+    font-size: 11px;
+    font-weight: 700;
+    color: #94a3b8;
+    flex-shrink: 0;
+}
+
+.mm3d-mini-track {
+    flex: 1;
+    height: 100%;
+    max-height: 54px;
+    display: flex;
+    gap: 2px;
+}
+
+.mm3d-mini-gap {
+    border: 1px dashed #f59e0b;
+    background: rgba(245, 158, 11, 0.15);
+    border-radius: 4px;
+}
+
+.mm3d-mini-cell {
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 10px;
+    font-weight: 700;
+    overflow: hidden;
+    padding: 0 2px;
+    border: 1px solid #334155;
+    background: #1e293b;
+    color: #e2e8f0;
+}
+
+.mm3d-mini-cell.is-it {
+    border-color: #0284c7;
+    background: rgba(2, 132, 199, 0.24);
+    color: #e0f2fe;
+}
+
+.mm3d-mini-cell.is-cooling {
+    border-color: #14b8a6;
+    background: rgba(20, 184, 166, 0.28);
+    color: #ccfbf1;
+}
+
+.mm3d-mini-cell.is-power {
+    border-color: #f59e0b;
+    background: rgba(245, 158, 11, 0.25);
+    color: #fef3c7;
+}
+
+.mm3d-mini-cell.is-blank {
+    border-color: #64748b;
+    background: rgba(100, 116, 139, 0.35);
+    color: #cbd5e1;
+}
+
+.mm3d-mini-aisle {
+    text-align: center;
+    font-size: 11px;
+    color: #94a3b8;
+    padding: 3px 0;
+    border-top: 1px dashed rgba(148, 163, 184, 0.25);
+    border-bottom: 1px dashed rgba(148, 163, 184, 0.25);
+}
+
+.mm3d-canvas-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 11px;
+    color: #94a3b8;
+}
+
+.mm3d-canvas-hint {
+    color: #38bdf8;
+}
+
+.mm3d-readonly-screen,
+.mm3d-readonly-banner {
+    padding: 18px;
+    margin: auto;
+    max-width: 480px;
+    border-radius: 10px;
+    background: #fffbeb;
+    border: 1px solid #f59e0b;
+    color: #92400e;
+    font-size: 13px;
+    text-align: center;
+}
+
+/* Inspector Summary Panel (ElementAttr right sidebar) */
+.mm3d-inspector-box {
+    padding: 10px 12px;
+    margin: 6px 0 10px;
+    border-radius: 8px;
+    background: rgba(15, 23, 42, 0.45);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    color: #e2e8f0;
+    font-size: 12px;
+}
+
+.mm3d-inspector-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 10px;
+    color: #cbd5e1;
+}
+
+.mm3d-inspector-open-btn {
+    width: 100%;
+    padding: 7px 12px;
+    border-radius: 6px;
+    border: 1px solid #0284c7;
+    background: linear-gradient(180deg, #0ea5e9 0%, #0284c7 100%);
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.mm3d-inspector-open-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* Designer Independent Editor Modal (16:9 responsive, 1366x768 safe) */
+.mm3d-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.62);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    z-index: 2400;
+    box-sizing: border-box;
+}
+
+.mm3d-modal-window {
+    width: min(1240px, calc(100vw - 32px));
+    height: min(760px, calc(100vh - 32px));
+    background: #f8fafc;
+    color: #0f172a;
+    border-radius: 14px;
+    border: 1px solid #cbd5e1;
+    box-shadow: 0 24px 64px rgba(15, 23, 42, 0.38);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+}
+
+.mm3d-modal-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 18px;
+    background: #ffffff;
+    border-bottom: 1px solid #e2e8f0;
+    flex-shrink: 0;
+}
+
+.mm3d-modal-title-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.mm3d-modal-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+.mm3d-modal-module-name {
+    font-size: 13px;
+    color: #64748b;
+    padding-left: 10px;
+    border-left: 1px solid #cbd5e1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 220px;
+}
+
+.mm3d-modal-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 8px;
+    background: #f1f5f9;
+}
+
+.mm3d-nav-tab {
+    border: none;
+    background: transparent;
+    color: #475569;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 6px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.mm3d-nav-tab.is-active {
+    background: #ffffff;
+    color: #0284c7;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+.mm3d-modal-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.mm3d-btn {
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #334155;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 6px 14px;
+    border-radius: 7px;
+    cursor: pointer;
+}
+
+.mm3d-btn:hover:not(:disabled) {
+    background: #f1f5f9;
+}
+
+.mm3d-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.mm3d-btn.is-primary {
+    border-color: #0284c7;
+    background: #0284c7;
+    color: #ffffff;
+}
+
+.mm3d-btn.is-primary:hover:not(:disabled) {
+    background: #0369a1;
+}
+
+.mm3d-btn.is-danger {
+    border-color: #fecaca;
+    background: #fef2f2;
+    color: #dc2626;
+}
+
+.mm3d-btn.is-danger:hover:not(:disabled) {
+    background: #fee2e2;
+}
+
+.mm3d-modal-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: stretch;
+    overflow: hidden;
+}
+
+.mm3d-modal-left {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 12px;
+    gap: 10px;
+    overflow: hidden;
+}
+
+.mm3d-modal-viewport-wrap {
+    flex: 1;
+    min-height: 200px;
+    position: relative;
+    border-radius: 10px;
+    border: 1px solid #cbd5e1;
+    overflow: hidden;
+}
+
+/* Bottom A / B Row Strip inside Editor */
+.mm3d-row-editor-panel {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 10px 12px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.mm3d-row-editor-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+}
+
+.mm3d-row-editor-title {
+    font-weight: 700;
+    color: #0f172a;
+}
+
+.mm3d-row-editor-projected {
+    color: #475569;
+    font-size: 11.5px;
+}
+
+.mm3d-row-strip-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.mm3d-row-strip-label {
+    width: 38px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #334155;
+    flex-shrink: 0;
+}
+
+.mm3d-row-strip-scroll {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    padding: 3px 2px;
+}
+
+.mm3d-strip-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 10px;
+    border-radius: 7px;
+    border: 1.5px solid #cbd5e1;
+    background: #f8fafc;
+    color: #0f172a;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: grab;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.mm3d-strip-chip.is-it {
+    background: #eff6ff;
+    border-color: #93c5fd;
+    color: #1d4ed8;
+}
+
+.mm3d-strip-chip.is-cooling {
+    background: #f0fdfa;
+    border-color: #5eead4;
+    color: #0f766e;
+}
+
+.mm3d-strip-chip.is-power {
+    background: #fffbeb;
+    border-color: #fcd34d;
+    color: #b45309;
+}
+
+.mm3d-strip-chip.is-blank {
+    background: #f1f5f9;
+    border-color: #94a3b8;
+    color: #475569;
+}
+
+.mm3d-strip-chip.is-selected {
+    box-shadow: 0 0 0 2px #0284c7;
+    border-color: #0284c7;
+}
+
+.mm3d-strip-chip.is-drop-before::before {
+    content: "";
+    position: absolute;
+    left: -5px;
+    top: -3px;
+    bottom: -3px;
+    width: 3px;
+    border-radius: 2px;
+    background: #0284c7;
+}
+
+.mm3d-strip-grip {
+    opacity: 0.48;
+    font-size: 11px;
+}
+
+.mm3d-strip-add-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.mm3d-strip-add-btn {
+    border: 1px dashed #94a3b8;
+    background: #ffffff;
+    color: #334155;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 5px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.mm3d-strip-add-btn:hover {
+    border-color: #0284c7;
+    color: #0284c7;
+    background: #f0f9ff;
+}
+
+.mm3d-strip-add-btn.is-gap-fill {
+    border-style: solid;
+    border-color: #f59e0b;
+    background: #fffbeb;
+    color: #b45309;
+}
+
+/* Right Property Sidebar inside Editor (320px, scrollable on 1366x768) */
+.mm3d-modal-right {
+    width: 332px;
+    flex-shrink: 0;
+    background: #ffffff;
+    border-left: 1px solid #e2e8f0;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    padding: 14px 16px;
+    box-sizing: border-box;
+    gap: 12px;
+}
+
+.mm3d-panel-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.mm3d-panel-heading {
+    font-size: 14px;
+    font-weight: 700;
+    color: #0f172a;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+}
+
+.mm3d-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.mm3d-field-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: #475569;
+}
+
+.mm3d-input,
+.mm3d-select {
+    width: 100%;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    font-size: 12.5px;
+    box-sizing: border-box;
+}
+
+.mm3d-input:focus,
+.mm3d-select:focus {
+    outline: none;
+    border-color: #0284c7;
+    box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.16);
+}
+
+.mm3d-input.is-invalid,
+.mm3d-select.is-invalid {
+    border-color: #dc2626;
+    background: #fef2f2;
+}
+
+.mm3d-field-row-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.mm3d-check-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12.5px;
+    color: #1e293b;
+    padding: 4px 0;
+}
+
+.mm3d-segmented {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    background: #f1f5f9;
+    padding: 3px;
+    border-radius: 7px;
+}
+
+.mm3d-segmented-item {
+    border: none;
+    background: transparent;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+}
+
+.mm3d-segmented-item.is-active {
+    background: #0284c7;
+    color: #ffffff;
+}
+
+.mm3d-inline-error {
+    font-size: 11.5px;
+    color: #dc2626;
+    line-height: 1.35;
+}
+
+.mm3d-alert-box {
+    padding: 8px 10px;
+    border-radius: 7px;
+    font-size: 12px;
+    line-height: 1.4;
+}
+
+.mm3d-alert-box.is-error {
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: #b91c1c;
+}
+
+.mm3d-alert-box.is-warning {
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    color: #92400e;
+}
+
+.mm3d-alert-box.is-info {
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+    color: #0369a1;
+}
+
+.mm3d-slot-card {
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 10px;
+    background: #f8fafc;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.mm3d-slot-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.mm3d-slot-card-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+.mm3d-slot-card-avail {
+    font-size: 11px;
+    color: #64748b;
+}
+
+.mm3d-preset-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+}
+
+/* End-Door 2D Schematic Preview inside EndPanels */
+.mm3d-end-schematic {
+    display: grid;
+    grid-template-columns: 1fr 1.15fr 1fr;
+    gap: 4px;
+    height: 118px;
+    padding: 8px;
+    border-radius: 8px;
+    background: #0f172a;
+    border: 1px solid #334155;
+    box-sizing: border-box;
+}
+
+.mm3d-end-side-wall {
+    position: relative;
+    background: #1e293b;
+    border: 1px solid #475569;
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.mm3d-end-center-bay {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.mm3d-end-header-beam {
+    position: relative;
+    height: 22px;
+    background: #1e293b;
+    border: 1px solid #475569;
+    border-radius: 3px;
+    overflow: hidden;
+}
+
+.mm3d-end-glass-doors {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+}
+
+.mm3d-end-glass-leaf {
+    background: rgba(186, 230, 253, 0.16);
+    border: 1px solid rgba(148, 163, 184, 0.4);
+    border-radius: 2px;
+}
+
+.mm3d-end-screen-preview {
+    position: absolute;
+    background: linear-gradient(135deg, #0284c7, #38bdf8);
+    border: 1px solid #bae6fd;
+    border-radius: 2px;
+    box-sizing: border-box;
+}
+
+.mm3d-end-screen-preview.is-overflow {
+    background: rgba(220, 38, 38, 0.72);
+    border-color: #fca5a5;
+}
+
+/* Unsaved Discard Confirmation Sub-Dialog */
+.mm3d-confirm-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.45);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2500;
+}
+
+.mm3d-confirm-dialog {
+    width: 380px;
+    max-width: calc(100vw - 32px);
+    background: #ffffff;
+    border-radius: 12px;
+    border: 1px solid #cbd5e1;
+    padding: 18px 20px;
+    box-shadow: 0 18px 42px rgba(15, 23, 42, 0.25);
+}
+
+.mm3d-confirm-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 0 0 8px;
+}
+
+.mm3d-confirm-body {
+    font-size: 13px;
+    color: #475569;
+    margin: 0 0 16px;
+    line-height: 1.45;
+}
+
+.mm3d-confirm-btns {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}

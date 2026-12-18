@@ -1,4 +1,5 @@
 import {validateCabinetElements} from './cabinetValidation';
+import {validateMicroModule3DPageElements} from './MicroModule3D/validate';
 
 const toFiniteNumber = (value) => {
     const parsed = Number(value);
@@ -191,7 +192,9 @@ export const validatePageElements = (elements, options = {}) => {
         }
     });
 
-    return findings.concat(validateCabinetElements(elements));
+    return findings
+        .concat(validateCabinetElements(elements))
+        .concat(validateMicroModule3DPageElements(elements));
 };
 
 export default validatePageElements;

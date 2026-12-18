@@ -15,6 +15,7 @@ const HTML_OVERLAY_CLASSES = new Set([
     'doorStatsChart',
     'pageCarousel',
     'cabinetAssets',
+    'microModule3D',
     'setpointRegulator',
     'paoHtml',
     'pueHtml',

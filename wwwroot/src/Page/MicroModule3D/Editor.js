@@ -1,0 +1,1144 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { t } from '../../i18n';
+import {
+    BACKGROUND_MODES,
+    DEVICE_TYPES,
+    ROTATE_DIRECTIONS,
+    ROW_KEYS,
+    changeDeviceType,
+    createNewDeviceForRow,
+    deepClone,
+    parseMicroModule3DSource,
+    sanitizeDraftForCommit,
+} from './model';
+import { computeMicroModuleLayout } from './layout';
+import { validateMicroModule3DConfig } from './validate';
+import MicroModule3DViewport from './Viewport';
+import MicroModule3DEndPanels from './EndPanels';
+import './styles.css';
+
+const parseInputNumber = (raw) => {
+    if (raw === '') return '';
+    const num = Number(raw);
+    return Number.isNaN(num) ? raw : num;
+};
+
+/**
+ * Designer-only independent modal editor for 3D Micro-Module.
+ * - Maintains local draft with undo/redo stack
+ * - Protects global DesignerApp keyboard shortcuts while open
+ * - Commits at most once on Apply via DesignerApp callback; no-op Apply and Cancel push zero history
+ * - Detects concurrent canvas changes and offers safe reload without losing draft
+ */
+export default function MicroModule3DEditorModal({
+    open,
+    session,
+    onClose,
+    onApply,
+    onReloadLatest,
+}) {
+    const parsedInitial = useMemo(
+        () => parseMicroModule3DSource(session ? session.initialConfig : null),
+        [session]
+    );
+
+    const [historyStack, setHistoryStack] = useState(() => ({
+        past: [],
+        present: deepClone(parsedInitial.draft),
+        future: [],
+    }));
+    const [activeTab, setActiveTab] = useState('devices'); // 'devices' | 'endDoors' | 'global'
+    const [selectedUid, setSelectedUid] = useState(null);
+    const [dragState, setDragState] = useState(null); // { uid, fromRow, targetRow, targetIndex }
+    const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+    const [conflictError, setConflictError] = useState(false);
+    const [applyBlockedPrompt, setApplyBlockedPrompt] = useState(false);
+
+    const sceneApiRef = useRef(null);
+
+    // Reset local draft session when opened on a target shape
+    useEffect(() => {
+        if (!open || !session) return;
+        const fresh = parseMicroModule3DSource(session.initialConfig);
+        const firstUid = (fresh.draft && fresh.draft.rows && Array.isArray(fresh.draft.rows.A) && fresh.draft.rows.A[0])
+            ? fresh.draft.rows.A[0].uid
+            : null;
+        setHistoryStack({
+            past: [],
+            present: deepClone(fresh.draft),
+            future: [],
+        });
+        setActiveTab('devices');
+        setSelectedUid(firstUid);
+        setDragState(null);
+        setShowDiscardConfirm(false);
+        setConflictError(false);
+        setApplyBlockedPrompt(false);
+    }, [open, session]);
+
+    const draft = historyStack.present;
+    const layout = useMemo(() => computeMicroModuleLayout(draft), [draft]);
+    const validation = useMemo(() => validateMicroModule3DConfig(draft), [draft]);
+
+    const baselineSignature = useMemo(
+        () => JSON.stringify(parsedInitial.draft),
+        [parsedInitial.draft]
+    );
+    const isDirty = useMemo(
+        () => JSON.stringify(draft) !== baselineSignature,
+        [draft, baselineSignature]
+    );
+
+    const pushDraft = useCallback((updater) => {
+        setApplyBlockedPrompt(false);
+        setHistoryStack((curr) => {
+            const nextDraft = typeof updater === 'function'
+                ? updater(deepClone(curr.present))
+                : deepClone(updater);
+            if (JSON.stringify(nextDraft) === JSON.stringify(curr.present)) {
+                return curr;
+            }
+            const nextPast = curr.past.concat([deepClone(curr.present)]).slice(-50);
+            return {
+                past: nextPast,
+                present: nextDraft,
+                future: [],
+            };
+        });
+    }, []);
+
+    const handleLocalUndo = useCallback(() => {
+        setHistoryStack((curr) => {
+            if (curr.past.length === 0) return curr;
+            const prev = curr.past[curr.past.length - 1];
+            return {
+                past: curr.past.slice(0, -1),
+                present: deepClone(prev),
+                future: [deepClone(curr.present)].concat(curr.future),
+            };
+        });
+    }, []);
+
+    const handleLocalRedo = useCallback(() => {
+        setHistoryStack((curr) => {
+            if (curr.future.length === 0) return curr;
+            const next = curr.future[0];
+            return {
+                past: curr.past.concat([deepClone(curr.present)]),
+                present: deepClone(next),
+                future: curr.future.slice(1),
+            };
+        });
+    }, []);
+
+    const requestCancelOrClose = useCallback(() => {
+        if (isDirty && !parsedInitial.readOnly) {
+            setShowDiscardConfirm(true);
+            return;
+        }
+        if (onClose) onClose();
+    }, [isDirty, onClose, parsedInitial.readOnly]);
+
+    // Capture keyboard events inside modal so DesignerApp window listener never fires canvas undo/delete
+    useEffect(() => {
+        if (!open) return undefined;
+        const onCaptureKeyDown = (event) => {
+            const tag = event.target && event.target.tagName ? event.target.tagName.toLowerCase() : '';
+            const isInput = tag === 'input' || tag === 'textarea' || tag === 'select';
+            const mod = event.ctrlKey || event.metaKey;
+
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                if (showDiscardConfirm) {
+                    setShowDiscardConfirm(false);
+                } else {
+                    requestCancelOrClose();
+                }
+                return;
+            }
+
+            if (mod && !isInput && (event.key === 'z' || event.key === 'Z')) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (event.shiftKey) {
+                    handleLocalRedo();
+                } else {
+                    handleLocalUndo();
+                }
+                return;
+            }
+
+            if (mod && !isInput && (event.key === 'y' || event.key === 'Y')) {
+                event.preventDefault();
+                event.stopPropagation();
+                handleLocalRedo();
+                return;
+            }
+
+            // Shield host canvas shortcuts (Delete, Backspace, Ctrl+C/V/X/G/K, Arrow nudge)
+            event.stopPropagation();
+        };
+
+        window.addEventListener('keydown', onCaptureKeyDown, true);
+        return () => window.removeEventListener('keydown', onCaptureKeyDown, true);
+    }, [open, showDiscardConfirm, requestCancelOrClose, handleLocalUndo, handleLocalRedo]);
+
+    if (!open || !session) {
+        return null;
+    }
+
+    // Locate selected device in draft.rows
+    let selectedLocation = null;
+    ROW_KEYS.forEach((rk) => {
+        const list = (draft.rows && Array.isArray(draft.rows[rk])) ? draft.rows[rk] : [];
+        list.forEach((item, index) => {
+            if (item && item.uid === selectedUid) {
+                selectedLocation = { rowKey: rk, index, device: item, rowLength: list.length };
+            }
+        });
+    });
+
+    const handleAddDevice = (rowKey, type, customWidthMm, prepend = false) => {
+        const created = createNewDeviceForRow(draft, rowKey, type, customWidthMm);
+        pushDraft((next) => {
+            if (!next.rows) next.rows = { A: [], B: [] };
+            if (!Array.isArray(next.rows[rowKey])) next.rows[rowKey] = [];
+            if (prepend) {
+                next.rows[rowKey].unshift(created);
+            } else {
+                next.rows[rowKey].push(created);
+            }
+            return next;
+        });
+        setSelectedUid(created.uid);
+        setActiveTab('devices');
+    };
+
+    const handleMoveDevice = (uid, targetRow, targetIndex) => {
+        pushDraft((next) => {
+            let removed = null;
+            let sourceRow = null;
+            let sourceIndex = -1;
+            ROW_KEYS.forEach((rk) => {
+                const arr = Array.isArray(next.rows[rk]) ? next.rows[rk] : [];
+                const idx = arr.findIndex((it) => it && it.uid === uid);
+                if (idx >= 0) {
+                    sourceRow = rk;
+                    sourceIndex = idx;
+                    [removed] = arr.splice(idx, 1);
+                }
+            });
+            if (!removed) return next;
+            const destArr = Array.isArray(next.rows[targetRow]) ? next.rows[targetRow] : [];
+            let insertAt = Math.max(0, Math.min(destArr.length, targetIndex));
+            if (sourceRow === targetRow && sourceIndex < targetIndex) {
+                insertAt = Math.max(0, Math.min(destArr.length, targetIndex - 1));
+            }
+            destArr.splice(insertAt, 0, removed);
+            next.rows[targetRow] = destArr;
+            return next;
+        });
+    };
+
+    const handleStepSelected = (delta) => {
+        if (!selectedLocation) return;
+        const { rowKey, index, rowLength } = selectedLocation;
+        const nextIndex = index + delta;
+        if (nextIndex < 0 || nextIndex >= rowLength) return;
+        pushDraft((next) => {
+            const arr = next.rows[rowKey];
+            const tmp = arr[index];
+            arr[index] = arr[nextIndex];
+            arr[nextIndex] = tmp;
+            return next;
+        });
+    };
+
+    const handleSwitchSelectedRow = (targetRow) => {
+        if (!selectedLocation || selectedLocation.rowKey === targetRow) return;
+        const { device } = selectedLocation;
+        pushDraft((next) => {
+            next.rows[selectedLocation.rowKey] = next.rows[selectedLocation.rowKey].filter((d) => d.uid !== device.uid);
+            if (!Array.isArray(next.rows[targetRow])) next.rows[targetRow] = [];
+            next.rows[targetRow].push(deepClone(device));
+            return next;
+        });
+    };
+
+    const handleRemoveSelected = () => {
+        if (!selectedLocation) return;
+        const { rowKey, index, device } = selectedLocation;
+        let fallbackUid = null;
+        const sameRow = draft.rows[rowKey] || [];
+        if (sameRow[index + 1]) fallbackUid = sameRow[index + 1].uid;
+        else if (sameRow[index - 1]) fallbackUid = sameRow[index - 1].uid;
+
+        pushDraft((next) => {
+            next.rows[rowKey] = (next.rows[rowKey] || []).filter((d) => d.uid !== device.uid);
+            return next;
+        });
+        setSelectedUid(fallbackUid);
+    };
+
+    const handleUpdateSelectedField = (field, value) => {
+        if (!selectedLocation) return;
+        const { rowKey, index } = selectedLocation;
+        pushDraft((next) => {
+            const current = next.rows[rowKey][index];
+            if (!current) return next;
+            if (field === 'type') {
+                next.rows[rowKey][index] = changeDeviceType(current, value);
+            } else {
+                next.rows[rowKey][index] = {
+                    ...current,
+                    [field]: value,
+                };
+            }
+            return next;
+        });
+    };
+
+    const handleAimEndDoor = (endKey) => {
+        if (!sceneApiRef.current) return;
+        sceneApiRef.current.setViewMode('orbit');
+        // Rotate camera to clearly inspect front (+X) or rear (-X) door
+        const current = sceneApiRef.current.getCameraAngles();
+        const targetAz = endKey === 'rear' ? -72 : 68;
+        const deltaAz = targetAz - current.azimuthDeg;
+        sceneApiRef.current.applyOrbitDelta(-deltaAz / 0.42, 0);
+    };
+
+    const handleCaptureCurrentCamera = () => {
+        if (!sceneApiRef.current) return;
+        const angles = sceneApiRef.current.getCameraAngles();
+        pushDraft((next) => {
+            next.view = {
+                ...next.view,
+                azimuthDeg: angles.azimuthDeg,
+                elevationDeg: angles.elevationDeg,
+                zoom: angles.zoom,
+            };
+            return next;
+        });
+    };
+
+    const handleApplyClick = () => {
+        if (parsedInitial.readOnly) {
+            if (onClose) onClose();
+            return;
+        }
+        if (!validation.valid) {
+            setApplyBlockedPrompt(true);
+            return;
+        }
+        const committedConfig = sanitizeDraftForCommit(draft);
+        const initialSanitized = sanitizeDraftForCommit(parsedInitial.draft);
+
+        // No-op Apply closes cleanly without creating an extra undo step on the host canvas
+        if (JSON.stringify(committedConfig) === JSON.stringify(initialSanitized)) {
+            if (onClose) onClose();
+            return;
+        }
+
+        if (typeof onApply === 'function') {
+            const outcome = onApply(committedConfig, session);
+            if (outcome && outcome.conflict) {
+                setConflictError(true);
+                return;
+            }
+        }
+        if (onClose) onClose();
+    };
+
+    // Projected row lengths while dragging across rows
+    const projectedLengths = (() => {
+        if (!dragState) {
+            return {
+                lenA: layout.lengthAMm,
+                lenB: layout.lengthBMm,
+                diff: Math.abs(layout.lengthAMm - layout.lengthBMm),
+            };
+        }
+        const item = layout.allByUid[dragState.uid];
+        const w = item ? item.widthMm : 0;
+        let lenA = layout.lengthAMm;
+        let lenB = layout.lengthBMm;
+        if (dragState.fromRow !== dragState.targetRow) {
+            if (dragState.fromRow === 'A') {
+                lenA -= w;
+                lenB += w;
+            } else {
+                lenB -= w;
+                lenA += w;
+            }
+        }
+        return { lenA, lenB, diff: Math.abs(lenA - lenB) };
+    })();
+
+    const getDeviceIssues = (rowKey, idx) => {
+        const prefix = `rows.${rowKey}[${idx}]`;
+        return validation.issues.filter((it) => it.path === prefix || it.path.startsWith(`${prefix}.`));
+    };
+
+    const renderRowStrip = (rowKey) => {
+        const items = (draft.rows && Array.isArray(draft.rows[rowKey])) ? draft.rows[rowKey] : [];
+        const rowLabel = rowKey === 'B' ? t('microModule3D.rowB') : t('microModule3D.rowA');
+        const isShortGapRow = layout.rowMode === 'double' && layout.gap.hasGap && layout.gap.shortRow === rowKey;
+        const rowEmptyErrors = validation.errors.filter((e) => e.path === `rows.${rowKey}`);
+
+        return (
+            <div key={rowKey}>
+                <div className="mm3d-row-strip-line" data-row-strip={rowKey}>
+                    <span className="mm3d-row-strip-label">{rowLabel}</span>
+                    <div
+                        className="mm3d-row-strip-scroll"
+                        onDragOver={(e) => {
+                            e.preventDefault();
+                            if (dragState && (dragState.targetRow !== rowKey || dragState.targetIndex !== items.length)) {
+                                setDragState((prev) => (prev ? { ...prev, targetRow: rowKey, targetIndex: items.length } : prev));
+                            }
+                        }}
+                        onDrop={(e) => {
+                            e.preventDefault();
+                            if (dragState) {
+                                handleMoveDevice(dragState.uid, dragState.targetRow, dragState.targetIndex);
+                                setDragState(null);
+                            }
+                        }}
+                    >
+                        {isShortGapRow && (
+                            <button
+                                type="button"
+                                className="mm3d-strip-add-btn is-gap-fill"
+                                onClick={() => handleAddDevice(rowKey, 'blank', layout.gap.gapMm, true)}
+                            >
+                                {t('microModule3D.fillGapBlank').replace('{gap}', String(layout.gap.gapMm))}
+                            </button>
+                        )}
+                        {items.map((item, idx) => {
+                            const isSelected = item.uid === selectedUid;
+                            const isDropBefore = Boolean(
+                                dragState
+                                && dragState.targetRow === rowKey
+                                && dragState.targetIndex === idx
+                            );
+                            const hasItemError = getDeviceIssues(rowKey, idx).some((i) => i.severity === 'error');
+                            return (
+                                <button
+                                    key={item.uid}
+                                    type="button"
+                                    draggable={!parsedInitial.readOnly}
+                                    data-strip-uid={item.uid}
+                                    data-strip-code={item.code}
+                                    className={`mm3d-strip-chip is-${item.type}${isSelected ? ' is-selected' : ''}${isDropBefore ? ' is-drop-before' : ''}`}
+                                    style={hasItemError ? { borderColor: '#dc2626', background: '#fef2f2', color: '#b91c1c' } : undefined}
+                                    onClick={() => {
+                                        setSelectedUid(item.uid);
+                                        setActiveTab('devices');
+                                    }}
+                                    onDragStart={(e) => {
+                                        if (e.dataTransfer) {
+                                            e.dataTransfer.effectAllowed = 'move';
+                                            e.dataTransfer.setData('text/plain', item.uid);
+                                        }
+                                        setDragState({
+                                            uid: item.uid,
+                                            fromRow: rowKey,
+                                            targetRow: rowKey,
+                                            targetIndex: idx,
+                                        });
+                                    }}
+                                    onDragOver={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        const rect = e.currentTarget.getBoundingClientRect();
+                                        const after = e.clientX > rect.left + rect.width / 2;
+                                        const nextIdx = after ? idx + 1 : idx;
+                                        if (dragState && (dragState.targetRow !== rowKey || dragState.targetIndex !== nextIdx)) {
+                                            setDragState((prev) => (prev ? { ...prev, targetRow: rowKey, targetIndex: nextIdx } : prev));
+                                        }
+                                    }}
+                                    onDrop={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        if (dragState) {
+                                            handleMoveDevice(dragState.uid, dragState.targetRow, dragState.targetIndex);
+                                            setDragState(null);
+                                        }
+                                    }}
+                                    onDragEnd={() => setDragState(null)}
+                                >
+                                    <span className="mm3d-strip-grip" aria-hidden="true">⋮⋮</span>
+                                    <span>{item.code || `#${idx + 1}`}</span>
+                                </button>
+                            );
+                        })}
+
+                        <div className="mm3d-strip-add-group">
+                            <button
+                                type="button"
+                                className="mm3d-strip-add-btn"
+                                onClick={() => handleAddDevice(rowKey, 'it')}
+                            >
+                                {t('microModule3D.addIt')}
+                            </button>
+                            <button
+                                type="button"
+                                className="mm3d-strip-add-btn"
+                                onClick={() => handleAddDevice(rowKey, 'cooling')}
+                            >
+                                {t('microModule3D.addCooling')}
+                            </button>
+                            <button
+                                type="button"
+                                className="mm3d-strip-add-btn"
+                                onClick={() => handleAddDevice(rowKey, 'power')}
+                            >
+                                {t('microModule3D.addPower')}
+                            </button>
+                            <button
+                                type="button"
+                                className="mm3d-strip-add-btn"
+                                onClick={() => handleAddDevice(rowKey, 'blank')}
+                            >
+                                {t('microModule3D.addBlank')}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                {rowEmptyErrors.map((err, i) => (
+                    <div key={i} className="mm3d-inline-error" role="alert" style={{ marginLeft: 46 }}>
+                        {err.message}
+                    </div>
+                ))}
+            </div>
+        );
+    };
+
+    const renderDevicePropertyInspector = () => {
+        if (!selectedLocation) {
+            return (
+                <div className="mm3d-panel-section">
+                    <div className="mm3d-alert-box is-info">
+                        {t('microModule3D.selectDeviceHint')}
+                    </div>
+                </div>
+            );
+        }
+        const { rowKey, index, device, rowLength } = selectedLocation;
+        const itemIssues = getDeviceIssues(rowKey, index);
+        const codeErr = itemIssues.find((i) => i.code === 'empty-device-code' || i.code === 'duplicate-device-code');
+        const uErr = itemIssues.find((i) => i.code === 'missing-u-capacity' || i.code === 'unexpected-u-capacity');
+        const dimErrors = itemIssues.filter((i) => i.code === 'invalid-device-dimension');
+
+        return (
+            <div className="mm3d-panel-section" data-testid="mm3d-device-inspector">
+                <h3 className="mm3d-panel-heading">
+                    <span className={`mm3d-type-dot is-${device.type}`} />
+                    <span>{t(`microModule3D.type_${device.type}`)}</span>
+                </h3>
+
+                <label className="mm3d-field">
+                    <span className="mm3d-field-label">{t('microModule3D.deviceCode')}</span>
+                    <input
+                        type="text"
+                        aria-label={t('microModule3D.deviceCode')}
+                        className={`mm3d-input${codeErr ? ' is-invalid' : ''}`}
+                        value={device.code == null ? '' : String(device.code)}
+                        onChange={(e) => handleUpdateSelectedField('code', e.target.value)}
+                    />
+                    {codeErr && <span className="mm3d-inline-error" role="alert">{codeErr.message}</span>}
+                </label>
+
+                <label className="mm3d-field">
+                    <span className="mm3d-field-label">{t('microModule3D.deviceName')}</span>
+                    <input
+                        type="text"
+                        aria-label={t('microModule3D.deviceName')}
+                        className="mm3d-input"
+                        placeholder={t('microModule3D.deviceNamePlaceholder')}
+                        value={device.name == null ? '' : String(device.name)}
+                        onChange={(e) => handleUpdateSelectedField('name', e.target.value)}
+                    />
+                </label>
+
+                <label className="mm3d-field">
+                    <span className="mm3d-field-label">{t('microModule3D.deviceType')}</span>
+                    <select
+                        aria-label={t('microModule3D.deviceType')}
+                        className="mm3d-select"
+                        value={device.type}
+                        onChange={(e) => handleUpdateSelectedField('type', e.target.value)}
+                    >
+                        {DEVICE_TYPES.map((tp) => (
+                            <option key={tp} value={tp}>
+                                {t(`microModule3D.type_${tp}`)}
+                            </option>
+                        ))}
+                    </select>
+                </label>
+
+                <div className="mm3d-field">
+                    <span className="mm3d-field-label">{t('microModule3D.belongRow')}</span>
+                    <div className="mm3d-segmented">
+                        {ROW_KEYS.map((rk) => (
+                            <button
+                                key={rk}
+                                type="button"
+                                className={`mm3d-segmented-item${rowKey === rk ? ' is-active' : ''}`}
+                                onClick={() => handleSwitchSelectedRow(rk)}
+                            >
+                                {rk === 'B' ? t('microModule3D.rowB') : t('microModule3D.rowA')}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+
+                <label className="mm3d-field">
+                    <span className="mm3d-field-label">{`${t('microModule3D.widthMm')} (mm)`}</span>
+                    <input
+                        type="number"
+                        aria-label={t('microModule3D.widthMm')}
+                        className={`mm3d-input${dimErrors.some((d) => d.params && d.params.field === 'widthMm') ? ' is-invalid' : ''}`}
+                        value={device.widthMm === undefined ? '' : device.widthMm}
+                        onChange={(e) => handleUpdateSelectedField('widthMm', parseInputNumber(e.target.value))}
+                    />
+                </label>
+
+                <div className="mm3d-field-row-2">
+                    <label className="mm3d-field">
+                        <span className="mm3d-field-label">{`${t('microModule3D.depthMm')} (mm)`}</span>
+                        <input
+                            type="number"
+                            aria-label={t('microModule3D.depthMm')}
+                            className={`mm3d-input${dimErrors.some((d) => d.params && d.params.field === 'depthMm') ? ' is-invalid' : ''}`}
+                            value={device.depthMm === undefined ? '' : device.depthMm}
+                            onChange={(e) => handleUpdateSelectedField('depthMm', parseInputNumber(e.target.value))}
+                        />
+                    </label>
+                    <label className="mm3d-field">
+                        <span className="mm3d-field-label">{`${t('microModule3D.heightMm')} (mm)`}</span>
+                        <input
+                            type="number"
+                            aria-label={t('microModule3D.heightMm')}
+                            className={`mm3d-input${dimErrors.some((d) => d.params && d.params.field === 'heightMm') ? ' is-invalid' : ''}`}
+                            value={device.heightMm === undefined ? '' : device.heightMm}
+                            onChange={(e) => handleUpdateSelectedField('heightMm', parseInputNumber(e.target.value))}
+                        />
+                    </label>
+                </div>
+
+                {dimErrors.map((err, i) => (
+                    <div key={i} className="mm3d-inline-error" role="alert">{err.message}</div>
+                ))}
+
+                {device.type === 'it' && (
+                    <label className="mm3d-field">
+                        <span className="mm3d-field-label">{`${t('microModule3D.uCapacity')} (U)`}</span>
+                        <input
+                            type="number"
+                            aria-label={t('microModule3D.uCapacity')}
+                            className={`mm3d-input${uErr ? ' is-invalid' : ''}`}
+                            value={device.uCapacity === undefined ? '' : device.uCapacity}
+                            onChange={(e) => handleUpdateSelectedField('uCapacity', parseInputNumber(e.target.value))}
+                        />
+                        {uErr && <span className="mm3d-inline-error" role="alert">{uErr.message}</span>}
+                    </label>
+                )}
+
+                {device.type !== 'it' && uErr && (
+                    <div className="mm3d-inline-error" role="alert">{uErr.message}</div>
+                )}
+
+                <div className="mm3d-field-row-2" style={{ marginTop: 4 }}>
+                    <button
+                        type="button"
+                        className="mm3d-btn"
+                        disabled={index <= 0}
+                        onClick={() => handleStepSelected(-1)}
+                    >
+                        {t('microModule3D.movePrev')}
+                    </button>
+                    <button
+                        type="button"
+                        className="mm3d-btn"
+                        disabled={index >= rowLength - 1}
+                        onClick={() => handleStepSelected(1)}
+                    >
+                        {t('microModule3D.moveNext')}
+                    </button>
+                </div>
+
+                <button
+                    type="button"
+                    className="mm3d-btn is-danger"
+                    onClick={handleRemoveSelected}
+                >
+                    {t('microModule3D.removeDevice')}
+                </button>
+            </div>
+        );
+    };
+
+    const renderGlobalSettingsPanel = () => {
+        const nameErr = validation.errors.find((e) => e.path === 'name');
+        const aisleErr = validation.errors.find((e) => e.path === 'aisleWidthMm');
+        const viewErr = validation.errors.find((e) => e.path === 'view');
+        const app = draft.appearance || {};
+        const vw = draft.view || {};
+
+        return (
+            <div className="mm3d-panel-section" data-testid="mm3d-global-settings">
+                <h3 className="mm3d-panel-heading">{t('microModule3D.tabGlobal')}</h3>
+
+                <label className="mm3d-field">
+                    <span className="mm3d-field-label">{t('microModule3D.moduleName')}</span>
+                    <input
+                        type="text"
+                        aria-label={t('microModule3D.moduleName')}
+                        className={`mm3d-input${nameErr ? ' is-invalid' : ''}`}
+                        value={draft.name == null ? '' : String(draft.name)}
+                        onChange={(e) => pushDraft((next) => ({ ...next, name: e.target.value }))}
+                    />
+                    {nameErr && <span className="mm3d-inline-error" role="alert">{nameErr.message}</span>}
+                </label>
+
+                <div className="mm3d-field">
+                    <span className="mm3d-field-label">{t('microModule3D.rowMode')}</span>
+                    <div className="mm3d-segmented">
+                        {['double', 'single'].map((rm) => (
+                            <button
+                                key={rm}
+                                type="button"
+                                className={`mm3d-segmented-item${draft.rowMode === rm ? ' is-active' : ''}`}
+                                onClick={() => pushDraft((next) => ({ ...next, rowMode: rm }))}
+                            >
+                                {t(`microModule3D.rowMode_${rm}`)}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+
+                <label className="mm3d-field">
+                    <span className="mm3d-field-label">{t('microModule3D.aisleWidthMm')}</span>
+                    <input
+                        type="number"
+                        aria-label={t('microModule3D.aisleWidthMm')}
+                        className={`mm3d-input${aisleErr ? ' is-invalid' : ''}`}
+                        value={draft.aisleWidthMm === undefined ? '' : draft.aisleWidthMm}
+                        onChange={(e) => pushDraft((next) => ({
+                            ...next,
+                            aisleWidthMm: parseInputNumber(e.target.value),
+                        }))}
+                    />
+                    {aisleErr && <span className="mm3d-inline-error" role="alert">{aisleErr.message}</span>}
+                </label>
+
+                <label className="mm3d-check-row">
+                    <span>{t('microModule3D.showRoof')}</span>
+                    <input
+                        type="checkbox"
+                        checked={app.roof !== false}
+                        onChange={(e) => pushDraft((next) => ({
+                            ...next,
+                            appearance: { ...next.appearance, roof: e.target.checked },
+                        }))}
+                    />
+                </label>
+                <label className="mm3d-check-row">
+                    <span>{t('microModule3D.showTrays')}</span>
+                    <input
+                        type="checkbox"
+                        checked={app.trays !== false}
+                        onChange={(e) => pushDraft((next) => ({
+                            ...next,
+                            appearance: { ...next.appearance, trays: e.target.checked },
+                        }))}
+                    />
+                </label>
+                <label className="mm3d-check-row">
+                    <span>{t('microModule3D.showLabels')}</span>
+                    <input
+                        type="checkbox"
+                        checked={app.labels !== false}
+                        onChange={(e) => pushDraft((next) => ({
+                            ...next,
+                            appearance: { ...next.appearance, labels: e.target.checked },
+                        }))}
+                    />
+                </label>
+
+                <label className="mm3d-field">
+                    <span className="mm3d-field-label">{t('microModule3D.backgroundMode')}</span>
+                    <select
+                        aria-label={t('microModule3D.backgroundMode')}
+                        className="mm3d-select"
+                        value={app.background || 'light'}
+                        onChange={(e) => pushDraft((next) => ({
+                            ...next,
+                            appearance: { ...next.appearance, background: e.target.value },
+                        }))}
+                    >
+                        {BACKGROUND_MODES.map((bg) => (
+                            <option key={bg} value={bg}>
+                                {t(`microModule3D.bg_${bg}`)}
+                            </option>
+                        ))}
+                    </select>
+                </label>
+
+                <hr style={{ border: 'none', borderTop: '1px solid #e2e8f0', width: '100%' }} />
+                <h4 className="mm3d-panel-heading" style={{ fontSize: 13 }}>{t('microModule3D.cameraSection')}</h4>
+
+                <button
+                    type="button"
+                    className="mm3d-btn"
+                    onClick={handleCaptureCurrentCamera}
+                >
+                    {t('microModule3D.useCurrentView')}
+                </button>
+
+                <div className="mm3d-field-row-2">
+                    <label className="mm3d-field">
+                        <span className="mm3d-field-label">{t('microModule3D.azimuthDeg')}</span>
+                        <input
+                            type="number"
+                            className="mm3d-input"
+                            value={vw.azimuthDeg === undefined ? '' : vw.azimuthDeg}
+                            onChange={(e) => pushDraft((next) => ({
+                                ...next,
+                                view: { ...next.view, azimuthDeg: parseInputNumber(e.target.value) },
+                            }))}
+                        />
+                    </label>
+                    <label className="mm3d-field">
+                        <span className="mm3d-field-label">{t('microModule3D.elevationDeg')}</span>
+                        <input
+                            type="number"
+                            className="mm3d-input"
+                            value={vw.elevationDeg === undefined ? '' : vw.elevationDeg}
+                            onChange={(e) => pushDraft((next) => ({
+                                ...next,
+                                view: { ...next.view, elevationDeg: parseInputNumber(e.target.value) },
+                            }))}
+                        />
+                    </label>
+                </div>
+
+                <label className="mm3d-field">
+                    <span className="mm3d-field-label">{t('microModule3D.zoomLevel')}</span>
+                    <input
+                        type="number"
+                        step="0.1"
+                        className="mm3d-input"
+                        value={vw.zoom === undefined ? '' : vw.zoom}
+                        onChange={(e) => pushDraft((next) => ({
+                            ...next,
+                            view: { ...next.view, zoom: parseInputNumber(e.target.value) },
+                        }))}
+                    />
+                </label>
+
+                <label className="mm3d-check-row">
+                    <span>{t('microModule3D.autoRotateSwitch')}</span>
+                    <input
+                        type="checkbox"
+                        checked={vw.autoRotate !== false}
+                        onChange={(e) => pushDraft((next) => ({
+                            ...next,
+                            view: { ...next.view, autoRotate: e.target.checked },
+                        }))}
+                    />
+                </label>
+
+                <div className="mm3d-field-row-2">
+                    <label className="mm3d-field">
+                        <span className="mm3d-field-label">{t('microModule3D.rotateDirection')}</span>
+                        <select
+                            className="mm3d-select"
+                            value={vw.direction || 'cw'}
+                            onChange={(e) => pushDraft((next) => ({
+                                ...next,
+                                view: { ...next.view, direction: e.target.value },
+                            }))}
+                        >
+                            {ROTATE_DIRECTIONS.map((dir) => (
+                                <option key={dir} value={dir}>
+                                    {t(`microModule3D.dir_${dir}`)}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    <label className="mm3d-field">
+                        <span className="mm3d-field-label">{t('microModule3D.rotateSpeed')}</span>
+                        <input
+                            type="number"
+                            className="mm3d-input"
+                            value={vw.speedDegPerSec === undefined ? '' : vw.speedDegPerSec}
+                            onChange={(e) => pushDraft((next) => ({
+                                ...next,
+                                view: { ...next.view, speedDegPerSec: parseInputNumber(e.target.value) },
+                            }))}
+                        />
+                    </label>
+                </div>
+
+                <label className="mm3d-field">
+                    <span className="mm3d-field-label">{t('microModule3D.resumeDelayMs')}</span>
+                    <input
+                        type="number"
+                        step="500"
+                        className="mm3d-input"
+                        value={vw.resumeDelayMs === undefined ? '' : vw.resumeDelayMs}
+                        onChange={(e) => pushDraft((next) => ({
+                            ...next,
+                            view: { ...next.view, resumeDelayMs: parseInputNumber(e.target.value) },
+                        }))}
+                    />
+                </label>
+
+                {viewErr && <div className="mm3d-inline-error" role="alert">{viewErr.message}</div>}
+            </div>
+        );
+    };
+
+    return (
+        <div
+            className="mm3d-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('microModule3D.editorTitle')}
+            data-testid="micromodule3d-editor-modal"
+            onMouseDown={(e) => {
+                if (e.target === e.currentTarget) {
+                    requestCancelOrClose();
+                }
+            }}
+        >
+            <div className="mm3d-modal-window">
+                <header className="mm3d-modal-topbar">
+                    <div className="mm3d-modal-title-group">
+                        <span className="mm3d-cube-badge">3D</span>
+                        <span className="mm3d-modal-title">{t('microModule3D.editorTitle')}</span>
+                        <span className="mm3d-modal-module-name">
+                            {String((draft && draft.name) || t('microModule3D.defaultModuleName'))}
+                        </span>
+                    </div>
+
+                    {!parsedInitial.readOnly && (
+                        <nav className="mm3d-modal-nav" aria-label={t('microModule3D.editorTitle')}>
+                            <button
+                                type="button"
+                                className={`mm3d-nav-tab${activeTab === 'devices' ? ' is-active' : ''}`}
+                                onClick={() => setActiveTab('devices')}
+                            >
+                                {t('microModule3D.tabDevices')}
+                            </button>
+                            <button
+                                type="button"
+                                className={`mm3d-nav-tab${activeTab === 'endDoors' ? ' is-active' : ''}`}
+                                onClick={() => setActiveTab('endDoors')}
+                            >
+                                {t('microModule3D.tabEndDoors')}
+                            </button>
+                            <button
+                                type="button"
+                                className={`mm3d-nav-tab${activeTab === 'global' ? ' is-active' : ''}`}
+                                onClick={() => setActiveTab('global')}
+                            >
+                                {t('microModule3D.tabGlobal')}
+                            </button>
+                        </nav>
+                    )}
+
+                    <div className="mm3d-modal-actions">
+                        {!parsedInitial.readOnly && (
+                            <>
+                                <button
+                                    type="button"
+                                    className="mm3d-btn"
+                                    disabled={historyStack.past.length === 0}
+                                    onClick={handleLocalUndo}
+                                >
+                                    {t('microModule3D.undo')}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="mm3d-btn"
+                                    disabled={historyStack.future.length === 0}
+                                    onClick={handleLocalRedo}
+                                >
+                                    {t('microModule3D.redo')}
+                                </button>
+                            </>
+                        )}
+                        <button
+                            type="button"
+                            className="mm3d-btn"
+                            onClick={requestCancelOrClose}
+                        >
+                            {t('microModule3D.cancel')}
+                        </button>
+                        {!parsedInitial.readOnly && (
+                            <button
+                                type="button"
+                                className="mm3d-btn is-primary"
+                                onClick={handleApplyClick}
+                            >
+                                {t('microModule3D.apply')}
+                            </button>
+                        )}
+                    </div>
+                </header>
+
+                {parsedInitial.readOnly ? (
+                    <div className="mm3d-modal-body" style={{ padding: 32 }}>
+                        <div className="mm3d-readonly-screen">
+                            <strong>{String((draft && draft.name) || t('microModule3D.title'))}</strong>
+                            <p>
+                                {t('microModule3D.readOnlyVersionNotice')
+                                    .replace('{version}', String(parsedInitial.unknownVersion))}
+                            </p>
+                        </div>
+                    </div>
+                ) : (
+                    <div className="mm3d-modal-body">
+                        <div className="mm3d-modal-left">
+                            <div className="mm3d-modal-viewport-wrap">
+                                <MicroModule3DViewport
+                                    editorMode
+                                    config={draft}
+                                    selectedUid={selectedUid}
+                                    onSelectDevice={(uid) => {
+                                        setSelectedUid(uid);
+                                    }}
+                                    sceneApiRef={sceneApiRef}
+                                />
+                            </div>
+
+                            <div className="mm3d-row-editor-panel">
+                                <div className="mm3d-row-editor-head">
+                                    <span className="mm3d-row-editor-title">{t('microModule3D.tabDevices')}</span>
+                                    <span className="mm3d-row-editor-projected">
+                                        {draft.rowMode === 'double'
+                                            ? t('microModule3D.projectedLength')
+                                                .replace('{lenA}', String(projectedLengths.lenA))
+                                                .replace('{lenB}', String(projectedLengths.lenB))
+                                                .replace('{diff}', String(projectedLengths.diff))
+                                            : `${t('microModule3D.rowA')}: ${projectedLengths.lenA} mm · ${t('microModule3D.dragReorderHint')}`}
+                                    </span>
+                                </div>
+
+                                {renderRowStrip('A')}
+                                {draft.rowMode === 'double' && renderRowStrip('B')}
+                            </div>
+                        </div>
+
+                        <aside className="mm3d-modal-right">
+                            {conflictError && (
+                                <div className="mm3d-alert-box is-error" role="alert">
+                                    <div>{t('microModule3D.concurrentConflict')}</div>
+                                    {onReloadLatest && (
+                                        <button
+                                            type="button"
+                                            className="mm3d-btn"
+                                            style={{ marginTop: 8, width: '100%' }}
+                                            onClick={() => {
+                                                setConflictError(false);
+                                                onReloadLatest();
+                                            }}
+                                        >
+                                            {t('microModule3D.reloadFromCanvas')}
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+
+                            {(applyBlockedPrompt || !validation.valid) && validation.errors.length > 0 && (
+                                <div className="mm3d-alert-box is-error" role="alert">
+                                    <div>
+                                        {t('microModule3D.fixErrorsBeforeApply')
+                                            .replace('{count}', String(validation.errors.length))}
+                                    </div>
+                                    <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                                        {validation.errors.slice(0, 4).map((err, i) => (
+                                            <li key={i}>{err.message}</li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            )}
+
+                            {validation.warnings.map((warn, i) => (
+                                <div key={`w-${i}`} className="mm3d-alert-box is-warning" role="status">
+                                    {warn.message}
+                                </div>
+                            ))}
+
+                            {activeTab === 'devices' && (
+                                <>
+                                    <div className="mm3d-segmented">
+                                        <button
+                                            type="button"
+                                            className="mm3d-segmented-item"
+                                            onClick={() => setActiveTab('global')}
+                                        >
+                                            {t('microModule3D.tabGlobal')}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            className="mm3d-segmented-item is-active"
+                                        >
+                                            {t('microModule3D.tabDeviceAttr')}
+                                        </button>
+                                    </div>
+                                    {renderDevicePropertyInspector()}
+                                </>
+                            )}
+
+                            {activeTab === 'endDoors' && (
+                                <MicroModule3DEndPanels
+                                    draft={draft}
+                                    layout={layout}
+                                    validation={validation}
+                                    onUpdateEnds={(nextEnds) => pushDraft((next) => ({ ...next, ends: nextEnds }))}
+                                    onAimEndDoor={handleAimEndDoor}
+                                />
+                            )}
+
+                            {activeTab === 'global' && renderGlobalSettingsPanel()}
+                        </aside>
+                    </div>
+                )}
+            </div>
+
+            {showDiscardConfirm && (
+                <div className="mm3d-confirm-overlay" role="alertdialog" aria-modal="true">
+                    <div className="mm3d-confirm-dialog">
+                        <h4 className="mm3d-confirm-title">{t('microModule3D.discardConfirmTitle')}</h4>
+                        <p className="mm3d-confirm-body">{t('microModule3D.discardConfirmBody')}</p>
+                        <div className="mm3d-confirm-btns">
+                            <button
+                                type="button"
+                                className="mm3d-btn"
+                                onClick={() => setShowDiscardConfirm(false)}
+                            >
+                                {t('microModule3D.continueEditing')}
+                            </button>
+                            <button
+                                type="button"
+                                className="mm3d-btn is-danger"
+                                onClick={() => {
+                                    setShowDiscardConfirm(false);
+                                    if (onClose) onClose();
+                                }}
+                            >
+                                {t('microModule3D.discardChanges')}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}

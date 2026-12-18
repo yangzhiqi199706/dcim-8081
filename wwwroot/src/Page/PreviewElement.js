@@ -2,6 +2,7 @@ import WetHtml2 from './WetHtml2';
 import TextBox from './TextBox';
 import RegulatorControl from './RegulatorControl';
 import CabinetAssetsControl from './CabinetAssetsControl';
+import MicroModule3DViewport from './MicroModule3D/Viewport';
 import DoorAttendanceControl from './DoorAttendanceControl';
 import DoorStatusCardControl from './DoorStatusCardControl';
 import DoorRemoteControlWidget from './DoorRemoteControlWidget';
@@ -1024,6 +1025,14 @@ const PreviewElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = fal
                             <Html divProps={htmlLayerProps}>
                                 <CabinetAssetsControl config={shapeProps.moduleJson.attrs.cabinetAssets}
                                     backgroundColor={shapeProps.moduleJson.attrs.popupBackgroundColor}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'microModule3D') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlLayerProps}>
+                                <MicroModule3DViewport config={shapeProps.moduleJson.attrs.microModule3D}
                                     width={img.attrs.width} height={img.attrs.height} />
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
