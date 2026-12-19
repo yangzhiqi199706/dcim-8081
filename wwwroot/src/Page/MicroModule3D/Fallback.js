@@ -14,11 +14,29 @@ export default function MicroModule3DFallback({
     config,
     layout,
     selectedUid,
+    telemetrySnapshot = null,
     onSelectDevice,
     onRetry3D,
     showFallbackNotice = true,
 }) {
     const maxLen = Math.max(600, layout.maxLengthMm || 4500);
+    const alarmSet = new Set(
+        telemetrySnapshot && Array.isArray(telemetrySnapshot.alarmUids)
+            ? telemetrySnapshot.alarmUids
+            : []
+    );
+    const alarmByUid = (telemetrySnapshot && telemetrySnapshot.alarmByUid) || {};
+    const rackColors = (telemetrySnapshot && telemetrySnapshot.rackColorByUid) || {};
+    const liveStrip = telemetrySnapshot && telemetrySnapshot.lightStrip && telemetrySnapshot.lightStrip.enabled
+        ? telemetrySnapshot.lightStrip
+        : null;
+    const cfgStrip = config && config.alarmLightStrip && config.alarmLightStrip.enabled
+        ? config.alarmLightStrip
+        : null;
+    const fallbackStripColor = (liveStrip && liveStrip.colorHex)
+        || (cfgStrip && cfgStrip.normalColor)
+        || '';
+    const fallbackStripAlarm = Boolean(liveStrip && liveStrip.isAlarm);
 
     const renderRow = (rowObj, rowLabel) => {
         if (!rowObj || !rowObj.visible) return null;
@@ -42,20 +60,48 @@ export default function MicroModule3DFallback({
                     {rowObj.items.map((item) => {
                         const widthPct = (item.widthMm / maxLen) * 100;
                         const isSelected = selectedUid === item.uid;
+                        const isAlarm = alarmSet.has(item.uid);
+                        const alarmMeta = isAlarm
+                            ? (alarmByUid[item.uid] || { maxLevel: 4, colorHex: '#ef4444' })
+                            : null;
+                        const rackColor = item.type === 'it' ? rackColors[item.uid] : null;
                         return (
                             <button
                                 key={item.uid}
                                 type="button"
                                 data-uid={item.uid}
                                 data-code={item.code}
-                                style={{ width: `${widthPct}%` }}
-                                className={`mm3d-fb-device is-${item.type}${isSelected ? ' is-selected' : ''}`}
+                                data-alarm={isAlarm ? 'true' : undefined}
+                                data-alarm-level={alarmMeta ? String(alarmMeta.maxLevel) : undefined}
+                                data-alarm-color={alarmMeta ? alarmMeta.colorHex : undefined}
+                                style={{
+                                    width: `${widthPct}%`,
+                                    ...(alarmMeta ? {
+                                        borderColor: alarmMeta.colorHex,
+                                        boxShadow: `0 0 0 2px ${alarmMeta.colorHex}73`,
+                                    } : {}),
+                                }}
+                                className={`mm3d-fb-device is-${item.type}${isSelected ? ' is-selected' : ''}${isAlarm ? ' is-alarm' : ''}`}
                                 onClick={(e) => {
                                     e.stopPropagation();
                                     if (onSelectDevice) onSelectDevice(item.uid);
                                 }}
-                                title={`${item.code} (${t(`microModule3D.type_${item.type}`)} · ${item.widthMm} mm)`}
+                                title={`${item.code} (${t(`microModule3D.type_${item.type}`)} \u00b7 ${item.widthMm} mm)`}
                             >
+                                {rackColor && (
+                                    <span
+                                        className="mm3d-fb-rack-bar"
+                                        style={{ background: rackColor }}
+                                        aria-hidden="true"
+                                    />
+                                )}
+                                {alarmMeta && (
+                                    <span
+                                        className="mm3d-fb-alarm-beacon"
+                                        style={{ backgroundColor: alarmMeta.colorHex }}
+                                        aria-hidden="true"
+                                    />
+                                )}
                                 <span className="mm3d-fb-device-code">{item.code}</span>
                                 <span className="mm3d-fb-device-meta">{t(`microModule3D.typeShort_${item.type}`)}</span>
                             </button>
@@ -94,7 +140,14 @@ export default function MicroModule3DFallback({
                 </div>
             )}
 
-            <div className="mm3d-fb-diagram">
+            <div
+                className={`mm3d-fb-diagram${fallbackStripColor ? ' has-lightstrip' : ''}${fallbackStripAlarm ? ' is-strip-alarm' : ''}`}
+                data-lightstrip-color={fallbackStripColor || undefined}
+                style={fallbackStripColor ? {
+                    borderColor: fallbackStripColor,
+                    boxShadow: `0 0 0 2px ${fallbackStripColor}, 0 0 18px ${fallbackStripColor}55`,
+                } : undefined}
+            >
                 {layout.visibility.rearDoor && (
                     <div className="mm3d-fb-end-pillar is-rear" title={t('microModule3D.rearEndLabel')}>
                         <span>{t('microModule3D.rearEndLabel')}</span>
@@ -104,7 +157,10 @@ export default function MicroModule3DFallback({
                 <div className="mm3d-fb-core">
                     {layout.rowMode === 'double' && renderRow(layout.rows.B, t('microModule3D.rowB'))}
 
-                    <div className="mm3d-fb-aisle">
+                    <div
+                        className={`mm3d-fb-aisle${(config && config.thermalOverlay && config.thermalOverlay.enabled) ? ' is-thermal' : ''}`}
+                        data-thermal-active={(config && config.thermalOverlay && config.thermalOverlay.enabled) ? 'true' : undefined}
+                    >
                         <span>
                             {layout.rowMode === 'double'
                                 ? t('microModule3D.aisleBadge').replace('{width}', layout.aisleWidthMm.toLocaleString())

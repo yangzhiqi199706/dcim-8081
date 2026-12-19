@@ -1,4 +1,10 @@
 import { resolveI18nToken, t } from '../../i18n';
+import {
+    normalizeAlarmLightStripConfig,
+    normalizeRackAssetBinding,
+    normalizeTelemetryBinding,
+    normalizeThermalOverlayConfig,
+} from './telemetry';
 
 export const MICRO_MODULE_3D_CLASS = 'microModule3D';
 export const MICRO_MODULE_3D_SCHEMA_VERSION = 1;
@@ -400,6 +406,22 @@ export const parseMicroModule3DSource = (rawConfig) => {
             : deepClone(defaults.view),
     };
 
+    if (rawConfig.alarmLightStrip && typeof rawConfig.alarmLightStrip === 'object' && !Array.isArray(rawConfig.alarmLightStrip)) {
+        const clonedStrip = deepClone(rawConfig.alarmLightStrip);
+        if (Array.isArray(clonedStrip.areas)) {
+            clonedStrip.areas = clonedStrip.areas.map((entry) => (
+                entry && typeof entry === 'object' && typeof entry.name === 'string'
+                    ? { ...entry, name: resolveI18nToken(entry.name) }
+                    : entry
+            ));
+        }
+        draft.alarmLightStrip = clonedStrip;
+    }
+
+    if (rawConfig.thermalOverlay && typeof rawConfig.thermalOverlay === 'object' && !Array.isArray(rawConfig.thermalOverlay)) {
+        draft.thermalOverlay = deepClone(rawConfig.thermalOverlay);
+    }
+
     if (Object.keys(corrupted).length > 0) {
         draft.__corrupted = corrupted;
     }
@@ -427,6 +449,10 @@ const sanitizeScreenSlotForCommit = (slot, isHeader = false) => {
     if (isHeader) {
         base.text = String(slot.text == null ? '' : slot.text).trim();
     }
+    const screenBinding = normalizeTelemetryBinding(slot.telemetryBinding, { isScreen: true });
+    if (screenBinding) {
+        base.telemetryBinding = screenBinding;
+    }
     return base;
 };
 
@@ -444,6 +470,15 @@ const sanitizeDeviceForCommit = (device) => {
     }
     if (device.type === 'it') {
         item.uCapacity = Number(device.uCapacity);
+        const assetBinding = normalizeRackAssetBinding(device.assetBinding);
+        if (assetBinding) {
+            item.assetBinding = assetBinding;
+        }
+    } else if (device.type === 'cooling' || device.type === 'power') {
+        const telemetryBinding = normalizeTelemetryBinding(device.telemetryBinding);
+        if (telemetryBinding) {
+            item.telemetryBinding = telemetryBinding;
+        }
     }
     return item;
 };
@@ -452,7 +487,7 @@ export const sanitizeDraftForCommit = (draft) => {
     if (isUnknownHigherSchemaVersion(draft)) {
         return deepClone(draft);
     }
-    return {
+    const committed = {
         schemaVersion: MICRO_MODULE_3D_SCHEMA_VERSION,
         name: String(draft.name == null ? '' : draft.name).trim(),
         rowMode: draft.rowMode === 'single' ? 'single' : 'double',
@@ -489,18 +524,30 @@ export const sanitizeDraftForCommit = (draft) => {
             resumeDelayMs: Number(draft.view && draft.view.resumeDelayMs),
         },
     };
+    const cleanStrip = normalizeAlarmLightStripConfig(draft.alarmLightStrip);
+    if (cleanStrip && (cleanStrip.enabled || cleanStrip.areaIds.length > 0)) {
+        committed.alarmLightStrip = cleanStrip;
+    }
+    const cleanThermal = normalizeThermalOverlayConfig(draft.thermalOverlay);
+    if (cleanThermal && (cleanThermal.enabled || cleanThermal.minTempC !== 18 || cleanThermal.maxTempC !== 32 || !cleanThermal.showHeatmap || !cleanThermal.showAirflow)) {
+        committed.thermalOverlay = cleanThermal;
+    }
+    return committed;
 };
 
 export const createScreenSlotForKind = (slotKey, kind, { moduleName = '', aisleWidthMm = DEFAULT_AISLE_WIDTH_MM, previousSlot = null } = {}) => {
     if (!kind || kind === 'none') {
         return { kind: 'none' };
     }
+    const prevTelemetry = previousSlot && previousSlot.telemetryBinding
+        ? deepClone(previousSlot.telemetryBinding)
+        : undefined;
     if (slotKey === 'header') {
         const defaultWidth = Math.max(240, Math.min(1160, (Number(aisleWidthMm) || DEFAULT_AISLE_WIDTH_MM) - 120));
         const prevText = previousSlot && typeof previousSlot.text === 'string' && previousSlot.text.trim()
             ? previousSlot.text
             : resolveLabelText(moduleName);
-        return {
+        const headerSlot = {
             kind: 'strip',
             widthMm: previousSlot && previousSlot.kind === 'strip' && Number(previousSlot.widthMm) > 0 ? Number(previousSlot.widthMm) : defaultWidth,
             heightMm: previousSlot && previousSlot.kind === 'strip' && Number(previousSlot.heightMm) > 0 ? Number(previousSlot.heightMm) : 180,
@@ -508,15 +555,23 @@ export const createScreenSlotForKind = (slotKey, kind, { moduleName = '', aisleW
             offsetYMm: previousSlot && previousSlot.kind === 'strip' && Number.isInteger(Number(previousSlot.offsetYMm)) ? Number(previousSlot.offsetYMm) : 0,
             text: prevText,
         };
+        if (prevTelemetry) {
+            headerSlot.telemetryBinding = prevTelemetry;
+        }
+        return headerSlot;
     }
     const preset = SIDE_SCREEN_PRESETS[kind] || SIDE_SCREEN_PRESETS.smallLandscape;
-    return {
+    const sideSlot = {
         kind,
         widthMm: preset.widthMm,
         heightMm: preset.heightMm,
         offsetXMm: preset.offsetXMm,
         offsetYMm: preset.offsetYMm,
     };
+    if (prevTelemetry) {
+        sideSlot.telemetryBinding = prevTelemetry;
+    }
+    return sideSlot;
 };
 
 export const applyEndPreset = (endConfig, presetKey, { moduleName = '', aisleWidthMm = DEFAULT_AISLE_WIDTH_MM } = {}) => {
@@ -528,15 +583,15 @@ export const applyEndPreset = (endConfig, presetKey, { moduleName = '', aisleWid
     if (presetKey === 'leftLargeRightSmall') {
         return {
             ...current,
-            left: createScreenSlotForKind('left', 'largePortrait'),
-            right: createScreenSlotForKind('right', 'smallLandscape'),
+            left: createScreenSlotForKind('left', 'largePortrait', { previousSlot: current.left }),
+            right: createScreenSlotForKind('right', 'smallLandscape', { previousSlot: current.right }),
         };
     }
     if (presetKey === 'leftSmallRightLarge') {
         return {
             ...current,
-            left: createScreenSlotForKind('left', 'smallLandscape'),
-            right: createScreenSlotForKind('right', 'largePortrait'),
+            left: createScreenSlotForKind('left', 'smallLandscape', { previousSlot: current.left }),
+            right: createScreenSlotForKind('right', 'largePortrait', { previousSlot: current.right }),
         };
     }
     if (presetKey === 'headerOnly') {
@@ -591,6 +646,13 @@ export const changeDeviceType = (device, nextType) => {
     if (nextType === 'it') {
         const existingU = Number(device.uCapacity);
         updated.uCapacity = Number.isInteger(existingU) && existingU > 0 ? existingU : 42;
+        if (device.assetBinding) {
+            updated.assetBinding = deepClone(device.assetBinding);
+        }
+    } else if (nextType === 'cooling' || nextType === 'power') {
+        if (device.telemetryBinding) {
+            updated.telemetryBinding = deepClone(device.telemetryBinding);
+        }
     }
     return updated;
 };

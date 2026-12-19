@@ -1,5 +1,11 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { t } from '../../i18n';
+import { buildCabinetUBlocks } from '../cabinetAssets';
+import {
+    ALARM_LEVEL_VISUALS,
+    fetchMicroModuleCabinetAssetDetail,
+    parseAlarmLevelNumber,
+} from './telemetry';
 
 const formatNeighborText = (neighbors) => {
     const rear = neighbors && neighbors.rear ? neighbors.rear : null;
@@ -18,13 +24,92 @@ const formatNeighborText = (neighbors) => {
     return t('microModule3D.neighborSingle');
 };
 
+const formatURangeLabel = (uBottom, uTop) => (
+    uBottom === uTop
+        ? `U${String(uBottom).padStart(2, '0')}`
+        : `U${String(uBottom).padStart(2, '0')}-U${String(uTop).padStart(2, '0')}`
+);
+
+const buildRackElevationRows = (liveEntry) => {
+    if (!liveEntry || liveEntry.kind !== 'asset') return [];
+    const assetsList = Array.isArray(liveEntry.assets) ? liveEntry.assets : [];
+    const assetsById = new Map(assetsList.map((a) => [String(a.id), a]));
+    const slots = Array.isArray(liveEntry.slots) ? liveEntry.slots : [];
+
+    if (slots.length > 0) {
+        const rawBlocks = buildCabinetUBlocks(slots);
+        const rows = [];
+        rawBlocks.forEach((block) => {
+            if (block.assetId) {
+                const assetIdStr = String(block.assetId);
+                const meta = assetsById.get(assetIdStr);
+                const sortedPos = block.positions.slice().sort((a, b) => a - b);
+                const uRange = (meta && meta.uRange) || formatURangeLabel(sortedPos[0], sortedPos[sortedPos.length - 1]);
+                rows.push({
+                    kind: 'asset',
+                    key: `asset-${assetIdStr}`,
+                    id: assetIdStr,
+                    uRange,
+                    span: block.span,
+                    name: (meta && meta.name) || block.name || assetIdStr,
+                    subText: (meta && (meta.model || meta.ip || meta.number)) || block.model || block.ip || '',
+                    status: (meta && meta.status) || block.status || 'installed',
+                });
+            } else {
+                const prev = rows[rows.length - 1];
+                const rowKind = block.free ? 'free' : 'other';
+                if (
+                    prev
+                    && prev.kind === rowKind
+                    && prev.status === block.status
+                    && prev.uBottom === block.position + 1
+                ) {
+                    prev.uBottom = block.position;
+                    prev.span += 1;
+                    prev.uRange = formatURangeLabel(prev.uBottom, prev.uTop);
+                } else {
+                    rows.push({
+                        kind: rowKind,
+                        key: `slot-${block.position}`,
+                        uTop: block.position,
+                        uBottom: block.position,
+                        span: 1,
+                        uRange: formatURangeLabel(block.position, block.position),
+                        status: block.status || 'free',
+                    });
+                }
+            }
+        });
+        return rows;
+    }
+
+    return assetsList
+        .slice()
+        .sort((a, b) => (Number(b.uEnd || b.uStart) || 0) - (Number(a.uEnd || a.uStart) || 0))
+        .map((a, idx) => ({
+            kind: 'asset',
+            key: `asset-${a.id || idx}`,
+            id: String(a.id),
+            uRange: a.uRange || 'U--',
+            span: Number(a.uSpan) || 1,
+            name: a.name || String(a.id),
+            subText: a.model || a.ip || a.number || '',
+            status: a.status || 'installed',
+        }));
+};
+
+const displayCell = (val) => (
+    val === undefined || val === null || String(val).trim() === '' ? '\u2014' : String(val)
+);
+
 const stopCardEvent = (event) => {
     event.stopPropagation();
 };
 
 /**
  * Single-device detail card + angled leader polyline overlay.
- * - Shows U capacity ONLY for IT racks; never invents temperature or power for cooling/PDU.
+ * - Shows U capacity, interactive 42U->1U interior elevation, and full per-asset details for IT racks.
+ * - Never invents temperature or power for unbound cooling/PDU units.
  * - Flips side near viewport edge and drops to bottom sheet in narrow viewports (< 520px).
  * - Renders all user text as escaped React plain text.
  */
@@ -35,11 +120,103 @@ export default function MicroModule3DDetails({
     viewportWidth,
     viewportHeight,
     viewMode,
+    telemetrySnapshot = null,
+    selectedAssetId = null,
+    onSelectAsset = null,
     onClose,
     onLocateInside,
     onExitInside,
 }) {
+    const liveEntry = device && telemetrySnapshot && telemetrySnapshot.byUid
+        ? telemetrySnapshot.byUid[device.uid] || null
+        : null;
+
+    const sortedAssets = useMemo(() => {
+        if (!liveEntry || liveEntry.kind !== 'asset' || !Array.isArray(liveEntry.assets)) {
+            return [];
+        }
+        return liveEntry.assets
+            .slice()
+            .sort((a, b) => (Number(b.uEnd || b.uStart) || 0) - (Number(a.uEnd || a.uStart) || 0));
+    }, [liveEntry]);
+
+    const elevationRows = useMemo(() => buildRackElevationRows(liveEntry), [liveEntry]);
+
+    const selectedAsset = useMemo(() => {
+        if (!selectedAssetId || !sortedAssets.length) return null;
+        return sortedAssets.find((a) => String(a.id) === String(selectedAssetId)) || null;
+    }, [selectedAssetId, sortedAssets]);
+
+    const [assetDetailState, setAssetDetailState] = useState({
+        key: '',
+        loading: false,
+        error: '',
+        data: null,
+    });
+
+    useEffect(() => {
+        if (!selectedAsset || !liveEntry || liveEntry.kind !== 'asset') {
+            setAssetDetailState({ key: '', loading: false, error: '', data: null });
+            return undefined;
+        }
+        const reqKey = `${liveEntry.cabinetId}:${selectedAsset.id}`;
+        const allowedIds = sortedAssets.map((a) => String(a.id));
+        let active = true;
+        setAssetDetailState((prev) => (
+            prev.key === reqKey && prev.data
+                ? prev
+                : { key: reqKey, loading: true, error: '', data: null }
+        ));
+        fetchMicroModuleCabinetAssetDetail(liveEntry.cabinetId, selectedAsset.id, allowedIds)
+            .then((detail) => {
+                if (!active) return;
+                setAssetDetailState({
+                    key: reqKey,
+                    loading: false,
+                    error: '',
+                    data: detail || null,
+                });
+            })
+            .catch(() => {
+                if (!active) return;
+                setAssetDetailState({
+                    key: reqKey,
+                    loading: false,
+                    error: t('microModule3D.assetDetailFailed'),
+                    data: null,
+                });
+            });
+        return () => {
+            active = false;
+        };
+    }, [liveEntry, selectedAsset, sortedAssets]);
+
     if (!device) return null;
+
+    const alarmMetaFromSnap = (
+        telemetrySnapshot
+        && telemetrySnapshot.alarmByUid
+        && telemetrySnapshot.alarmByUid[device.uid]
+    ) || null;
+    const isAlarming = Boolean((liveEntry && liveEntry.hasAlarm) || alarmMetaFromSnap);
+    const deviceAlarmLevel = isAlarming
+        ? (Number((liveEntry && liveEntry.maxAlarmLevel) || (alarmMetaFromSnap && alarmMetaFromSnap.maxLevel)) || 4)
+        : 0;
+    const deviceAlarmVis = isAlarming
+        ? (ALARM_LEVEL_VISUALS[deviceAlarmLevel] || ALARM_LEVEL_VISUALS[4])
+        : null;
+    const deviceAlarmColor = isAlarming
+        ? ((liveEntry && liveEntry.alarmColorHex)
+            || (alarmMetaFromSnap && alarmMetaFromSnap.colorHex)
+            || deviceAlarmVis.colorHex)
+        : '';
+    const deviceAlarmShortLabel = isAlarming
+        ? (t(`microModule3D.alarmLevelShort_${deviceAlarmLevel}`)
+            || (liveEntry && liveEntry.alarmLevelName)
+            || (alarmMetaFromSnap && alarmMetaFromSnap.levelName)
+            || '')
+        : '';
+    const isRackDoorOpen = device.type === 'it' && viewMode !== 'fallback';
 
     const safeW = Math.max(120, Number(viewportWidth) || 640);
     const safeH = Math.max(120, Number(viewportHeight) || 380);
@@ -60,7 +237,10 @@ export default function MicroModule3DDetails({
         && anchor.y <= safeH
     );
 
-    const cardWidth = isCompactBottom ? Math.max(120, Math.min(safeW - 20, 360)) : 248;
+    const desktopCardW = device.type === 'it' && liveEntry
+        ? 308
+        : (liveEntry ? 276 : 248);
+    const cardWidth = isCompactBottom ? Math.max(120, Math.min(safeW - 20, 360)) : desktopCardW;
     const placeOnLeft = hasValidAnchor && anchor.x > safeW * 0.56;
 
     const bottomReserve = viewMode === 'fallback'
@@ -68,16 +248,21 @@ export default function MicroModule3DDetails({
         : (safeH <= 240 ? 42 : 52);
     const topReserve = safeH <= 240 ? 44 : 52;
     const compactMaxHeight = Math.max(72, safeH - bottomReserve - topReserve);
-    const desktopMaxHeight = Math.max(120, safeH - 28);
+    const desktopMaxHeight = Math.max(120, safeH - 68);
+    const estimatedCardH = selectedAsset ? 390 : (liveEntry ? 350 : 230);
     const desktopTop = Math.round(
         Math.max(
             14,
             Math.min(
-                Math.max(14, safeH - Math.min(230, desktopMaxHeight) - 14),
-                hasValidAnchor ? anchor.y - 36 : 18
+                Math.max(14, safeH - Math.min(estimatedCardH, desktopMaxHeight) - 54),
+                hasValidAnchor ? anchor.y - 44 : 18
             )
         )
     );
+
+    const alarmCssVarStyle = isAlarming && deviceAlarmColor
+        ? { '--mm3d-alarm-color': deviceAlarmColor, borderColor: deviceAlarmColor }
+        : {};
 
     const cardStyle = isCompactBottom
         ? {
@@ -87,6 +272,7 @@ export default function MicroModule3DDetails({
             maxHeight: `${compactMaxHeight}px`,
             overflowY: 'auto',
             width: 'auto',
+            ...alarmCssVarStyle,
         }
         : {
             top: `${desktopTop}px`,
@@ -96,17 +282,98 @@ export default function MicroModule3DDetails({
             ...(placeOnLeft
                 ? { left: '16px' }
                 : { right: '16px' }),
+            ...alarmCssVarStyle,
         };
 
     let leaderPoints = null;
     if (hasValidAnchor && !isCompactBottom) {
-        const targetY = desktopTop + 26;
+        const targetY = desktopTop + 30;
         const cardEdgeX = placeOnLeft ? (16 + cardWidth) : (safeW - 16 - cardWidth);
         const elbowX = placeOnLeft
             ? Math.max(cardEdgeX + 18, anchor.x - 36)
             : Math.min(cardEdgeX - 18, anchor.x + 36);
         leaderPoints = `${Math.round(anchor.x)},${Math.round(anchor.y)} ${Math.round(elbowX)},${Math.round(targetY)} ${Math.round(cardEdgeX)},${Math.round(targetY)}`;
     }
+
+    const leaderColor = isAlarming
+        ? (deviceAlarmColor || '#ef4444')
+        : (selectedAsset ? '#f59e0b' : '#06b6d4');
+    const leaderDotColor = isAlarming
+        ? (deviceAlarmColor || '#dc2626')
+        : (selectedAsset ? '#d97706' : '#0891b2');
+
+    const selectedAssetIndex = selectedAsset
+        ? sortedAssets.findIndex((a) => String(a.id) === String(selectedAsset.id))
+        : -1;
+    const detailRecord = selectedAsset
+        && assetDetailState.key === `${liveEntry && liveEntry.cabinetId}:${selectedAsset.id}`
+        ? assetDetailState.data
+        : null;
+
+    const buildAssetAttributeRows = () => {
+        if (!selectedAsset) return [];
+        const d = detailRecord || {};
+        const rows = [
+            {
+                key: 'AssetsNumber',
+                label: t('cabinetAssets.detail_AssetsNumber'),
+                value: displayCell(d.AssetsNumber || selectedAsset.number),
+            },
+            {
+                key: 'AssetsTypeName',
+                label: t('cabinetAssets.detail_AssetsTypeName'),
+                value: d.AssetsTypeName ? String(d.AssetsTypeName) : '',
+                optional: true,
+            },
+            {
+                key: 'BrandModel',
+                label: t('cabinetAssets.detail_BrandModel'),
+                value: displayCell(d.BrandModel || selectedAsset.model),
+            },
+            {
+                key: 'positions',
+                label: t('cabinetAssets.positions'),
+                value: `${selectedAsset.uRange}${selectedAsset.uSpan ? ` (${selectedAsset.uSpan}U)` : ''}`,
+            },
+            {
+                key: 'ip',
+                label: t('cabinetAssets.detail_ip'),
+                value: displayCell(d.ip || d.IP || selectedAsset.ip),
+            },
+            {
+                key: 'serial',
+                label: t('cabinetAssets.detail_serial'),
+                value: displayCell(d.SerialNumber || d.serial || selectedAsset.serial),
+            },
+        ];
+
+        const optionalKeys = [
+            'ServerName',
+            'AreaName',
+            'DeptName',
+            'PersonName',
+            'GroundingTime',
+            'GroundingPersonName',
+            'BuyTime',
+            'SupplierName',
+            'WeiBaoEndTime',
+            'TenantName',
+            'UTag',
+        ];
+        optionalKeys.forEach((field) => {
+            if (d[field] !== undefined && d[field] !== null && String(d[field]).trim() !== '') {
+                rows.push({
+                    key: field,
+                    label: t(`cabinetAssets.detail_${field}`),
+                    value: String(d[field]).trim(),
+                });
+            }
+        });
+
+        return rows.filter((r) => !r.optional || r.value !== '');
+    };
+
+    const assetAttributeRows = buildAssetAttributeRows();
 
     return (
         <>
@@ -122,7 +389,7 @@ export default function MicroModule3DDetails({
                         <polyline
                             points={leaderPoints}
                             fill="none"
-                            stroke="#06b6d4"
+                            stroke={leaderColor}
                             strokeWidth="2"
                             strokeLinecap="round"
                             strokeLinejoin="round"
@@ -132,14 +399,15 @@ export default function MicroModule3DDetails({
                         cx={Math.round(anchor.x)}
                         cy={Math.round(anchor.y)}
                         r="5.5"
-                        fill="#0891b2"
+                        fill={leaderDotColor}
                         stroke="#ffffff"
                         strokeWidth="2"
                     />
                 </svg>
             )}
             <aside
-                className={`mm3d-detail-card${isCompactBottom ? ' is-bottom' : ''}`}
+                className={`mm3d-detail-card${isCompactBottom ? ' is-bottom' : ''}${isAlarming ? ' is-alarm' : ''}${selectedAsset ? ' is-asset-focus' : ''}`}
+                data-alarm-level={isAlarming ? String(deviceAlarmLevel) : undefined}
                 style={cardStyle}
                 role="dialog"
                 aria-label={`${device.code} ${typeLabel}`}
@@ -154,13 +422,18 @@ export default function MicroModule3DDetails({
                             <span className={`mm3d-type-dot is-${device.type}`} />
                             <strong className="mm3d-detail-code">{device.code}</strong>
                             <span className="mm3d-detail-type">{typeLabel}</span>
+                            {isRackDoorOpen && (
+                                <span className="mm3d-door-open-badge" data-testid="mm3d-door-open-badge">
+                                    {t('microModule3D.rackDoorOpenBadge')}
+                                </span>
+                            )}
                         </div>
                         {device.name && device.name !== device.code && (
                             <div className="mm3d-detail-subname">{device.name}</div>
                         )}
                         <div className="mm3d-detail-subtitle">
                             {rowLabel}
-                            {neighborText ? ` · ${neighborText}` : ''}
+                            {neighborText ? ` \u00b7 ${neighborText}` : ''}
                         </div>
                     </div>
                     <button
@@ -172,34 +445,319 @@ export default function MicroModule3DDetails({
                             if (onClose) onClose();
                         }}
                     >
-                        ×
+                        {'\u00d7'}
                     </button>
                 </div>
 
-                <dl className="mm3d-detail-grid">
-                    <div className="mm3d-detail-row">
-                        <dt>{t('microModule3D.belongRow')}</dt>
-                        <dd>{rowLabel}</dd>
-                    </div>
-                    {device.type === 'it' && Number.isFinite(Number(device.uCapacity)) && (
+                {!selectedAsset && (
+                    <dl className="mm3d-detail-grid">
                         <div className="mm3d-detail-row">
-                            <dt>{t('microModule3D.uCapacity')}</dt>
-                            <dd>{`${device.uCapacity} U`}</dd>
+                            <dt>{t('microModule3D.belongRow')}</dt>
+                            <dd>{rowLabel}</dd>
                         </div>
-                    )}
-                    <div className="mm3d-detail-row">
-                        <dt>{t('microModule3D.widthMm')}</dt>
-                        <dd>{`${device.widthMm} mm`}</dd>
-                    </div>
-                    <div className="mm3d-detail-row">
-                        <dt>{t('microModule3D.depthMm')}</dt>
-                        <dd>{`${device.depthMm} mm`}</dd>
-                    </div>
-                    <div className="mm3d-detail-row">
-                        <dt>{t('microModule3D.heightMm')}</dt>
-                        <dd>{`${device.heightMm} mm`}</dd>
-                    </div>
-                </dl>
+                        {device.type === 'it' && Number.isFinite(Number(device.uCapacity)) && (
+                            <div className="mm3d-detail-row">
+                                <dt>{t('microModule3D.uCapacity')}</dt>
+                                <dd>{`${device.uCapacity} U`}</dd>
+                            </div>
+                        )}
+                        <div className="mm3d-detail-row">
+                            <dt>{t('microModule3D.widthMm')}</dt>
+                            <dd>{`${device.widthMm} mm`}</dd>
+                        </div>
+                        <div className="mm3d-detail-row">
+                            <dt>{t('microModule3D.depthMm')}</dt>
+                            <dd>{`${device.depthMm} mm`}</dd>
+                        </div>
+                        <div className="mm3d-detail-row">
+                            <dt>{t('microModule3D.heightMm')}</dt>
+                            <dd>{`${device.heightMm} mm`}</dd>
+                        </div>
+                    </dl>
+                )}
+
+                {device.type === 'it' && liveEntry && liveEntry.kind === 'asset' && !selectedAsset && (
+                    <section className="mm3d-detail-live-section" data-testid="mm3d-detail-asset">
+                        <div className="mm3d-detail-live-head">
+                            <span className="mm3d-detail-live-heading">{t('microModule3D.assetBoundCabinet')}</span>
+                            <strong className="mm3d-detail-live-target">{liveEntry.cabinetName}</strong>
+                        </div>
+                        {liveEntry.locationText && (
+                            <div className="mm3d-detail-live-loc">{liveEntry.locationText}</div>
+                        )}
+                        {liveEntry.error ? (
+                            <div className="mm3d-detail-live-error">{liveEntry.error}</div>
+                        ) : (
+                            <>
+                                <div className="mm3d-capacity-summary">
+                                    <span>{t('microModule3D.assetUsedCapacity')}</span>
+                                    <strong style={{ color: liveEntry.rateColor }}>
+                                        {liveEntry.valid && liveEntry.rate !== null
+                                            ? `${liveEntry.usedU} / ${liveEntry.totalU} U (${liveEntry.rate}%)`
+                                            : t('microModule3D.assetPendingVerify')}
+                                    </strong>
+                                </div>
+                                <div className="mm3d-capacity-track" aria-hidden="true">
+                                    <div
+                                        className="mm3d-capacity-fill"
+                                        style={{
+                                            width: `${liveEntry.valid && liveEntry.rate !== null ? Math.min(100, Math.max(4, liveEntry.rate)) : 100}%`,
+                                            background: liveEntry.rateColor,
+                                        }}
+                                    />
+                                </div>
+                                <dl className="mm3d-detail-grid is-compact">
+                                    {liveEntry.valid && Number.isFinite(liveEntry.longestFreeU) && (
+                                        <div className="mm3d-detail-row">
+                                            <dt>{t('microModule3D.assetMaxContiguousFree')}</dt>
+                                            <dd>{`${liveEntry.longestFreeU} U`}</dd>
+                                        </div>
+                                    )}
+                                    <div className="mm3d-detail-row">
+                                        <dt>{t('microModule3D.assetInstalledCount')}</dt>
+                                        <dd>
+                                            {t('microModule3D.assetInstalledCountVal')
+                                                .replace('{count}', String(liveEntry.assetCount || 0))}
+                                        </dd>
+                                    </div>
+                                    {(liveEntry.usedPower !== null || liveEntry.ratedPower !== null) && (
+                                        <div className="mm3d-detail-row">
+                                            <dt>{t('microModule3D.assetPowerUsage')}</dt>
+                                            <dd>
+                                                {`${liveEntry.usedPower !== null ? liveEntry.usedPower : '--'} / ${liveEntry.ratedPower !== null ? liveEntry.ratedPower : '--'} kW`}
+                                            </dd>
+                                        </div>
+                                    )}
+                                </dl>
+
+                                <div className="mm3d-u-elevation-wrap">
+                                    <div className="mm3d-u-elevation-head">
+                                        <span className="mm3d-asset-list-title">{t('microModule3D.rackElevationHeader')}</span>
+                                        <span className="mm3d-u-elevation-scale">
+                                            {liveEntry.totalU ? `${liveEntry.totalU}U \u2192 1U` : ''}
+                                        </span>
+                                    </div>
+                                    {sortedAssets.length > 0 && (
+                                        <div className="mm3d-u-click-hint">
+                                            {t('microModule3D.rackClickAssetHint')}
+                                        </div>
+                                    )}
+                                    {elevationRows.length === 0 ? (
+                                        <div className="mm3d-u-empty">{t('microModule3D.assetListEmpty')}</div>
+                                    ) : (
+                                        <div className="mm3d-u-rack-frame" data-testid="mm3d-u-elevation-list">
+                                            {elevationRows.map((row) => {
+                                                if (row.kind === 'asset') {
+                                                    return (
+                                                        <button
+                                                            key={row.key}
+                                                            type="button"
+                                                            className="mm3d-u-asset-btn"
+                                                            data-testid={`mm3d-u-asset-${row.id}`}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                if (onSelectAsset) onSelectAsset(row.id);
+                                                            }}
+                                                        >
+                                                            <span className="mm3d-u-badge">{row.uRange}</span>
+                                                            <span className="mm3d-u-asset-main">
+                                                                <span className="mm3d-u-asset-name">{row.name}</span>
+                                                                {row.subText && (
+                                                                    <span className="mm3d-u-asset-sub">{row.subText}</span>
+                                                                )}
+                                                            </span>
+                                                            <span className="mm3d-u-asset-go">
+                                                                <i className="mm3d-u-led" />
+                                                                <span>{t('microModule3D.assetViewDetailHint')}</span>
+                                                            </span>
+                                                        </button>
+                                                    );
+                                                }
+                                                const freeText = row.kind === 'free'
+                                                    ? t('microModule3D.rackFreeSlotRange')
+                                                        .replace('{range}', row.uRange)
+                                                        .replace('{span}', String(row.span))
+                                                    : `${row.uRange} \u00b7 ${t(`cabinetAssets.status_${row.status}`) || row.status}`;
+                                                return (
+                                                    <div
+                                                        key={row.key}
+                                                        className={`mm3d-u-free-row${row.kind !== 'free' ? ' is-reserved' : ''}`}
+                                                    >
+                                                        <span>{freeText}</span>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            </>
+                        )}
+                    </section>
+                )}
+
+                {device.type === 'it' && liveEntry && liveEntry.kind === 'asset' && selectedAsset && (
+                    <section className="mm3d-detail-live-section mm3d-asset-detail-section" data-testid="mm3d-asset-detail-panel">
+                        <div className="mm3d-asset-nav-bar">
+                            <button
+                                type="button"
+                                className="mm3d-asset-back-btn"
+                                data-testid="mm3d-asset-back"
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (onSelectAsset) onSelectAsset(null);
+                                }}
+                            >
+                                {t('microModule3D.assetBackToRack')}
+                            </button>
+                            {sortedAssets.length > 1 && (
+                                <div className="mm3d-asset-step-btns">
+                                    <button
+                                        type="button"
+                                        className="mm3d-asset-step-btn"
+                                        disabled={selectedAssetIndex <= 0}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (selectedAssetIndex > 0 && onSelectAsset) {
+                                                onSelectAsset(sortedAssets[selectedAssetIndex - 1].id);
+                                            }
+                                        }}
+                                    >
+                                        {t('microModule3D.assetPrevItem')}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="mm3d-asset-step-btn"
+                                        disabled={selectedAssetIndex < 0 || selectedAssetIndex >= sortedAssets.length - 1}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (selectedAssetIndex >= 0 && selectedAssetIndex < sortedAssets.length - 1 && onSelectAsset) {
+                                                onSelectAsset(sortedAssets[selectedAssetIndex + 1].id);
+                                            }
+                                        }}
+                                    >
+                                        {t('microModule3D.assetNextItem')}
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="mm3d-asset-hero">
+                            <div className="mm3d-asset-hero-top">
+                                <span className="mm3d-u-badge is-gold">{selectedAsset.uRange}</span>
+                                <span className="mm3d-asset-status-tag">
+                                    {t(`cabinetAssets.status_${selectedAsset.status || 'installed'}`) || selectedAsset.status}
+                                </span>
+                            </div>
+                            <div className="mm3d-asset-hero-title">
+                                {(detailRecord && detailRecord.AssetsDescribe) || selectedAsset.name}
+                            </div>
+                            <div className="mm3d-asset-hero-sub">
+                                {`${liveEntry.cabinetName} \u00b7 ${t('microModule3D.assetDetailTitle')}`}
+                            </div>
+                        </div>
+
+                        {assetDetailState.loading && (
+                            <div className="mm3d-asset-loading">{t('microModule3D.assetDetailLoading')}</div>
+                        )}
+                        {assetDetailState.error && !detailRecord && (
+                            <div className="mm3d-detail-live-error">{assetDetailState.error}</div>
+                        )}
+
+                        <dl className="mm3d-detail-grid is-compact mm3d-asset-kv-list">
+                            {assetAttributeRows.map((row) => (
+                                <div key={row.key} className="mm3d-detail-row">
+                                    <dt>{row.label}</dt>
+                                    <dd>{row.value}</dd>
+                                </div>
+                            ))}
+                        </dl>
+                    </section>
+                )}
+
+                {(device.type === 'cooling' || device.type === 'power') && liveEntry && liveEntry.kind === 'telemetry' && (
+                    <section className="mm3d-detail-live-section" data-testid="mm3d-detail-telemetry">
+                        <div className="mm3d-detail-live-head">
+                            <span className="mm3d-detail-live-heading">{t('microModule3D.telemetryLiveSection')}</span>
+                            {liveEntry.hasAlarm ? (
+                                <span
+                                    className="mm3d-status-pill is-alarm"
+                                    data-alarm-level={String(deviceAlarmLevel)}
+                                    style={{
+                                        backgroundColor: deviceAlarmColor,
+                                        color: deviceAlarmLevel === 2 ? '#0f172a' : '#ffffff',
+                                    }}
+                                >
+                                    {`${deviceAlarmShortLabel ? `${deviceAlarmShortLabel} \u00b7 ` : ''}${t('microModule3D.telemetryStatusAlarm').replace('{count}', String(liveEntry.alarmCount))}`}
+                                </span>
+                            ) : (
+                                <span className={`mm3d-status-pill ${liveEntry.online ? 'is-normal' : 'is-waiting'}`}>
+                                    {liveEntry.online
+                                        ? t('microModule3D.telemetryStatusNormal')
+                                        : t('microModule3D.telemetryStatusWaiting')}
+                                </span>
+                            )}
+                        </div>
+                        <dl className="mm3d-detail-grid is-compact">
+                            <div className="mm3d-detail-row">
+                                <dt>{t('microModule3D.telemetryBoundDevice')}</dt>
+                                <dd>{liveEntry.deviceName}</dd>
+                            </div>
+                        </dl>
+                        {liveEntry.hasAlarm && Array.isArray(liveEntry.alarms) && liveEntry.alarms.length > 0 && (
+                            <div
+                                className="mm3d-detail-alarm-box"
+                                role="alert"
+                                style={{
+                                    borderColor: `${deviceAlarmColor}66`,
+                                    borderLeft: `3px solid ${deviceAlarmColor}`,
+                                }}
+                            >
+                                {liveEntry.alarms.slice(0, 3).map((al) => {
+                                    const alLevel = Number(al.levelNum)
+                                        || parseAlarmLevelNumber(al.level)
+                                        || deviceAlarmLevel
+                                        || 4;
+                                    const alVis = ALARM_LEVEL_VISUALS[alLevel] || ALARM_LEVEL_VISUALS[4];
+                                    const alColor = al.colorHex || alVis.colorHex;
+                                    const alShort = t(`microModule3D.alarmLevelShort_${alLevel}`)
+                                        || al.levelName
+                                        || `Lv${alLevel}`;
+                                    return (
+                                        <div key={al.id} className="mm3d-detail-alarm-line">
+                                            <span
+                                                className="mm3d-detail-alarm-lvl-tag"
+                                                data-level={String(alLevel)}
+                                                style={{
+                                                    backgroundColor: alColor,
+                                                    color: alLevel === 2 ? '#0f172a' : '#ffffff',
+                                                }}
+                                            >
+                                                {`Lv${alLevel} \u00b7 ${alShort}`}
+                                            </span>
+                                            <span className="mm3d-detail-alarm-msg">
+                                                {al.message || al.metricName}
+                                            </span>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                        {Array.isArray(liveEntry.metrics) && liveEntry.metrics.length > 0 && (
+                            <dl className="mm3d-detail-grid is-compact mm3d-live-metrics-dl">
+                                {liveEntry.metrics.map((m) => (
+                                    <div
+                                        key={m.pointKey}
+                                        className={`mm3d-detail-row${m.isAlarm ? ' is-alarm' : ''}`}
+                                        style={m.isAlarm ? { color: deviceAlarmColor } : undefined}
+                                    >
+                                        <dt style={m.isAlarm ? { color: deviceAlarmColor } : undefined}>{m.label}</dt>
+                                        <dd style={m.isAlarm ? { color: deviceAlarmColor } : undefined}>{m.formatted}</dd>
+                                    </div>
+                                ))}
+                            </dl>
+                        )}
+                    </section>
+                )}
 
                 {(onLocateInside || onExitInside) && (
                     <div className="mm3d-detail-actions">

@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { t } from '../../i18n';
 import { parseMicroModule3DSource } from './model';
 import { computeMicroModuleLayout } from './layout';
+import { countMicroModuleBindings } from './telemetry';
 import './styles.css';
 
 /**
@@ -15,6 +16,7 @@ export default function MicroModule3DInspectorSummary({
 }) {
     const parsed = useMemo(() => parseMicroModule3DSource(config), [config]);
     const layout = useMemo(() => computeMicroModuleLayout(parsed.draft), [parsed.draft]);
+    const bindingCounts = useMemo(() => countMicroModuleBindings(parsed.draft), [parsed.draft]);
 
     if (parsed.readOnly) {
         return (
@@ -30,6 +32,8 @@ export default function MicroModule3DInspectorSummary({
         .replace('{it}', String(layout.stats.it))
         .replace('{cooling}', String(layout.stats.cooling))
         .replace('{power}', String(layout.stats.power));
+    const totalTelemetryBindings = bindingCounts.telemetry + bindingCounts.screens;
+    const hasBindings = bindingCounts.assets > 0 || totalTelemetryBindings > 0;
 
     return (
         <section className="mm3d-inspector-box" data-testid="mm3d-inspector-summary">
@@ -39,9 +43,22 @@ export default function MicroModule3DInspectorSummary({
                     {layout.rowMode === 'single'
                         ? t('microModule3D.summaryRowModeSingle')
                         : t('microModule3D.summaryRowModeDouble')}
-                    {` · ${t('microModule3D.summaryScreens').replace('{count}', String(layout.stats.activeScreens))}`}
+                    {` \u00b7 ${t('microModule3D.summaryScreens').replace('{count}', String(layout.stats.activeScreens))}`}
                 </span>
                 <span>{statsText}</span>
+                {hasBindings && (
+                    <span className="mm3d-inspector-bindings">
+                        {t('microModule3D.summaryBindingsBadge')
+                            .replace('{assets}', String(bindingCounts.assets))
+                            .replace('{telemetry}', String(totalTelemetryBindings))}
+                    </span>
+                )}
+                {bindingCounts.lightStrip && (
+                    <span className="mm3d-inspector-bindings is-lightstrip" data-testid="mm3d-inspector-lightstrip">
+                        {t('microModule3D.lightStripSummaryBadge')
+                            .replace('{area}', bindingCounts.lightStripAreaText)}
+                    </span>
+                )}
                 <span>
                     {layout.gap.hasGap
                         ? t('microModule3D.summaryLengthMismatch')

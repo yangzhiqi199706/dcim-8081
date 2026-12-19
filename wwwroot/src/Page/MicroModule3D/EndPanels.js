@@ -9,6 +9,7 @@ import {
     swapEndSideScreens,
 } from './model';
 import { copyEndConfigToOpposite } from './validate';
+import { TelemetryDeviceBindingEditor } from './BindingEditors';
 
 const parseNumericInput = (rawValue) => {
     if (rawValue === '') return '';
@@ -171,7 +172,11 @@ export default function MicroModule3DEndPanels({
 
     const handleSlotFieldChange = (slotKey, field, value) => {
         const currentSlot = deepClone(endConfig[slotKey] || { kind: 'none' });
-        currentSlot[field] = value;
+        if (value === undefined) {
+            delete currentSlot[field];
+        } else {
+            currentSlot[field] = value;
+        }
         commitCurrentEnd({
             ...deepClone(endConfig),
             [slotKey]: currentSlot,
@@ -223,6 +228,7 @@ export default function MicroModule3DEndPanels({
             : (slotKey === 'right' ? t('microModule3D.slotRight') : t('microModule3D.slotHeader'));
         const slotIssues = getSlotIssues(slotKey);
         const hasError = slotIssues.some((it) => it.severity === 'error');
+        const hasSizeError = slotIssues.some((it) => it.code === 'invalid-screen-size' || it.code === 'screen-out-of-bounds');
 
         return (
             <div key={slotKey} className="mm3d-slot-card" data-slot={`${activeEnd}.${slotKey}`}>
@@ -268,7 +274,7 @@ export default function MicroModule3DEndPanels({
                                 <span className="mm3d-field-label">{t('microModule3D.screenWidthMm')}</span>
                                 <input
                                     type="number"
-                                    className={`mm3d-input${hasError ? ' is-invalid' : ''}`}
+                                    className={`mm3d-input${hasSizeError ? ' is-invalid' : ''}`}
                                     value={slot.widthMm === undefined ? '' : slot.widthMm}
                                     onChange={(e) => handleSlotFieldChange(slotKey, 'widthMm', parseNumericInput(e.target.value))}
                                 />
@@ -277,7 +283,7 @@ export default function MicroModule3DEndPanels({
                                 <span className="mm3d-field-label">{t('microModule3D.screenHeightMm')}</span>
                                 <input
                                     type="number"
-                                    className={`mm3d-input${hasError ? ' is-invalid' : ''}`}
+                                    className={`mm3d-input${hasSizeError ? ' is-invalid' : ''}`}
                                     value={slot.heightMm === undefined ? '' : slot.heightMm}
                                     onChange={(e) => handleSlotFieldChange(slotKey, 'heightMm', parseNumericInput(e.target.value))}
                                 />
@@ -288,7 +294,7 @@ export default function MicroModule3DEndPanels({
                                 <span className="mm3d-field-label">{t('microModule3D.offsetXMm')}</span>
                                 <input
                                     type="number"
-                                    className={`mm3d-input${hasError ? ' is-invalid' : ''}`}
+                                    className={`mm3d-input${hasSizeError ? ' is-invalid' : ''}`}
                                     value={slot.offsetXMm === undefined ? 0 : slot.offsetXMm}
                                     onChange={(e) => handleSlotFieldChange(slotKey, 'offsetXMm', parseNumericInput(e.target.value))}
                                 />
@@ -297,12 +303,19 @@ export default function MicroModule3DEndPanels({
                                 <span className="mm3d-field-label">{t('microModule3D.offsetYMm')}</span>
                                 <input
                                     type="number"
-                                    className={`mm3d-input${hasError ? ' is-invalid' : ''}`}
+                                    className={`mm3d-input${hasSizeError ? ' is-invalid' : ''}`}
                                     value={slot.offsetYMm === undefined ? 0 : slot.offsetYMm}
                                     onChange={(e) => handleSlotFieldChange(slotKey, 'offsetYMm', parseNumericInput(e.target.value))}
                                 />
                             </label>
                         </div>
+                        <TelemetryDeviceBindingEditor
+                            isScreen
+                            targetType="screen"
+                            slotId={`${activeEnd}-${slotKey}`}
+                            value={slot.telemetryBinding}
+                            onChange={(nextBinding) => handleSlotFieldChange(slotKey, 'telemetryBinding', nextBinding)}
+                        />
                     </>
                 )}
 

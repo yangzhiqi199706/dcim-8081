@@ -17,6 +17,12 @@ import { computeMicroModuleLayout } from './layout';
 import { validateMicroModule3DConfig } from './validate';
 import MicroModule3DViewport from './Viewport';
 import MicroModule3DEndPanels from './EndPanels';
+import {
+    AlarmLightStripEditor,
+    RackAssetBindingEditor,
+    TelemetryDeviceBindingEditor,
+    ThermalOverlayEditor,
+} from './BindingEditors';
 import './styles.css';
 
 const parseInputNumber = (raw) => {
@@ -310,10 +316,13 @@ export default function MicroModule3DEditorModal({
             if (field === 'type') {
                 next.rows[rowKey][index] = changeDeviceType(current, value);
             } else {
-                next.rows[rowKey][index] = {
-                    ...current,
-                    [field]: value,
-                };
+                const updated = { ...current };
+                if (value === undefined) {
+                    delete updated[field];
+                } else {
+                    updated[field] = value;
+                }
+                next.rows[rowKey][index] = updated;
             }
             return next;
         });
@@ -446,6 +455,12 @@ export default function MicroModule3DEditorModal({
                                 && dragState.targetIndex === idx
                             );
                             const hasItemError = getDeviceIssues(rowKey, idx).some((i) => i.severity === 'error');
+                            const isItemBound = Boolean(
+                                item && (
+                                    (item.type === 'it' && item.assetBinding && item.assetBinding.cabinetId)
+                                    || ((item.type === 'cooling' || item.type === 'power') && item.telemetryBinding && item.telemetryBinding.deviceId)
+                                )
+                            );
                             return (
                                 <button
                                     key={itemKey}
@@ -453,7 +468,8 @@ export default function MicroModule3DEditorModal({
                                     draggable={!parsedInitial.readOnly}
                                     data-strip-uid={itemKey}
                                     data-strip-code={item && item.code}
-                                    className={`mm3d-strip-chip is-${(item && item.type) || 'it'}${isSelected ? ' is-selected' : ''}${isDropBefore ? ' is-drop-before' : ''}`}
+                                    data-bound={isItemBound ? 'true' : undefined}
+                                    className={`mm3d-strip-chip is-${(item && item.type) || 'it'}${isSelected ? ' is-selected' : ''}${isDropBefore ? ' is-drop-before' : ''}${isItemBound ? ' is-bound' : ''}`}
                                     style={hasItemError ? { borderColor: '#dc2626', background: '#fef2f2', color: '#b91c1c' } : undefined}
                                     onClick={() => {
                                         setSelectedUid(itemKey);
@@ -491,8 +507,9 @@ export default function MicroModule3DEditorModal({
                                     }}
                                     onDragEnd={() => setDragState(null)}
                                 >
-                                    <span className="mm3d-strip-grip" aria-hidden="true">⋮⋮</span>
+                                    <span className="mm3d-strip-grip" aria-hidden="true">{'\u22ee\u22ee'}</span>
                                     <span>{(item && item.code) || `#${idx + 1}`}</span>
+                                    {isItemBound && <span className="mm3d-strip-bound-dot" aria-hidden="true" />}
                                 </button>
                             );
                         })}
@@ -563,6 +580,7 @@ export default function MicroModule3DEditorModal({
         const codeErr = itemIssues.find((i) => i.code === 'empty-device-code' || i.code === 'duplicate-device-code');
         const uErr = itemIssues.find((i) => i.code === 'missing-u-capacity' || i.code === 'unexpected-u-capacity');
         const dimErrors = itemIssues.filter((i) => i.code === 'invalid-device-dimension');
+        const hostErr = itemIssues.find((i) => i.code === 'invalid-source-host');
 
         return (
             <div className="mm3d-panel-section" data-testid="mm3d-device-inspector">
@@ -684,6 +702,22 @@ export default function MicroModule3DEditorModal({
                     <div className="mm3d-inline-error" role="alert">{uErr.message}</div>
                 )}
 
+                {device.type === 'it' && (
+                    <RackAssetBindingEditor
+                        value={device.assetBinding}
+                        onChange={(nextBinding) => handleUpdateSelectedField('assetBinding', nextBinding)}
+                    />
+                )}
+
+                {(device.type === 'cooling' || device.type === 'power') && (
+                    <TelemetryDeviceBindingEditor
+                        value={device.telemetryBinding}
+                        targetType={device.type}
+                        sourceHostError={hostErr || null}
+                        onChange={(nextBinding) => handleUpdateSelectedField('telemetryBinding', nextBinding)}
+                    />
+                )}
+
                 <div className="mm3d-field-row-2" style={{ marginTop: 4 }}>
                     <button
                         type="button"
@@ -718,6 +752,7 @@ export default function MicroModule3DEditorModal({
         const nameErr = validation.errors.find((e) => e.path === 'name');
         const aisleErr = validation.errors.find((e) => e.path === 'aisleWidthMm');
         const viewErr = validation.errors.find((e) => e.path === 'view');
+        const stripHostErr = validation.errors.find((e) => e.path === 'alarmLightStrip.sourceHost');
         const app = draft.appearance || {};
         const vw = draft.view || {};
 
@@ -836,6 +871,33 @@ export default function MicroModule3DEditorModal({
                         ))}
                     </select>
                 </label>
+
+                <AlarmLightStripEditor
+                    value={draft.alarmLightStrip}
+                    sourceHostError={stripHostErr || null}
+                    onChange={(nextStrip) => pushDraft((next) => {
+                        const updated = { ...next };
+                        if (nextStrip) {
+                            updated.alarmLightStrip = nextStrip;
+                        } else {
+                            delete updated.alarmLightStrip;
+                        }
+                        return updated;
+                    })}
+                />
+
+                <ThermalOverlayEditor
+                    value={draft.thermalOverlay}
+                    onChange={(nextThermal) => pushDraft((next) => {
+                        const updated = { ...next };
+                        if (nextThermal) {
+                            updated.thermalOverlay = nextThermal;
+                        } else {
+                            delete updated.thermalOverlay;
+                        }
+                        return updated;
+                    })}
+                />
 
                 <hr style={{ border: 'none', borderTop: '1px solid #e2e8f0', width: '100%' }} />
                 <h4 className="mm3d-panel-heading" style={{ fontSize: 13 }}>{t('microModule3D.cameraSection')}</h4>

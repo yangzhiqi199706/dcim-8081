@@ -5,6 +5,14 @@ import { parseMicroModule3DSource } from './model';
 import { computeMicroModuleLayout } from './layout';
 import { createViewportGestureController, resolveLocalNormalizedPoint } from './controls';
 import { createMicroModuleScene } from './scene';
+import {
+    buildThermalFieldFromSnapshot,
+    countMicroModuleBindings,
+    formatLightStripAreaSummary,
+    normalizeAlarmLightStripConfig,
+    normalizeThermalOverlayConfig,
+    useMicroModuleTelemetry,
+} from './telemetry';
 import MicroModule3DDetails from './Details';
 import MicroModule3DFallback from './Fallback';
 import './styles.css';
@@ -20,6 +28,7 @@ const stopUiEvent = (event) => {
 export function MicroModule3DCanvasPreview({ config, width = 960, height = 540 }) {
     const parsed = useMemo(() => parseMicroModule3DSource(config), [config]);
     const layout = useMemo(() => computeMicroModuleLayout(parsed.draft), [parsed.draft]);
+    const bindingCounts = useMemo(() => countMicroModuleBindings(parsed.draft), [parsed.draft]);
     const safeW = Math.max(180, Number(width) || 960);
     const safeH = Math.max(120, Number(height) || 540);
     const isTransparent = parsed.draft && parsed.draft.appearance && parsed.draft.appearance.background === 'transparent';
@@ -46,6 +55,8 @@ export function MicroModule3DCanvasPreview({ config, width = 960, height = 540 }
         .replace('{it}', String(layout.stats.it))
         .replace('{cooling}', String(layout.stats.cooling))
         .replace('{power}', String(layout.stats.power));
+    const totalTeleCount = bindingCounts.telemetry + bindingCounts.screens;
+    const hasBindings = bindingCounts.assets > 0 || totalTeleCount > 0;
 
     const renderMiniRow = (rowObj, label) => {
         if (!rowObj || !rowObj.visible) return null;
@@ -91,6 +102,19 @@ export function MicroModule3DCanvasPreview({ config, width = 960, height = 540 }
                     </div>
                 </div>
                 <div className="mm3d-canvas-pills">
+                    {bindingCounts.lightStrip && (
+                        <span className="mm3d-pill is-lightstrip" data-testid="mm3d-canvas-lightstrip-pill">
+                            {t('microModule3D.lightStripSummaryBadge')
+                                .replace('{area}', bindingCounts.lightStripAreaText)}
+                        </span>
+                    )}
+                    {hasBindings && (
+                        <span className="mm3d-pill is-bound">
+                            {t('microModule3D.summaryBindingsBadge')
+                                .replace('{assets}', String(bindingCounts.assets))
+                                .replace('{telemetry}', String(totalTeleCount))}
+                        </span>
+                    )}
                     <span className="mm3d-pill">
                         {layout.rowMode === 'single'
                             ? t('microModule3D.summaryRowModeSingle')
@@ -158,6 +182,9 @@ export default function MicroModule3DViewport({
 }) {
     const parsed = useMemo(() => parseMicroModule3DSource(config), [config]);
     const layout = useMemo(() => computeMicroModuleLayout(parsed.draft), [parsed.draft]);
+    const telemetrySnapshot = useMicroModuleTelemetry(parsed.draft, { enabled: !parsed.readOnly });
+    const telemetryRef = useRef(telemetrySnapshot);
+    telemetryRef.current = telemetrySnapshot;
 
     const rootRef = useRef(null);
     const stageMountRef = useRef(null);
@@ -172,6 +199,10 @@ export default function MicroModule3DViewport({
         h: Math.max(120, Number(height) || 480),
     }));
     const [uncontrolledUid, setUncontrolledUid] = useState(null);
+    const [selectedAssetId, setSelectedAssetId] = useState(null);
+    const selectedAssetIdRef = useRef(null);
+    selectedAssetIdRef.current = selectedAssetId;
+    const [stripPopoverOpen, setStripPopoverOpen] = useState(false);
     const [anchor, setAnchor] = useState(null);
     const [fallbackError, setFallbackError] = useState('');
     const [retryCount, setRetryCount] = useState(0);
@@ -191,6 +222,9 @@ export default function MicroModule3DViewport({
         const validUid = nextUid && layout.allByUid[nextUid] && layout.allByUid[nextUid].visible
             ? nextUid
             : null;
+        if (validUid !== activeSelectedUidRef.current) {
+            setSelectedAssetId(null);
+        }
         if (!isControlledSelection) {
             setUncontrolledUid(validUid);
         }
@@ -201,6 +235,7 @@ export default function MicroModule3DViewport({
             sceneRef.current.setSelectedUid(validUid);
         }
         if (!validUid) {
+            setSelectedAssetId(null);
             setAnchor(null);
         }
     }, [isControlledSelection, layout.allByUid, onSelectDevice]);
@@ -248,8 +283,16 @@ export default function MicroModule3DViewport({
 
         setFallbackError('');
         const instance = createMicroModuleScene(mountNode, {
+            enableRackInspection: !editorMode,
+            editorMode,
             onSelect: (uid) => {
                 onSelectRef.current(uid);
+            },
+            onSelectAsset: ({ uid, assetId }) => {
+                if (uid && uid !== activeSelectedUidRef.current) {
+                    onSelectRef.current(uid);
+                }
+                setSelectedAssetId(assetId || null);
             },
             onAnchorChange: (nextAnchor) => {
                 setAnchor(nextAnchor);
@@ -270,11 +313,17 @@ export default function MicroModule3DViewport({
 
         instance.resize(measuredSize.w, measuredSize.h);
         instance.setConfig(parsed.draft, { preserveCamera: false });
+        if (telemetryRef.current && telemetryRef.current.hasAnyBinding) {
+            instance.setTelemetry(telemetryRef.current);
+        }
         if (editorMode) {
             instance.setAutoRotatePreference(false);
         }
         if (activeSelectedUidRef.current) {
             instance.setSelectedUid(activeSelectedUidRef.current);
+        }
+        if (selectedAssetIdRef.current && typeof instance.setSelectedAssetId === 'function') {
+            instance.setSelectedAssetId(selectedAssetIdRef.current);
         }
         instance.setActive(editorMode ? true : isFrameActive());
 
@@ -301,11 +350,28 @@ export default function MicroModule3DViewport({
         sceneRef.current.setConfig(parsed.draft, { preserveCamera: editorMode });
     }, [parsed.draft, parsed.readOnly, editorMode]);
 
-    // Push controlled selection into scene
+    // Push live telemetry & cabinet asset overlays into existing scene without rebuilding cabinet meshes
     useEffect(() => {
+        if (!sceneRef.current || parsed.readOnly) return;
+        sceneRef.current.setTelemetry(telemetrySnapshot);
+    }, [telemetrySnapshot, parsed.readOnly]);
+
+    // Push controlled selection into scene and reset per-asset focus on rack switch
+    const prevSelectedUidRef = useRef(activeSelectedUid);
+    useEffect(() => {
+        if (prevSelectedUidRef.current !== activeSelectedUid) {
+            prevSelectedUidRef.current = activeSelectedUid;
+            setSelectedAssetId(null);
+        }
         if (!sceneRef.current) return;
         sceneRef.current.setSelectedUid(activeSelectedUid || null);
     }, [activeSelectedUid]);
+
+    // Synchronize selectedAssetId (from UI U-slot click or 3D raycast) with 3D server chassis pull-out
+    useEffect(() => {
+        if (!sceneRef.current || typeof sceneRef.current.setSelectedAssetId !== 'function') return;
+        sceneRef.current.setSelectedAssetId(selectedAssetId || null);
+    }, [selectedAssetId]);
 
     // Setup per-instance pointer/touch/wheel gesture state machine
     useEffect(() => {
@@ -345,11 +411,22 @@ export default function MicroModule3DViewport({
         };
     }, []);
 
-    // Close detail card on Escape when this viewport has focus or active card in preview
+    // Close area-alarm popover, asset detail, or cabinet detail card on Escape
     const handleKeyDown = (event) => {
-        if (event.key === 'Escape' && activeSelectedUid && !editorMode) {
-            event.stopPropagation();
-            updateSelection(null);
+        if (event.key === 'Escape' && !editorMode) {
+            if (stripPopoverOpen) {
+                event.stopPropagation();
+                setStripPopoverOpen(false);
+                return;
+            }
+            if (activeSelectedUid) {
+                event.stopPropagation();
+                if (selectedAssetId) {
+                    setSelectedAssetId(null);
+                } else {
+                    updateSelection(null);
+                }
+            }
         }
     };
 
@@ -375,6 +452,71 @@ export default function MicroModule3DViewport({
         ? layout.allByUid[activeSelectedUid]
         : null;
     const selectedNeighbors = selectedDevice ? layout.neighborsByUid[selectedDevice.uid] : null;
+    const alarmUidSet = useMemo(
+        () => new Set(Array.isArray(telemetrySnapshot.alarmUids) ? telemetrySnapshot.alarmUids : []),
+        [telemetrySnapshot.alarmUids]
+    );
+
+    const cfgLightStrip = useMemo(
+        () => normalizeAlarmLightStripConfig(parsed.draft && parsed.draft.alarmLightStrip),
+        [parsed.draft]
+    );
+    const effectiveLightStrip = useMemo(() => {
+        if (!cfgLightStrip || !cfgLightStrip.enabled) return null;
+        if (telemetrySnapshot && telemetrySnapshot.lightStrip && telemetrySnapshot.lightStrip.enabled) {
+            return telemetrySnapshot.lightStrip;
+        }
+        return {
+            enabled: true,
+            hasAreaBinding: cfgLightStrip.areaIds.length > 0,
+            areaIds: cfgLightStrip.areaIds,
+            areaLabel: formatLightStripAreaSummary(cfgLightStrip),
+            normalColor: cfgLightStrip.normalColor,
+            pulseAnimation: cfgLightStrip.pulseAnimation,
+            isAlarm: false,
+            alarmCount: 0,
+            maxLevel: 0,
+            levelName: '',
+            colorHex: cfgLightStrip.normalColor,
+            pulseHz: 0,
+            alarms: [],
+        };
+    }, [cfgLightStrip, telemetrySnapshot]);
+
+    useEffect(() => {
+        if (!effectiveLightStrip && stripPopoverOpen) {
+            setStripPopoverOpen(false);
+        }
+    }, [effectiveLightStrip, stripPopoverOpen]);
+
+    const cfgThermal = useMemo(
+        () => normalizeThermalOverlayConfig(parsed.draft && parsed.draft.thermalOverlay),
+        [parsed.draft]
+    );
+    const [thermalState, setThermalState] = useState(() => ({
+        enabled: cfgThermal.enabled,
+        showHeatmap: cfgThermal.showHeatmap,
+        showAirflow: cfgThermal.showAirflow,
+    }));
+
+    useEffect(() => {
+        setThermalState({
+            enabled: cfgThermal.enabled,
+            showHeatmap: cfgThermal.showHeatmap,
+            showAirflow: cfgThermal.showAirflow,
+        });
+    }, [cfgThermal.enabled, cfgThermal.showHeatmap, cfgThermal.showAirflow]);
+
+    useEffect(() => {
+        if (sceneRef.current && typeof sceneRef.current.setThermalOverlay === 'function') {
+            sceneRef.current.setThermalOverlay(thermalState);
+        }
+    }, [thermalState, sceneState.ready]);
+
+    const effectiveThermalField = useMemo(() => (
+        (telemetrySnapshot && telemetrySnapshot.thermal)
+        || buildThermalFieldFromSnapshot(parsed.draft, (telemetrySnapshot && telemetrySnapshot.byUid) || {})
+    ), [parsed.draft, telemetrySnapshot]);
 
     if (parsed.readOnly) {
         return (
@@ -423,6 +565,7 @@ export default function MicroModule3DViewport({
                     config={parsed.draft}
                     layout={layout}
                     selectedUid={activeSelectedUid}
+                    telemetrySnapshot={telemetrySnapshot}
                     onSelectDevice={updateSelection}
                     onRetry3D={handleRetry3D}
                     showFallbackNotice
@@ -464,22 +607,167 @@ export default function MicroModule3DViewport({
 
             {/* Top HUD header (Preview mode) or Compact View Switcher (Editor mode) */}
             {!editorMode ? (
-                <div className="mm3d-hud-top" aria-hidden="false">
-                    <div className="mm3d-hud-brand">
-                        <span className="mm3d-cube-badge">3D</span>
-                        <div>
-                            <div className="mm3d-hud-title">
-                                <span>{parsed.draft.name || t('microModule3D.defaultModuleName')}</span>
-                                <span className="mm3d-dcim-tag">{t('microModule3D.dcimBadge')}</span>
+                <>
+                    <div className="mm3d-hud-top" aria-hidden="false">
+                        <div className="mm3d-hud-brand">
+                            <span className="mm3d-cube-badge">3D</span>
+                            <div>
+                                <div className="mm3d-hud-title">
+                                    <span>{parsed.draft.name || t('microModule3D.defaultModuleName')}</span>
+                                    <span className="mm3d-dcim-tag">{t('microModule3D.dcimBadge')}</span>
+                                </div>
+                                <div className="mm3d-hud-sub">{statsSubtitle}</div>
                             </div>
-                            <div className="mm3d-hud-sub">{statsSubtitle}</div>
+                        </div>
+                        <div className="mm3d-hud-right">
+                            {effectiveLightStrip && (
+                                <button
+                                    type="button"
+                                    data-testid="mm3d-lightstrip-hud-pill"
+                                    data-alarm={effectiveLightStrip.isAlarm ? 'true' : 'false'}
+                                    data-strip-color={effectiveLightStrip.colorHex}
+                                    aria-expanded={stripPopoverOpen}
+                                    className={`mm3d-lightstrip-hud-pill${effectiveLightStrip.isAlarm ? ' is-alarm' : ''}`}
+                                    style={{
+                                        borderColor: effectiveLightStrip.colorHex,
+                                    }}
+                                    onPointerDown={stopUiEvent}
+                                    onMouseDown={stopUiEvent}
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        setStripPopoverOpen((prev) => !prev);
+                                    }}
+                                >
+                                    <span
+                                        className="mm3d-lightstrip-hud-dot"
+                                        style={{
+                                            background: effectiveLightStrip.colorHex,
+                                            boxShadow: `0 0 8px ${effectiveLightStrip.colorHex}`,
+                                        }}
+                                    />
+                                    <span>
+                                        {effectiveLightStrip.isAlarm
+                                            ? t('microModule3D.lightStripHudAlarm')
+                                                .replace('{area}', effectiveLightStrip.areaLabel)
+                                                .replace('{level}', effectiveLightStrip.levelName)
+                                                .replace('{count}', String(effectiveLightStrip.alarmCount))
+                                            : t('microModule3D.lightStripHudNormal')
+                                                .replace('{area}', effectiveLightStrip.areaLabel)}
+                                    </span>
+                                </button>
+                            )}
+                            <div className="mm3d-hud-badge">
+                                <span className={`mm3d-live-dot${sceneState.isRotating ? ' is-rotating' : ''}`} />
+                                <span>{t('microModule3D.previewModeBadge')}</span>
+                            </div>
                         </div>
                     </div>
-                    <div className="mm3d-hud-badge">
-                        <span className={`mm3d-live-dot${sceneState.isRotating ? ' is-rotating' : ''}`} />
-                        <span>{t('microModule3D.previewModeBadge')}</span>
-                    </div>
-                </div>
+
+                    {effectiveLightStrip && stripPopoverOpen && (
+                        <div
+                            className={`mm3d-lightstrip-popover${effectiveLightStrip.isAlarm ? ' is-alarm' : ''}`}
+                            data-testid="mm3d-lightstrip-popover"
+                            role="dialog"
+                            aria-label={t('microModule3D.lightStripSection')}
+                            onPointerDown={stopUiEvent}
+                            onMouseDown={stopUiEvent}
+                            onWheel={stopUiEvent}
+                            onClick={stopUiEvent}
+                        >
+                            <div className="mm3d-lightstrip-popover-head">
+                                <div className="mm3d-lightstrip-popover-title">
+                                    <span
+                                        className="mm3d-lightstrip-hud-dot"
+                                        style={{
+                                            background: effectiveLightStrip.colorHex,
+                                            boxShadow: `0 0 8px ${effectiveLightStrip.colorHex}`,
+                                        }}
+                                    />
+                                    <span>
+                                        {t('microModule3D.lightStripPopoverTitle')
+                                            .replace('{area}', effectiveLightStrip.areaLabel)
+                                            .replace('{count}', String(effectiveLightStrip.alarmCount))}
+                                    </span>
+                                </div>
+                                <button
+                                    type="button"
+                                    className="mm3d-detail-close"
+                                    aria-label={t('microModule3D.close')}
+                                    onClick={() => setStripPopoverOpen(false)}
+                                >
+                                    {'\u00d7'}
+                                </button>
+                            </div>
+                            <div className="mm3d-lightstrip-popover-body">
+                                {effectiveLightStrip.alarms.length === 0 ? (
+                                    <div className="mm3d-lightstrip-empty" data-testid="mm3d-lightstrip-popover-empty">
+                                        {t('microModule3D.lightStripPopoverEmpty')}
+                                    </div>
+                                ) : (
+                                    effectiveLightStrip.alarms.map((al) => {
+                                        const canLocate = Boolean(
+                                            al.matchedUid
+                                            && layout.allByUid[al.matchedUid]
+                                            && layout.allByUid[al.matchedUid].visible
+                                        );
+                                        return (
+                                            <div
+                                                key={al.id}
+                                                className="mm3d-lightstrip-alarm-card"
+                                                data-testid="mm3d-lightstrip-alarm-item"
+                                            >
+                                                <div className="mm3d-lightstrip-alarm-top">
+                                                    <span
+                                                        className="mm3d-lightstrip-level-tag"
+                                                        style={{ background: al.colorHex }}
+                                                    >
+                                                        {`Lv${al.level} \u00b7 ${al.levelName}`}
+                                                    </span>
+                                                    {canLocate && (
+                                                        <button
+                                                            type="button"
+                                                            className="mm3d-lightstrip-locate-btn"
+                                                            data-testid={`mm3d-locate-alarm-${al.matchedUid}`}
+                                                            onClick={() => {
+                                                                setStripPopoverOpen(false);
+                                                                updateSelection(al.matchedUid);
+                                                                if (!fallbackError && sceneRef.current) {
+                                                                    sceneRef.current.focusDevice(al.matchedUid, {
+                                                                        enterInside: layout.rowMode === 'double',
+                                                                    });
+                                                                }
+                                                            }}
+                                                        >
+                                                            {t('microModule3D.lightStripLocateDevice')}
+                                                        </button>
+                                                    )}
+                                                </div>
+                                                <div className="mm3d-lightstrip-alarm-dev">
+                                                    <span>
+                                                        {al.matchedCode
+                                                            ? `[${al.matchedCode}] ${al.deviceName}`
+                                                            : al.deviceName}
+                                                    </span>
+                                                    {al.areaName && (
+                                                        <span className="mm3d-lightstrip-alarm-area">
+                                                            {al.areaName}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                {al.message && (
+                                                    <div className="mm3d-lightstrip-alarm-msg">{al.message}</div>
+                                                )}
+                                                {al.time && (
+                                                    <div className="mm3d-lightstrip-alarm-time">{al.time}</div>
+                                                )}
+                                            </div>
+                                        );
+                                    })
+                                )}
+                            </div>
+                        </div>
+                    )}
+                </>
             ) : (
                 <div
                     className="mm3d-editor-overlay-bar"
@@ -521,7 +809,7 @@ export default function MicroModule3DViewport({
                         aria-label={t('microModule3D.resetView')}
                         onClick={() => sceneRef.current && sceneRef.current.reset()}
                     >
-                        ↻
+                        {'\u21bb'}
                     </button>
                 </div>
             )}
@@ -546,16 +834,35 @@ export default function MicroModule3DViewport({
                                     <span className="mm3d-top-quick-tag">
                                         {rk === 'B' ? t('microModule3D.rowB') : t('microModule3D.rowA')}
                                     </span>
-                                    {layout.rows[rk].items.filter((it) => it.type !== 'blank').map((it) => (
-                                        <button
-                                            key={it.uid}
-                                            type="button"
-                                            className={`mm3d-top-chip is-${it.type}${activeSelectedUid === it.uid ? ' is-selected' : ''}`}
-                                            onClick={() => updateSelection(it.uid)}
-                                        >
-                                            {it.code}
-                                        </button>
-                                    ))}
+                                    {layout.rows[rk].items.filter((it) => it.type !== 'blank').map((it) => {
+                                        const isChipAlarm = alarmUidSet.has(it.uid);
+                                        const chipAlarmMeta = isChipAlarm
+                                            ? ((telemetrySnapshot.alarmByUid && telemetrySnapshot.alarmByUid[it.uid])
+                                                || { maxLevel: 4, colorHex: '#ef4444' })
+                                            : null;
+                                        return (
+                                            <button
+                                                key={it.uid}
+                                                type="button"
+                                                data-alarm-level={chipAlarmMeta ? String(chipAlarmMeta.maxLevel) : undefined}
+                                                style={chipAlarmMeta ? {
+                                                    '--mm3d-chip-alarm-color': chipAlarmMeta.colorHex,
+                                                    borderColor: chipAlarmMeta.colorHex,
+                                                } : undefined}
+                                                className={`mm3d-top-chip is-${it.type}${activeSelectedUid === it.uid ? ' is-selected' : ''}${isChipAlarm ? ' is-alarm' : ''}`}
+                                                onClick={() => updateSelection(it.uid)}
+                                            >
+                                                {chipAlarmMeta && (
+                                                    <span
+                                                        className="mm3d-top-chip-beacon"
+                                                        style={{ backgroundColor: chipAlarmMeta.colorHex }}
+                                                        aria-hidden="true"
+                                                    />
+                                                )}
+                                                {it.code}
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             ))}
                         </div>
@@ -572,10 +879,69 @@ export default function MicroModule3DViewport({
                     viewportWidth={measuredSize.w}
                     viewportHeight={measuredSize.h}
                     viewMode={fallbackError ? 'fallback' : sceneState.viewMode}
+                    telemetrySnapshot={telemetrySnapshot}
+                    selectedAssetId={selectedAssetId}
+                    onSelectAsset={setSelectedAssetId}
                     onClose={() => updateSelection(null)}
                     onLocateInside={!fallbackError && layout.rowMode === 'double' ? handleLocateInside : null}
                     onExitInside={!fallbackError && sceneState.viewMode === 'inside' ? handleExitInside : null}
                 />
+            )}
+
+            {/* Floating Cold-Aisle Thermal Heatmap & 3D Airflow Legend HUD */}
+            {!editorMode && !fallbackError && thermalState.enabled && (
+                <div
+                    className="mm3d-thermal-legend"
+                    data-testid="mm3d-thermal-legend"
+                    onPointerDown={stopUiEvent}
+                    onMouseDown={stopUiEvent}
+                    onClick={stopUiEvent}
+                >
+                    <div className="mm3d-thermal-legend-head">
+                        <span>{t('microModule3D.thermalLegendTitle')}</span>
+                        <span className="mm3d-thermal-source-tag">
+                            {effectiveThermalField.sourceMode === 'live'
+                                ? t('microModule3D.thermalSourceLive')
+                                : t('microModule3D.thermalSourceSimulated')}
+                        </span>
+                    </div>
+                    <div className="mm3d-thermal-bar" aria-hidden="true" />
+                    <div className="mm3d-thermal-scale-row">
+                        <span>{`${cfgThermal.minTempC}\u00b0C`}</span>
+                        <span>{`${Math.round((cfgThermal.minTempC + cfgThermal.maxTempC) * 5) / 10}\u00b0C`}</span>
+                        <span>{`${cfgThermal.maxTempC}\u00b0C`}</span>
+                    </div>
+                    <div className="mm3d-thermal-stats-row">
+                        <span>{`${t('microModule3D.thermalAvgLabel')} ${effectiveThermalField.avgTempC}\u00b0C`}</span>
+                        <span>{`${t('microModule3D.thermalMaxLabel')} ${effectiveThermalField.peakTempC}\u00b0C`}</span>
+                    </div>
+                    <div className="mm3d-thermal-toggles">
+                        <button
+                            type="button"
+                            className={`mm3d-thermal-chip${thermalState.showHeatmap ? ' is-active' : ''}`}
+                            aria-pressed={thermalState.showHeatmap}
+                            onClick={() => setThermalState((prev) => ({
+                                ...prev,
+                                showHeatmap: !prev.showHeatmap,
+                                enabled: !prev.showHeatmap || prev.showAirflow,
+                            }))}
+                        >
+                            {t('microModule3D.thermalShowHeatmap')}
+                        </button>
+                        <button
+                            type="button"
+                            className={`mm3d-thermal-chip${thermalState.showAirflow ? ' is-active' : ''}`}
+                            aria-pressed={thermalState.showAirflow}
+                            onClick={() => setThermalState((prev) => ({
+                                ...prev,
+                                showAirflow: !prev.showAirflow,
+                                enabled: prev.showHeatmap || !prev.showAirflow,
+                            }))}
+                        >
+                            {t('microModule3D.thermalShowAirflow')}
+                        </button>
+                    </div>
+                </div>
             )}
 
             {/* Preview Floating Bottom Control Pill */}
@@ -625,6 +991,19 @@ export default function MicroModule3DViewport({
                             {t('microModule3D.viewInside')}
                         </button>
                     )}
+                    <button
+                        type="button"
+                        data-testid="mm3d-thermal-toggle-btn"
+                        className={`mm3d-ctrl-btn${thermalState.enabled ? ' is-active' : ''}`}
+                        aria-pressed={thermalState.enabled}
+                        onClick={() => setThermalState((prev) => ({
+                            enabled: !prev.enabled,
+                            showHeatmap: !prev.enabled ? true : prev.showHeatmap,
+                            showAirflow: !prev.enabled ? true : prev.showAirflow,
+                        }))}
+                    >
+                        {t('microModule3D.thermalToggleBtn')}
+                    </button>
                     <button
                         type="button"
                         className="mm3d-ctrl-btn"

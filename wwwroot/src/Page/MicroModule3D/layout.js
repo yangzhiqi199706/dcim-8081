@@ -34,6 +34,10 @@ const buildRowPlacements = (items, rowKey, rowMode, aisleWidthMm) => {
             name: item && typeof item.name === 'string' ? item.name.trim() : '',
             type: item && item.type ? item.type : 'it',
             uCapacity: item && item.type === 'it' ? Number(item.uCapacity) : null,
+            assetBinding: item && item.type === 'it' && item.assetBinding ? item.assetBinding : null,
+            telemetryBinding: item && (item.type === 'cooling' || item.type === 'power') && item.telemetryBinding
+                ? item.telemetryBinding
+                : null,
             rowKey,
             index,
             visible,
@@ -129,6 +133,7 @@ const buildScreenPlacement = (slotRaw, surface, endKey, slotKey) => {
         offsetXMm: safeDx,
         offsetYMm: safeDy,
         text: slotKey === 'header' ? String(slotRaw.text == null ? '' : slotRaw.text) : '',
+        telemetryBinding: slotRaw.telemetryBinding || null,
         panelWidthMm: surface.widthMm,
         panelHeightMm: surface.heightMm,
         reqWidthMm,

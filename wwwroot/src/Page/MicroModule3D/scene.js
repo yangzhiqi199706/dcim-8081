@@ -1,6 +1,14 @@
 import { t } from '../../i18n';
 import { computeMicroModuleLayout } from './layout';
 import {
+    ALARM_LEVEL_VISUALS,
+    buildThermalFieldFromSnapshot,
+    interpolateThermalColorRgb,
+    normalizeAlarmLightStripConfig,
+    normalizeThermalOverlayConfig,
+    parseAlarmLevelNumber,
+} from './telemetry';
+import {
     ELEVATION_MAX_DEG,
     ELEVATION_MIN_DEG,
     ZOOM_MAX,
@@ -265,6 +273,214 @@ const buildFloorGridCanvas = () => {
     return canvas;
 };
 
+const buildPerforatedSwingDoorCanvas = () => {
+    const pair = createCanvas2D(256, 512);
+    if (!pair) return null;
+    const { canvas, ctx } = pair;
+
+    ctx.clearRect(0, 0, 256, 512);
+
+    // Solid metallic outer door frame around semi-transparent perforated mesh center
+    ctx.fillStyle = '#1b2636';
+    ctx.fillRect(0, 0, 256, 48);
+    ctx.fillRect(0, 486, 256, 26);
+    ctx.fillRect(0, 48, 24, 438);
+    ctx.fillRect(232, 48, 24, 438);
+
+    ctx.strokeStyle = '#3b4f68';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, 250, 506);
+
+    // Semi-transparent dark perforated mesh center so 3D servers remain faintly visible through swung door
+    ctx.fillStyle = 'rgba(13, 21, 34, 0.72)';
+    ctx.fillRect(24, 48, 208, 438);
+
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.10)';
+    for (let py = 54; py < 482; py += 8) {
+        for (let px = 30; px < 226; px += 8) {
+            ctx.fillRect(px, py, 3, 3);
+        }
+    }
+
+    // Dual vertical electric-blue LED light strips on inner door frame
+    const drawLedStrip = (x) => {
+        const grad = ctx.createLinearGradient(0, 52, 0, 484);
+        grad.addColorStop(0, '#0284c7');
+        grad.addColorStop(0.5, '#38bdf8');
+        grad.addColorStop(1, '#0284c7');
+        ctx.fillStyle = grad;
+        ctx.fillRect(x, 52, 5, 432);
+    };
+    drawLedStrip(23);
+    drawLedStrip(228);
+
+    // Door latch handle
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(236, 224, 7, 64);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(237, 232, 4, 48);
+
+    return canvas;
+};
+
+const createURailScaleTexture = (THREE, totalU = 42) => {
+    const safeU = Math.max(4, Math.min(60, Number(totalU) || 42));
+    const W = 64;
+    const H = 1024;
+    const pair = createCanvas2D(W, H);
+    if (!pair) return null;
+    const { canvas, ctx } = pair;
+
+    ctx.fillStyle = '#152030';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#253549';
+    ctx.fillRect(0, 0, 8, H);
+    ctx.fillRect(W - 6, 0, 6, H);
+
+    const stepH = H / safeU;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    for (let u = 1; u <= safeU; u += 1) {
+        const centerY = H - (u - 0.5) * stepH;
+        const topY = H - u * stepH;
+
+        ctx.strokeStyle = u % 5 === 0 ? 'rgba(56, 189, 248, 0.55)' : 'rgba(148, 163, 184, 0.25)';
+        ctx.lineWidth = u % 5 === 0 ? 2 : 1;
+        ctx.beginPath();
+        ctx.moveTo(8, topY);
+        ctx.lineTo(W - 6, topY);
+        ctx.stroke();
+
+        // Standard 3 EIA mounting square holes per U
+        ctx.fillStyle = '#090f18';
+        [-0.3, 0, 0.3].forEach((offset) => {
+            ctx.fillRect(12, centerY + offset * stepH - 2, 5, 4);
+        });
+
+        if (u === 1 || u === safeU || u % 2 === 0) {
+            ctx.fillStyle = u % 5 === 0 ? '#7dd3fc' : '#cbd5e1';
+            ctx.font = 'bold 13px monospace';
+            ctx.fillText(String(u).padStart(2, '0'), 40, centerY);
+        }
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.needsUpdate = true;
+    return tex;
+};
+
+const createRackAssetFaceplateTexture = (THREE, asset, isSelected = false) => {
+    const uSpan = Math.max(1, Number(asset && asset.uSpan) || 1);
+    const W = 512;
+    const H = clampNumber(Math.round(uSpan * 44), 92, 448);
+    const pair = createCanvas2D(W, H);
+    if (!pair) return null;
+    const { canvas, ctx } = pair;
+
+    const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+    if (isSelected) {
+        bgGrad.addColorStop(0, '#1e293b');
+        bgGrad.addColorStop(0.5, '#27364f');
+        bgGrad.addColorStop(1, '#172234');
+    } else {
+        bgGrad.addColorStop(0, '#141e2e');
+        bgGrad.addColorStop(0.5, '#1c2a3e');
+        bgGrad.addColorStop(1, '#101826');
+    }
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    // 19-inch mounting ears on left & right
+    ctx.fillStyle = '#2b3b52';
+    ctx.fillRect(0, 0, 22, H);
+    ctx.fillRect(W - 22, 0, 22, H);
+    ctx.fillStyle = '#94a3b8';
+    const screwPositions = uSpan >= 6 ? [0.16, 0.5, 0.84] : [0.24, 0.76];
+    screwPositions.forEach((ry) => {
+        ctx.beginPath();
+        ctx.arc(11, H * ry, 3.5, 0, Math.PI * 2);
+        ctx.arc(W - 11, H * ry, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+    });
+
+    // Outer chassis bezel border
+    ctx.strokeStyle = isSelected ? '#f59e0b' : '#38bdf8';
+    ctx.lineWidth = isSelected ? 6 : 3;
+    ctx.strokeRect(2, 2, W - 4, H - 4);
+
+    // Left U-range badge
+    const uText = String((asset && asset.uRange) || 'U--');
+    const badgeX = 30;
+    const badgeW = 98;
+    const badgeH = Math.min(38, H - 22);
+    const badgeY = Math.round((H - badgeH) / 2);
+    ctx.fillStyle = isSelected ? 'rgba(245, 158, 11, 0.24)' : 'rgba(56, 189, 248, 0.18)';
+    ctx.fillRect(badgeX, badgeY, badgeW, badgeH);
+    ctx.strokeStyle = isSelected ? '#fbbf24' : '#38bdf8';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(badgeX, badgeY, badgeW, badgeH);
+
+    ctx.fillStyle = isSelected ? '#fde68a' : '#7dd3fc';
+    ctx.font = 'bold 17px monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(uText, badgeX + badgeW / 2, badgeY + badgeH / 2 + 1);
+
+    // Equipment name & model/number centered cleanly without vertical stretching
+    const rawName = String((asset && asset.name) || '').trim();
+    const rawSub = String((asset && (asset.model || asset.ip || asset.number)) || '').trim();
+    const textLeft = badgeX + badgeW + 14;
+    const baysLeft = W - 126;
+    const maxTextChars = 18;
+    const centerY = H / 2;
+
+    ctx.textAlign = 'left';
+    if (rawSub && H >= 88) {
+        const titlePx = uSpan >= 4 ? 22 : 18;
+        const subPx = uSpan >= 4 ? 16 : 13;
+        const lineOffset = uSpan >= 4 ? 17 : 12;
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = `bold ${titlePx}px Arial, sans-serif`;
+        ctx.fillText(middleEllipsizePreserveTail(rawName, maxTextChars), textLeft, centerY - lineOffset);
+
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = `${subPx}px Arial, sans-serif`;
+        ctx.fillText(middleEllipsizePreserveTail(rawSub, 24), textLeft, centerY + lineOffset + 2);
+    } else {
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = `bold ${uSpan >= 4 ? 22 : 18}px Arial, sans-serif`;
+        ctx.fillText(middleEllipsizePreserveTail(rawName, maxTextChars), textLeft, centerY + 1);
+    }
+
+    // Right hot-swap drive bays & status LEDs proportional to U-height
+    const bayCols = 4;
+    const bayRows = uSpan >= 7 ? 3 : (uSpan >= 3 ? 2 : 1);
+    const bayW = 19;
+    const bayGap = 4;
+    const totalBaysH = Math.min(H - 24, bayRows * 64);
+    const baysTopY = Math.round((H - totalBaysH) / 2);
+    const bayH = Math.max(18, Math.floor((totalBaysH - (bayRows - 1) * 6) / bayRows));
+    for (let r = 0; r < bayRows; r += 1) {
+        for (let c = 0; c < bayCols; c += 1) {
+            const bx = baysLeft + c * (bayW + bayGap);
+            const by = baysTopY + r * (bayH + 6);
+            ctx.fillStyle = '#0b121e';
+            ctx.fillRect(bx, by, bayW, bayH);
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(bx, by, bayW, bayH);
+            ctx.fillStyle = (r + c) % 3 === 0 ? '#38bdf8' : '#22c55e';
+            ctx.fillRect(bx + bayW - 6, by + 4, 4, 4);
+        }
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.__mm3dAssetId = asset ? String(asset.id) : '';
+    tex.needsUpdate = true;
+    return tex;
+};
+
 const acquireSharedTextures = (THREE) => {
     sharedRefCount += 1;
     if (sharedCache) {
@@ -283,6 +499,7 @@ const acquireSharedTextures = (THREE) => {
     };
     sharedCache = {
         itDoor: makeTex(buildItDoorCanvas()),
+        itSwingDoor: makeTex(buildPerforatedSwingDoorCanvas()),
         coolingDoor: makeTex(buildCoolingDoorCanvas()),
         powerDoor: makeTex(buildPowerDoorCanvas()),
         blankDoor: makeTex(buildBlankPanelCanvas()),
@@ -419,24 +636,34 @@ const createNameplateTexture = (THREE, code, type) => {
     return tex;
 };
 
-const createHeaderStripTexture = (THREE, text) => {
+const createHeaderStripTexture = (THREE, text, liveScreen = null) => {
     const W = 768;
     const H = 128;
     const pair = createCanvas2D(W, H);
     if (!pair) return null;
     const { canvas, ctx } = pair;
+    const isAlarm = Boolean(liveScreen && liveScreen.hasAlarm);
     const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, '#072a4f');
-    grad.addColorStop(0.5, '#0b4a84');
-    grad.addColorStop(1, '#072a4f');
+    if (isAlarm) {
+        grad.addColorStop(0, '#3b0a18');
+        grad.addColorStop(0.5, '#691326');
+        grad.addColorStop(1, '#3b0a18');
+    } else {
+        grad.addColorStop(0, '#072a4f');
+        grad.addColorStop(0.5, '#0b4a84');
+        grad.addColorStop(1, '#072a4f');
+    }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
-    ctx.strokeStyle = '#38bdf8';
+    ctx.strokeStyle = isAlarm ? '#ef4444' : '#38bdf8';
     ctx.lineWidth = 5;
     ctx.strokeRect(4, 4, W - 8, H - 8);
 
-    const rawText = String(text || '').trim();
+    const effectiveText = liveScreen && typeof liveScreen.headerText === 'string' && liveScreen.headerText.trim()
+        ? liveScreen.headerText
+        : text;
+    const rawText = String(effectiveText || '').trim();
     const maxW = W - 56;
     let fontPx = 20;
     for (let px = 48; px >= 20; px -= 2) {
@@ -446,56 +673,117 @@ const createHeaderStripTexture = (THREE, text) => {
             break;
         }
     }
-    ctx.fillStyle = '#e0f2fe';
+    ctx.fillStyle = isAlarm ? '#fecaca' : '#e0f2fe';
     ctx.font = `bold ${fontPx}px Arial, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const shown = estimateCanvasTextWidth(ctx, rawText, fontPx) <= maxW
         ? rawText
-        : middleEllipsizePreserveTail(rawText, 42);
+        : middleEllipsizePreserveTail(rawText, 48);
     ctx.fillText(shown, W / 2, H / 2 + 1);
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.__mm3dText = rawText;
+    tex.__mm3dLive = Boolean(liveScreen);
     tex.needsUpdate = true;
     return tex;
 };
 
-const createSideScreenTexture = (THREE, kind, moduleName) => {
+const createSideScreenTexture = (THREE, kind, moduleName, liveScreen = null) => {
     const isPortrait = kind === 'smallPortrait' || kind === 'largePortrait';
     const w = isPortrait ? 256 : 384;
     const h = isPortrait ? 512 : 224;
     const pair = createCanvas2D(w, h);
     if (!pair) return null;
     const { canvas, ctx } = pair;
+    const hasLiveLines = Boolean(liveScreen && Array.isArray(liveScreen.lines) && liveScreen.lines.length > 0);
+    const isAlarm = Boolean(liveScreen && liveScreen.hasAlarm);
 
     const bg = ctx.createLinearGradient(0, 0, w, h);
-    bg.addColorStop(0, '#062345');
-    bg.addColorStop(0.55, '#0a3a6e');
-    bg.addColorStop(1, '#051b36');
+    if (isAlarm) {
+        bg.addColorStop(0, '#2a0915');
+        bg.addColorStop(0.55, '#4c1022');
+        bg.addColorStop(1, '#1f0710');
+    } else {
+        bg.addColorStop(0, '#062345');
+        bg.addColorStop(0.55, '#0a3a6e');
+        bg.addColorStop(1, '#051b36');
+    }
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    ctx.strokeStyle = '#38bdf8';
+    ctx.strokeStyle = isAlarm ? '#ef4444' : '#38bdf8';
     ctx.lineWidth = 4;
     ctx.strokeRect(3, 3, w - 6, h - 6);
 
     // Header bar inside screen
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+    ctx.fillStyle = isAlarm ? 'rgba(239, 68, 68, 0.24)' : 'rgba(56, 189, 248, 0.18)';
     ctx.fillRect(14, 14, w - 28, 36);
-    ctx.fillStyle = '#bae6fd';
+    ctx.fillStyle = isAlarm ? '#fca5a5' : '#bae6fd';
     ctx.font = 'bold 18px Arial, sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText(t('microModule3D.dcimBadge'), 24, 32);
 
-    const rawTitle = String(moduleName || '').trim();
+    const rawTitle = String((liveScreen && liveScreen.title) || moduleName || '').trim();
     ctx.fillStyle = '#e0f2fe';
     ctx.font = '14px Arial, sans-serif';
     ctx.textAlign = 'right';
     ctx.fillText(middleEllipsizePreserveTail(rawTitle, isPortrait ? 14 : 22), w - 22, 32);
 
-    // Three circular gauge rings
+    if (hasLiveLines) {
+        const maxRows = isPortrait ? 5 : 3;
+        const rows = liveScreen.lines.slice(0, maxRows);
+        const startY = 62;
+        const availH = h - startY - 16;
+        const rowGap = isPortrait ? 10 : 7;
+        const rowH = Math.min(isPortrait ? 68 : 44, Math.floor((availH - rowGap * (maxRows - 1)) / maxRows));
+
+        rows.forEach((line, idx) => {
+            const ry = startY + idx * (rowH + rowGap);
+            const rowAlarm = Boolean(line && line.isAlarm);
+            ctx.fillStyle = rowAlarm ? 'rgba(239, 68, 68, 0.26)' : 'rgba(15, 23, 42, 0.50)';
+            ctx.fillRect(14, ry, w - 28, rowH);
+            ctx.strokeStyle = rowAlarm ? 'rgba(248, 113, 113, 0.65)' : 'rgba(56, 189, 248, 0.30)';
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(14, ry, w - 28, rowH);
+
+            const labelStr = middleEllipsizePreserveTail(String((line && line.label) || ''), isPortrait ? 11 : 16);
+            const valStr = middleEllipsizePreserveTail(String((line && line.value) || '--'), isPortrait ? 12 : 16);
+
+            if (isPortrait && rowH >= 54) {
+                ctx.fillStyle = '#bae6fd';
+                ctx.font = '13px Arial, sans-serif';
+                ctx.textAlign = 'left';
+                ctx.fillText(labelStr, 24, ry + 18);
+
+                ctx.fillStyle = rowAlarm ? '#fca5a5' : '#38bdf8';
+                ctx.font = 'bold 20px Arial, sans-serif';
+                ctx.textAlign = 'right';
+                ctx.fillText(valStr, w - 24, ry + rowH - 18);
+            } else {
+                const midY = ry + rowH / 2 + 1;
+                ctx.fillStyle = '#bae6fd';
+                ctx.font = '14px Arial, sans-serif';
+                ctx.textAlign = 'left';
+                ctx.fillText(labelStr, 22, midY);
+
+                ctx.fillStyle = rowAlarm ? '#fca5a5' : '#38bdf8';
+                ctx.font = 'bold 17px Arial, sans-serif';
+                ctx.textAlign = 'right';
+                ctx.fillText(valStr, w - 22, midY);
+            }
+        });
+
+        const summarySig = rows.map((r) => `${r.label}=${r.value}`).join(';');
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.__mm3dText = `${kind}:${rawTitle}:${summarySig}`;
+        tex.__mm3dLive = true;
+        tex.needsUpdate = true;
+        return tex;
+    }
+
+    // Default V1 graphic when screen data mode is 'none'
     const ringY = isPortrait ? 128 : 108;
     const ringCount = 3;
     for (let i = 0; i < ringCount; i += 1) {
@@ -513,7 +801,6 @@ const createSideScreenTexture = (THREE, kind, moduleName) => {
         ctx.stroke();
     }
 
-    // Sparkline wave & bar chart on portrait / large landscape
     const waveStartY = isPortrait ? 220 : 172;
     const waves = isPortrait ? 3 : 1;
     for (let row = 0; row < waves; row += 1) {
@@ -541,6 +828,7 @@ const createSideScreenTexture = (THREE, kind, moduleName) => {
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.__mm3dText = `${kind}:${rawTitle}`;
+    tex.__mm3dLive = false;
     tex.needsUpdate = true;
     return tex;
 };
@@ -585,13 +873,66 @@ const disposeObjectTree = (root, ownedTextures) => {
     }
 };
 
+const computeStructureGeometrySig = (cfg) => {
+    if (!cfg || typeof cfg !== 'object') return '';
+    const mapRow = (arr) => (Array.isArray(arr) ? arr : []).map((it) => (
+        it && typeof it === 'object'
+            ? {
+                uid: it.uid,
+                code: it.code,
+                type: it.type,
+                widthMm: it.widthMm,
+                depthMm: it.depthMm,
+                heightMm: it.heightMm,
+            }
+            : it
+    ));
+    const mapSlot = (sl) => (
+        sl && typeof sl === 'object'
+            ? {
+                kind: sl.kind,
+                widthMm: sl.widthMm,
+                heightMm: sl.heightMm,
+                offsetXMm: sl.offsetXMm,
+                offsetYMm: sl.offsetYMm,
+                text: sl.text,
+            }
+            : sl
+    );
+    const mapEnd = (en) => (
+        en && typeof en === 'object'
+            ? {
+                left: mapSlot(en.left),
+                right: mapSlot(en.right),
+                header: mapSlot(en.header),
+            }
+            : en
+    );
+    return JSON.stringify({
+        name: cfg.name,
+        rowMode: cfg.rowMode,
+        aisleWidthMm: cfg.aisleWidthMm,
+        rows: {
+            A: mapRow(cfg.rows && cfg.rows.A),
+            B: mapRow(cfg.rows && cfg.rows.B),
+        },
+        ends: {
+            front: mapEnd(cfg.ends && cfg.ends.front),
+            rear: mapEnd(cfg.ends && cfg.ends.rear),
+        },
+    });
+};
+
 export const createMicroModuleScene = (container, callbacks = {}) => {
     const {
         onSelect,
+        onSelectAsset,
         onAnchorChange,
         onStateChange,
         onError,
         rendererFactory,
+        enableRackInspection = false,
+        editorMode = false,
     } = callbacks;
 
     let disposed = false;
@@ -616,12 +957,64 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
     let traysGroup = null;
     let labelsGroup = null;
     let selectionGroup = null;
+    let telemetryOverlayGroup = null;
+    let lightStripGroup = null;
+    let thermalGroup = null;
+    let openRackGroup = null;
+    const screenMeshesBySlot = new Map();
+    const deviceClosedVisualsByUid = new Map();
     const rowVisualBuckets = { A: [], B: [] };
     const endVisualBuckets = { front: [], rear: [] };
     let raycastObjects = [];
+    let openRackRaycastObjects = [];
+
+    // 3D Alarm-Linked Architectural LED Light Strip State
+    let lightStripEntries = [];
+    let lightStripGeometrySig = '';
+    let lightStripVisualState = {
+        active: false,
+        isAlarm: false,
+        level: 0,
+        colorHex: '',
+        pulseHz: 0,
+    };
+
+    // 3D Closed Cold-Aisle Thermal Heatmap & 3D Airflow Streamline Animation State
+    let thermalOverlayOverride = null; // null | { enabled, showHeatmap, showAirflow }
+    let thermalAirflowParticles = [];
+    let thermalHeatmapTexture = null;
+    let thermalLastSig = '';
+    let thermalVisualState = {
+        active: false,
+        showHeatmap: false,
+        showAirflow: false,
+        minTempC: 18,
+        maxTempC: 32,
+        avgTempC: 22.5,
+        peakTempC: 22.5,
+        sourceMode: 'estimated',
+    };
+
+    // 3D Open-Cabinet Door Animation, Installed Server Pull-Out & Inspection Camera Tween
+    let openRackUid = null;
+    let openRackDoorPivots = null;
+    let openRackAssetEntries = [];
+    let selectedAssetId = null;
+    let doorOpenProgress = 0;
+    let doorAnim = null; // { from, to, startMs, durationMs }
+    let pullAnim = null; // { assetId, from, to, startMs, durationMs }
+    let assetPullProgressById = new Map();
+    let focusOffsetM = { x: 0, y: 0, z: 0 };
+    let savedPreRackCamera = null;
+    let camTween = null;
 
     let currentConfig = null;
     let currentLayout = null;
+    let currentTelemetry = null;
+    let lastTelemetrySig = '';
+    let alarmOverlayCount = 0;
+    let alarmBeaconEntries = [];
+    let rackIndicatorCount = 0;
     let viewportW = Math.max(1, (container && container.clientWidth) || 640);
     let viewportH = Math.max(1, (container && container.clientHeight) || 380);
 
@@ -891,6 +1284,1039 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
         }
     };
 
+    /**
+     * Animates 1-5 level per-device 3D alarm outlines, roof caps, glowing industrial beacon towers,
+     * and dual concentric horizontal expanding radar wave rings.
+     */
+    const applyAlarmBeaconPulses = (nowMs = 0) => {
+        if (!THREE || !alarmBeaconEntries.length) return;
+        const nowSec = (Number.isFinite(nowMs) ? nowMs : 0) / 1000;
+        const isInside = viewMode === 'inside';
+        const occludingRow = isInside ? determineOccludingRowKey() : null;
+        const whiteCol = new THREE.Color(0xffffff);
+
+        alarmBeaconEntries.forEach((entry) => {
+            const faded = Boolean(isInside && occludingRow && entry.rowKey === occludingRow);
+            const fadeFactor = faded ? 0.20 : 1.0;
+            const pulseHz = entry.pulseHz > 0 ? entry.pulseHz : 2.1;
+            const rawSin = 0.5 + 0.5 * Math.sin(nowSec * pulseHz * Math.PI * 2);
+            const wave = entry.level >= 4 ? Math.pow(rawSin, 0.68) : rawSin;
+            const hotCoreCol = entry.baseColor.clone().lerp(whiteCol, 0.34 * wave);
+
+            if (entry.outlineMat) {
+                entry.outlineMat.opacity = (0.48 + 0.50 * wave) * fadeFactor;
+            }
+            if (entry.capMat) {
+                entry.capMat.opacity = (0.12 + 0.24 * wave) * fadeFactor;
+            }
+            if (entry.pedestalMat) {
+                entry.pedestalMat.opacity = 0.96 * fadeFactor;
+            }
+            if (entry.collarMat) {
+                entry.collarMat.opacity = 0.96 * fadeFactor;
+            }
+            if (entry.coreMat) {
+                entry.coreMat.color.copy(hotCoreCol);
+                entry.coreMat.opacity = (0.50 + 0.50 * wave) * fadeFactor;
+            }
+            if (entry.haloMat) {
+                entry.haloMat.color.copy(entry.baseColor);
+                entry.haloMat.opacity = (0.10 + 0.38 * wave) * fadeFactor;
+            }
+            entry.rings.forEach((ring) => {
+                const cycle = (nowSec * pulseHz + ring.phaseOffset) % 1;
+                const p = cycle < 0 ? cycle + 1 : cycle;
+                const ringScale = 1 + p * 2.15;
+                ring.mesh.scale.set(ringScale, ringScale, 1);
+                ring.mat.opacity = Math.pow(1 - p, 1.75) * 0.88 * fadeFactor;
+            });
+
+            entry.lastWave = Math.round(wave * 1000) / 1000;
+            entry.lastRingScales = entry.rings.map((r) => Math.round(r.mesh.scale.x * 1000) / 1000);
+            entry.lastRingOpacities = entry.rings.map((r) => Math.round(r.mat.opacity * 1000) / 1000);
+        });
+    };
+
+    /**
+     * Rebuilds lightweight telemetry overlays (1-5 level 5-color 3D alarm wireframes, pulsing beacon towers
+     * with radar rings, and VIBuilder v2 rack capacity bars) without rebuilding cabinet geometry.
+     */
+    const applyTelemetryOverlays = () => {
+        if (!THREE || !modelRoot || !currentLayout) return;
+
+        alarmOverlayCount = 0;
+        alarmBeaconEntries = [];
+        rackIndicatorCount = 0;
+
+        if (telemetryOverlayGroup) {
+            disposeObjectTree(telemetryOverlayGroup, []);
+            while (telemetryOverlayGroup.children.length > 0) {
+                telemetryOverlayGroup.remove(telemetryOverlayGroup.children[0]);
+            }
+
+            const alarmUids = currentTelemetry && Array.isArray(currentTelemetry.alarmUids)
+                ? currentTelemetry.alarmUids
+                : [];
+            const alarmByUidMap = (currentTelemetry && currentTelemetry.alarmByUid) || {};
+
+            alarmUids.forEach((uid) => {
+                const target = uid && currentLayout.allByUid[uid];
+                if (!target || !target.visible) return;
+
+                const alarmMeta = alarmByUidMap[uid] || null;
+                const parsedLevel = alarmMeta && alarmMeta.maxLevel
+                    ? parseAlarmLevelNumber(alarmMeta.maxLevel)
+                    : 4;
+                const level = clampNumber(parsedLevel || 4, 1, 5);
+                const levelVis = ALARM_LEVEL_VISUALS[level] || ALARM_LEVEL_VISUALS[4];
+                const colorHex = (alarmMeta && alarmMeta.colorHex) || levelVis.colorHex;
+                const pulseHz = Number((alarmMeta && alarmMeta.pulseHz) || levelVis.pulseHz) || 2.1;
+                const baseColor = new THREE.Color(colorHex);
+
+                const rawD = target.depthMm * MM_TO_M;
+                const w = target.widthMm * MM_TO_M + 0.032;
+                const h = target.heightMm * MM_TO_M + 0.032;
+                const d = rawD + 0.032;
+                const cx = target.centerMm.x * MM_TO_M;
+                const cy = target.centerMm.y * MM_TO_M;
+                const cz = target.centerMm.z * MM_TO_M;
+                const topY = target.boxMm.maxY * MM_TO_M;
+
+                const boxGeo = new THREE.BoxGeometry(w, h, d);
+                const edgesGeo = new THREE.EdgesGeometry(boxGeo);
+                boxGeo.dispose();
+                const outlineMat = new THREE.LineBasicMaterial({
+                    color: baseColor.clone(),
+                    transparent: true,
+                    opacity: 0.96,
+                    linewidth: 2,
+                });
+                const outline = new THREE.LineSegments(edgesGeo, outlineMat);
+                outline.position.set(cx, cy, cz);
+                outline.userData = {
+                    kind: 'decor',
+                    part: 'alarmOutline',
+                    uid: target.uid,
+                    rowKey: target.rowKey,
+                    level,
+                    colorHex,
+                    baseOpacity: 0.96,
+                    isBeaconManaged: true,
+                    excludeFromBounds: true,
+                };
+
+                const capGeo = new THREE.PlaneGeometry(w, d);
+                const capMat = new THREE.MeshBasicMaterial({
+                    color: baseColor.clone(),
+                    transparent: true,
+                    opacity: 0.28,
+                    side: THREE.DoubleSide,
+                    depthWrite: false,
+                });
+                const capMesh = new THREE.Mesh(capGeo, capMat);
+                capMesh.rotation.x = -Math.PI / 2;
+                capMesh.position.set(cx, topY + 0.018, cz);
+                capMesh.userData = {
+                    kind: 'decor',
+                    part: 'alarmCap',
+                    uid: target.uid,
+                    rowKey: target.rowKey,
+                    level,
+                    colorHex,
+                    baseOpacity: 0.28,
+                    isBeaconManaged: true,
+                    excludeFromBounds: true,
+                };
+
+                // 3D Industrial Pulsing Beacon Tower + Dual Expanding Radar Wave Rings
+                // Placed on outer cabinet roof shoulder so it stays clear of dual overhead cable trays.
+                const outSign = target.rowKey === 'B' ? -1 : 1;
+                const towerZ = cz + outSign * Math.min(0.41, Math.max(0.08, rawD * 0.37));
+                const beaconTowerGroup = new THREE.Group();
+                beaconTowerGroup.position.set(cx, topY + 0.020, towerZ);
+                beaconTowerGroup.userData = {
+                    kind: 'decor',
+                    part: 'alarmBeacon',
+                    uid: target.uid,
+                    rowKey: target.rowKey,
+                    level,
+                    colorHex,
+                    pulseHz,
+                    isBeaconManaged: true,
+                    excludeFromBounds: true,
+                };
+
+                const tagBeaconPart = (mesh, subPart) => {
+                    mesh.userData = {
+                        kind: 'decor',
+                        part: 'alarmBeacon',
+                        subPart,
+                        uid: target.uid,
+                        rowKey: target.rowKey,
+                        level,
+                        colorHex,
+                        excludeFromBounds: true,
+                    };
+                    beaconTowerGroup.add(mesh);
+                };
+
+                const pedestalMat = new THREE.MeshBasicMaterial({
+                    color: 0x1e293b,
+                    transparent: true,
+                    opacity: 0.96,
+                });
+                const pedestalMesh = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.066, 0.078, 0.032, 20),
+                    pedestalMat
+                );
+                pedestalMesh.position.y = 0.016;
+                tagBeaconPart(pedestalMesh, 'pedestal');
+
+                const collarMat = new THREE.MeshBasicMaterial({
+                    color: 0x475569,
+                    transparent: true,
+                    opacity: 0.96,
+                });
+                const collarMesh = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.054, 0.058, 0.014, 20),
+                    collarMat
+                );
+                collarMesh.position.y = 0.038;
+                tagBeaconPart(collarMesh, 'collar');
+
+                const coreMat = new THREE.MeshBasicMaterial({
+                    color: baseColor.clone(),
+                    transparent: true,
+                    opacity: 0.96,
+                });
+                const coreColumn = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.044, 0.046, 0.145, 20),
+                    coreMat
+                );
+                coreColumn.position.y = 0.116;
+                tagBeaconPart(coreColumn, 'lampCore');
+
+                const coreDome = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.044, 16, 12),
+                    coreMat
+                );
+                coreDome.position.y = 0.188;
+                tagBeaconPart(coreDome, 'lampDome');
+
+                const haloMat = new THREE.MeshBasicMaterial({
+                    color: baseColor.clone(),
+                    transparent: true,
+                    opacity: 0.34,
+                    depthWrite: false,
+                });
+                const haloShell = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.082, 0.090, 0.195, 20),
+                    haloMat
+                );
+                haloShell.position.y = 0.122;
+                tagBeaconPart(haloShell, 'lampHalo');
+
+                const haloDome = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.082, 16, 12),
+                    haloMat
+                );
+                haloDome.position.y = 0.218;
+                tagBeaconPart(haloDome, 'lampHaloDome');
+
+                const rings = [0, 0.5].map((phaseOffset, idx) => {
+                    const ringMat = new THREE.MeshBasicMaterial({
+                        color: baseColor.clone(),
+                        transparent: true,
+                        opacity: 0.75,
+                        side: THREE.DoubleSide,
+                        depthWrite: false,
+                    });
+                    const ringMesh = new THREE.Mesh(
+                        new THREE.RingGeometry(0.076, 0.112, 32),
+                        ringMat
+                    );
+                    ringMesh.rotation.x = -Math.PI / 2;
+                    ringMesh.position.y = 0.008 + idx * 0.002;
+                    tagBeaconPart(ringMesh, `radarRing${idx}`);
+                    return {
+                        mesh: ringMesh,
+                        mat: ringMat,
+                        phaseOffset,
+                    };
+                });
+
+                telemetryOverlayGroup.add(outline);
+                telemetryOverlayGroup.add(capMesh);
+                telemetryOverlayGroup.add(beaconTowerGroup);
+
+                alarmBeaconEntries.push({
+                    uid: target.uid,
+                    rowKey: target.rowKey,
+                    level,
+                    colorHex,
+                    pulseHz,
+                    baseColor,
+                    outlineMat,
+                    capMat,
+                    pedestalMat,
+                    collarMat,
+                    coreMat,
+                    haloMat,
+                    rings,
+                    lastWave: 1,
+                    lastRingScales: [1, 1],
+                    lastRingOpacities: [0.75, 0.35],
+                });
+                alarmOverlayCount += 1;
+            });
+
+            if (alarmBeaconEntries.length > 0) {
+                applyAlarmBeaconPulses(getNowMs());
+            }
+
+            const rackColors = (currentTelemetry && currentTelemetry.rackColorByUid) || {};
+            Object.keys(rackColors).forEach((uid) => {
+                const target = currentLayout.allByUid[uid];
+                const hexColor = rackColors[uid];
+                if (!target || !target.visible || target.type !== 'it' || !hexColor) return;
+
+                const w = target.widthMm * MM_TO_M;
+                const d = target.depthMm * MM_TO_M;
+                const cx = target.centerMm.x * MM_TO_M;
+                const cz = target.centerMm.z * MM_TO_M;
+                const topY = target.boxMm.maxY * MM_TO_M;
+                const barW = Math.max(0.08, w * 0.84);
+                const barColor = new THREE.Color(hexColor);
+
+                // Front (+Z) & Rear (-Z) upper cabinet header VIBuilder v2 capacity LED bars
+                [1, -1].forEach((zSign) => {
+                    const headerBarGeo = new THREE.BoxGeometry(barW, 0.022, 0.012);
+                    const headerBarMat = new THREE.MeshBasicMaterial({
+                        color: barColor,
+                        transparent: true,
+                        opacity: 0.96,
+                    });
+                    const headerBar = new THREE.Mesh(headerBarGeo, headerBarMat);
+                    headerBar.position.set(cx, topY - 0.024, cz + zSign * (d / 2 + 0.005));
+                    headerBar.userData = {
+                        kind: 'decor',
+                        part: 'rackCapacityBar',
+                        uid: target.uid,
+                        rowKey: target.rowKey,
+                        colorHex: hexColor,
+                        baseOpacity: 0.96,
+                        excludeFromBounds: true,
+                    };
+                    telemetryOverlayGroup.add(headerBar);
+                });
+
+                // Top roof aisle-side capacity indicator strip for Top Layout View
+                const aisleSign = target.rowKey === 'B' ? 1 : -1;
+                const roofStripGeo = new THREE.PlaneGeometry(barW, 0.065);
+                const roofStripMat = new THREE.MeshBasicMaterial({
+                    color: barColor,
+                    transparent: true,
+                    opacity: 0.95,
+                    side: THREE.DoubleSide,
+                });
+                const roofStrip = new THREE.Mesh(roofStripGeo, roofStripMat);
+                roofStrip.rotation.x = -Math.PI / 2;
+                roofStrip.position.set(cx, topY + 0.008, cz + aisleSign * (d / 2 - 0.055));
+                roofStrip.userData = {
+                    kind: 'decor',
+                    part: 'rackCapacityTopStrip',
+                    uid: target.uid,
+                    rowKey: target.rowKey,
+                    colorHex: hexColor,
+                    baseOpacity: 0.95,
+                    excludeFromBounds: true,
+                };
+                telemetryOverlayGroup.add(roofStrip);
+                rackIndicatorCount += 1;
+            });
+        }
+
+        // Update active end-door screen textures in place
+        screenMeshesBySlot.forEach((info, slotId) => {
+            if (!info || !info.mesh || !info.mesh.material) return;
+            const [endKey, slotKey] = slotId.split('.');
+            const liveScreen = currentTelemetry
+                && currentTelemetry.screens
+                && currentTelemetry.screens[endKey]
+                ? currentTelemetry.screens[endKey][slotKey]
+                : null;
+            const moduleName = (currentConfig && currentConfig.name) || '';
+            const texCacheKey = info.isHeader
+                ? (liveScreen
+                    ? `header-live:${liveScreen.hasAlarm ? 1 : 0}:${liveScreen.headerText}`
+                    : `header:${info.text}`)
+                : (liveScreen
+                    ? `side-live:${info.kind}:${liveScreen.hasAlarm ? 1 : 0}:${liveScreen.title}:${JSON.stringify(liveScreen.lines || [])}`
+                    : `side:${info.kind}:${moduleName}`);
+            const nextTex = acquireDynamicTexture(texCacheKey, () => (
+                info.isHeader
+                    ? createHeaderStripTexture(THREE, info.text, liveScreen)
+                    : createSideScreenTexture(THREE, info.kind, moduleName, liveScreen)
+            ));
+            if (nextTex && info.mesh.material.map !== nextTex) {
+                info.mesh.material.map = nextTex;
+                info.mesh.material.needsUpdate = true;
+            }
+        });
+    };
+
+    const resolveEffectiveLightStripVisual = () => {
+        const cfgStrip = normalizeAlarmLightStripConfig(currentConfig && currentConfig.alarmLightStrip);
+        if (!cfgStrip || !cfgStrip.enabled) {
+            return {
+                active: false,
+                isAlarm: false,
+                level: 0,
+                colorHex: '',
+                pulseHz: 0,
+            };
+        }
+        const live = !editorMode && currentTelemetry && currentTelemetry.lightStrip && currentTelemetry.lightStrip.enabled
+            ? currentTelemetry.lightStrip
+            : null;
+        if (live) {
+            const isAlarm = Boolean(live.isAlarm);
+            const pulseHz = (isAlarm && cfgStrip.pulseAnimation !== false && Number(live.pulseHz) > 0)
+                ? Number(live.pulseHz)
+                : 0;
+            return {
+                active: true,
+                isAlarm,
+                level: isAlarm ? (Number(live.maxLevel) || 1) : 0,
+                colorHex: live.colorHex || cfgStrip.normalColor,
+                pulseHz,
+            };
+        }
+        return {
+            active: true,
+            isAlarm: false,
+            level: 0,
+            colorHex: cfgStrip.normalColor,
+            pulseHz: 0,
+        };
+    };
+
+    const clearLightStripGroup = () => {
+        lightStripEntries = [];
+        lightStripGeometrySig = '';
+        if (lightStripGroup) {
+            disposeObjectTree(lightStripGroup, []);
+            while (lightStripGroup.children.length > 0) {
+                lightStripGroup.remove(lightStripGroup.children[0]);
+            }
+            lightStripGroup.visible = false;
+        }
+    };
+
+    const applyLightStripWave = (wave = 1) => {
+        if (!THREE || !lightStripGroup || !lightStripVisualState.active || !lightStripEntries.length) return;
+        const clampedWave = clampNumber(wave, 0, 1);
+        const baseCol = new THREE.Color(lightStripVisualState.colorHex || '#0ea5e9');
+        const hotCoreCol = baseCol.clone().lerp(new THREE.Color(0xffffff), lightStripVisualState.isAlarm ? 0.16 * clampedWave : 0.08);
+        const isPulsing = lightStripVisualState.pulseHz > 0;
+        const coreOpacity = isPulsing ? (0.36 + 0.64 * clampedWave) : 0.96;
+        const haloOpacity = isPulsing ? (0.08 + 0.40 * clampedWave) : 0.30;
+
+        const isInside = viewMode === 'inside';
+        const occludingRow = isInside ? determineOccludingRowKey() : null;
+        const occludingEnds = isInside ? determineOccludingEndKeys() : [];
+
+        lightStripEntries.forEach((entry) => {
+            const faded = Boolean(
+                isInside && (
+                    (entry.rowKey && occludingRow === entry.rowKey)
+                    || (entry.endKey && occludingEnds.includes(entry.endKey))
+                )
+            );
+            const fadeFactor = faded ? 0.18 : 1.0;
+            if (entry.coreMat) {
+                entry.coreMat.color.copy(hotCoreCol);
+                entry.coreMat.opacity = coreOpacity * fadeFactor;
+            }
+            if (entry.haloMat) {
+                entry.haloMat.color.copy(baseCol);
+                entry.haloMat.opacity = haloOpacity * fadeFactor;
+            }
+        });
+    };
+
+    const buildLightStripGeometry = () => {
+        if (!THREE || !lightStripGroup || !currentLayout) return;
+        clearLightStripGroup();
+
+        const addDualStripBar = (coreSize, haloSize, pos, meta = {}) => {
+            const coreMat = new THREE.MeshBasicMaterial({
+                color: 0x0ea5e9,
+                transparent: true,
+                opacity: 0.96,
+            });
+            const haloMat = new THREE.MeshBasicMaterial({
+                color: 0x0ea5e9,
+                transparent: true,
+                opacity: 0.30,
+                depthWrite: false,
+            });
+            const coreMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(coreSize.x, coreSize.y, coreSize.z),
+                coreMat
+            );
+            coreMesh.position.set(pos.x, pos.y, pos.z);
+            coreMesh.userData = {
+                kind: 'decor',
+                part: 'alarmLightStripCore',
+                rowKey: meta.rowKey || '',
+                endKey: meta.endKey || '',
+                excludeFromBounds: true,
+            };
+
+            const haloMesh = new THREE.Mesh(
+                new THREE.BoxGeometry(haloSize.x, haloSize.y, haloSize.z),
+                haloMat
+            );
+            haloMesh.position.set(pos.x, pos.y, pos.z);
+            haloMesh.userData = {
+                kind: 'decor',
+                part: 'alarmLightStripHalo',
+                rowKey: meta.rowKey || '',
+                endKey: meta.endKey || '',
+                excludeFromBounds: true,
+            };
+
+            lightStripGroup.add(coreMesh);
+            lightStripGroup.add(haloMesh);
+            lightStripEntries.push({
+                coreMesh,
+                haloMesh,
+                coreMat,
+                haloMat,
+                rowKey: meta.rowKey || '',
+                endKey: meta.endKey || '',
+            });
+        };
+
+        const b = currentLayout.boundsMm;
+
+        // 1. Longitudinal Row Top-Eave & Skylight Cornice LED Strips (Row A & Row B)
+        const activeRowKeys = currentLayout.rowMode === 'single' ? ['A'] : ['A', 'B'];
+        activeRowKeys.forEach((rk) => {
+            const rowObj = currentLayout.rows[rk];
+            if (!rowObj || !rowObj.visible || !Array.isArray(rowObj.items) || rowObj.items.length === 0) return;
+
+            let minX = Infinity;
+            let maxX = -Infinity;
+            let maxY = -Infinity;
+            let minZ = Infinity;
+            let maxZ = -Infinity;
+            rowObj.items.forEach((it) => {
+                if (it.boxMm.minX < minX) minX = it.boxMm.minX;
+                if (it.boxMm.maxX > maxX) maxX = it.boxMm.maxX;
+                if (it.boxMm.maxY > maxY) maxY = it.boxMm.maxY;
+                if (it.boxMm.minZ < minZ) minZ = it.boxMm.minZ;
+                if (it.boxMm.maxZ > maxZ) maxZ = it.boxMm.maxZ;
+            });
+
+            const rowLenM = Math.max(0.1, (maxX - minX) * MM_TO_M);
+            const rowCenterXM = ((minX + maxX) * 0.5) * MM_TO_M;
+            const rowTopYM = maxY * MM_TO_M;
+            const outSign = rk === 'A' ? 1 : -1;
+            const outerZM = (rk === 'A' ? maxZ : minZ) * MM_TO_M;
+            const aisleZM = (rk === 'A' ? minZ : maxZ) * MM_TO_M;
+
+            // Outer upper cornice LED bar
+            addDualStripBar(
+                { x: rowLenM + 0.016, y: 0.026, z: 0.020 },
+                { x: rowLenM + 0.036, y: 0.062, z: 0.048 },
+                { x: rowCenterXM, y: rowTopYM - 0.012, z: outerZM + outSign * 0.011 },
+                { rowKey: rk }
+            );
+            // Top-edge skyline ribbon (crisply visible in both 3D Orbit and Top Orthographic View)
+            addDualStripBar(
+                { x: rowLenM + 0.016, y: 0.014, z: 0.038 },
+                { x: rowLenM + 0.036, y: 0.026, z: 0.082 },
+                { x: rowCenterXM, y: rowTopYM + 0.011, z: outerZM - outSign * 0.028 },
+                { rowKey: rk }
+            );
+            // Aisle-side skylight cornice LED bar
+            addDualStripBar(
+                { x: rowLenM, y: 0.018, z: 0.018 },
+                { x: rowLenM + 0.018, y: 0.044, z: 0.044 },
+                { x: rowCenterXM, y: rowTopYM + 0.008, z: aisleZM - outSign * 0.011 },
+                { rowKey: rk }
+            );
+        });
+
+        // 2. Front & Rear End-Door Crown Lintel, Doorway Arch & Vertical Pillar LED Strips
+        ['front', 'rear'].forEach((endKey) => {
+            const visible = endKey === 'front'
+                ? currentLayout.visibility.frontDoor
+                : currentLayout.visibility.rearDoor;
+            if (!visible) return;
+            const surf = currentLayout.endSurfaces[endKey];
+            const normalX = surf.normalX;
+            const frameThicknessM = 0.064;
+            const doorPlaneX = surf.planeX * MM_TO_M + normalX * (frameThicknessM / 2);
+            const faceX = doorPlaneX + normalX * (frameThicknessM / 2 + 0.010);
+            const minZM = b.minZ * MM_TO_M;
+            const maxZM = b.maxZ * MM_TO_M;
+            const spanZM = Math.max(0.2, maxZM - minZM);
+            const centerZM = (minZM + maxZM) * 0.5;
+            const topHM = (surf.envelopeHeightMm || currentLayout.structureHeightMm) * MM_TO_M;
+            const doorClearHM = surf.doorClearHeightMm * MM_TO_M;
+            const aisleWM = currentLayout.aisleWidthMm * MM_TO_M;
+
+            // Full-width top crown LED bar across entire end-door facade
+            addDualStripBar(
+                { x: 0.022, y: 0.030, z: spanZM + 0.024 },
+                { x: 0.050, y: 0.068, z: spanZM + 0.052 },
+                { x: faceX, y: topHM - 0.014, z: centerZM },
+                { endKey }
+            );
+            // Central aisle doorway lintel arch LED trim
+            addDualStripBar(
+                { x: 0.018, y: 0.020, z: aisleWM },
+                { x: 0.042, y: 0.046, z: aisleWM + 0.024 },
+                { x: faceX, y: doorClearHM + 0.010, z: 0 },
+                { endKey }
+            );
+            // Left & right outer vertical frame pillar LED bars
+            [minZM + 0.016, maxZM - 0.016].forEach((pillarZ) => {
+                addDualStripBar(
+                    { x: 0.022, y: Math.max(0.2, topHM - 0.024), z: 0.028 },
+                    { x: 0.050, y: Math.max(0.2, topHM), z: 0.062 },
+                    { x: faceX, y: topHM * 0.5, z: pillarZ },
+                    { endKey }
+                );
+            });
+        });
+
+        // 3. Base Plinth Perimeter Under-Glow LED Trim
+        const plinthW = (b.maxX - b.minX) * MM_TO_M + 0.22;
+        const plinthD = (b.maxZ - b.minZ) * MM_TO_M + 0.22;
+        const plinthCX = b.center.x * MM_TO_M;
+        const plinthCZ = b.center.z * MM_TO_M;
+        const plinthY = -0.050;
+
+        [-1, 1].forEach((xSign) => {
+            addDualStripBar(
+                { x: 0.016, y: 0.018, z: plinthD + 0.016 },
+                { x: 0.042, y: 0.044, z: plinthD + 0.042 },
+                { x: plinthCX + xSign * (plinthW / 2 + 0.008), y: plinthY, z: plinthCZ },
+                {}
+            );
+        });
+        [-1, 1].forEach((zSign) => {
+            addDualStripBar(
+                { x: plinthW + 0.016, y: 0.018, z: 0.016 },
+                { x: plinthW + 0.042, y: 0.044, z: 0.042 },
+                { x: plinthCX, y: plinthY, z: plinthCZ + zSign * (plinthD / 2 + 0.008) },
+                {}
+            );
+        });
+
+        lightStripGroup.visible = true;
+        lightStripGeometrySig = lastStructureSig || 'built';
+    };
+
+    const syncLightStripVisuals = () => {
+        if (!THREE || !modelRoot || !lightStripGroup || !currentLayout) return;
+        const nextVisual = resolveEffectiveLightStripVisual();
+        lightStripVisualState = nextVisual;
+
+        if (!nextVisual.active) {
+            clearLightStripGroup();
+            return;
+        }
+
+        const expectedSig = lastStructureSig || 'built';
+        if (lightStripGeometrySig !== expectedSig || lightStripEntries.length === 0) {
+            buildLightStripGeometry();
+        } else {
+            lightStripGroup.visible = true;
+        }
+
+        if (nextVisual.pulseHz > 0) {
+            const nowSec = getNowMs() / 1000;
+            const rawSin = 0.5 + 0.5 * Math.sin(nowSec * nextVisual.pulseHz * Math.PI * 2);
+            const shaped = nextVisual.level >= 4 ? Math.pow(rawSin, 0.72) : rawSin;
+            applyLightStripWave(shaped);
+        } else {
+            applyLightStripWave(1.0);
+        }
+    };
+
+    const resolveEffectiveThermalState = () => {
+        const cfgTherm = normalizeThermalOverlayConfig(currentConfig && currentConfig.thermalOverlay);
+        const effEnabled = thermalOverlayOverride && typeof thermalOverlayOverride.enabled === 'boolean'
+            ? thermalOverlayOverride.enabled
+            : cfgTherm.enabled;
+        const showHeatmap = thermalOverlayOverride && typeof thermalOverlayOverride.showHeatmap === 'boolean'
+            ? thermalOverlayOverride.showHeatmap
+            : cfgTherm.showHeatmap;
+        const showAirflow = thermalOverlayOverride && typeof thermalOverlayOverride.showAirflow === 'boolean'
+            ? thermalOverlayOverride.showAirflow
+            : cfgTherm.showAirflow;
+        const field = (currentTelemetry && currentTelemetry.thermal)
+            || buildThermalFieldFromSnapshot(currentConfig, (currentTelemetry && currentTelemetry.byUid) || {});
+        return {
+            active: Boolean(effEnabled && (showHeatmap || showAirflow)),
+            showHeatmap: Boolean(effEnabled && showHeatmap),
+            showAirflow: Boolean(effEnabled && showAirflow),
+            minTempC: cfgTherm.minTempC,
+            maxTempC: cfgTherm.maxTempC,
+            avgTempC: field.avgTempC,
+            peakTempC: field.peakTempC,
+            peakCode: field.peakCode || '',
+            sourceMode: field.sourceMode || 'estimated',
+            points: Array.isArray(field.points) ? field.points : [],
+        };
+    };
+
+    const clearThermalGroup = () => {
+        thermalAirflowParticles = [];
+        thermalLastSig = '';
+        if (thermalHeatmapTexture) {
+            if (typeof thermalHeatmapTexture.dispose === 'function') {
+                thermalHeatmapTexture.dispose();
+            }
+            thermalHeatmapTexture = null;
+        }
+        if (thermalGroup) {
+            disposeObjectTree(thermalGroup, []);
+            while (thermalGroup.children.length > 0) {
+                thermalGroup.remove(thermalGroup.children[0]);
+            }
+            thermalGroup.visible = false;
+        }
+    };
+
+    const createThermalHeatmapTexture = (points, minTempC, maxTempC) => {
+        if (!THREE) return null;
+        const width = 160;
+        const height = 80;
+        const canvas = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+        if (!canvas) return null;
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+
+        const safePoints = Array.isArray(points) && points.length > 0
+            ? points
+            : [{ xNorm: 0.5, zNorm: 0.5, tempC: (minTempC + maxTempC) * 0.45 }];
+
+        const imgData = typeof ctx.createImageData === 'function'
+            ? ctx.createImageData(width, height)
+            : null;
+
+        if (imgData && imgData.data) {
+            const data = imgData.data;
+            for (let py = 0; py < height; py += 1) {
+                const zn = (py + 0.5) / height;
+                for (let px = 0; px < width; px += 1) {
+                    const xn = (px + 0.5) / width;
+                    let num = 0;
+                    let den = 0;
+                    for (let i = 0; i < safePoints.length; i += 1) {
+                        const pt = safePoints[i];
+                        const dx = (xn - pt.xNorm) * 1.35;
+                        const dz = (zn - pt.zNorm) * 0.95;
+                        const distSq = dx * dx + dz * dz + 0.0085;
+                        const w = 1 / Math.pow(distSq, 1.25);
+                        num += w * pt.tempC;
+                        den += w;
+                    }
+                    const tempVal = den > 0 ? num / den : (minTempC + maxTempC) * 0.5;
+                    const rgb = interpolateThermalColorRgb(tempVal, minTempC, maxTempC);
+                    // Soft feathered edges near aisle doors while keeping interior rich
+                    const edgeX = Math.min(1, Math.min(xn, 1 - xn) / 0.06);
+                    const edgeZ = Math.min(1, Math.min(zn, 1 - zn) / 0.08);
+                    const alpha = Math.round(212 * (0.45 + 0.55 * Math.min(edgeX, edgeZ)));
+                    const idx = (py * width + px) * 4;
+                    data[idx] = rgb.r;
+                    data[idx + 1] = rgb.g;
+                    data[idx + 2] = rgb.b;
+                    data[idx + 3] = alpha;
+                }
+            }
+            ctx.putImageData(imgData, 0, 0);
+        } else {
+            // Headless mock 2D canvas fallback in unit tests
+            const grad = ctx.createLinearGradient(0, 0, width, 0);
+            grad.addColorStop(0, '#0284c7');
+            grad.addColorStop(0.5, '#22c55e');
+            grad.addColorStop(1, '#ef4444');
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, width, height);
+        }
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.needsUpdate = true;
+        return tex;
+    };
+
+    const sampleQuadraticPoint = (p0, p1, p2, tVal) => {
+        const inv = 1 - tVal;
+        return {
+            x: inv * inv * p0.x + 2 * inv * tVal * p1.x + tVal * tVal * p2.x,
+            y: inv * inv * p0.y + 2 * inv * tVal * p1.y + tVal * tVal * p2.y,
+            z: inv * inv * p0.z + 2 * inv * tVal * p1.z + tVal * tVal * p2.z,
+        };
+    };
+
+    const sampleQuadraticTangent = (p0, p1, p2, tVal) => {
+        const inv = 1 - tVal;
+        return {
+            x: 2 * inv * (p1.x - p0.x) + 2 * tVal * (p2.x - p1.x),
+            y: 2 * inv * (p1.y - p0.y) + 2 * tVal * (p2.y - p1.y),
+            z: 2 * inv * (p1.z - p0.z) + 2 * tVal * (p2.z - p1.z),
+        };
+    };
+
+    const applyThermalAirflowStep = (nowMs = 0) => {
+        if (!THREE || !thermalVisualState.active || !thermalAirflowParticles.length) return;
+        const nowSec = (Number.isFinite(nowMs) ? nowMs : 0) / 1000;
+        const upAxis = new THREE.Vector3(0, 1, 0);
+        const dirVec = new THREE.Vector3();
+
+        thermalAirflowParticles.forEach((entry) => {
+            const raw = (nowSec * entry.speed + entry.phase) % 1;
+            const tVal = raw < 0 ? raw + 1 : raw;
+            const pos = sampleQuadraticPoint(entry.p0, entry.p1, entry.p2, tVal);
+            const tan = sampleQuadraticTangent(entry.p0, entry.p1, entry.p2, tVal);
+            entry.mesh.position.set(pos.x, pos.y, pos.z);
+            dirVec.set(tan.x, tan.y, tan.z);
+            if (dirVec.lengthSq() > 1e-6) {
+                dirVec.normalize();
+                entry.mesh.quaternion.setFromUnitVectors(upAxis, dirVec);
+            }
+            const envelope = Math.sin(tVal * Math.PI);
+            if (entry.mat) {
+                entry.mat.opacity = (0.28 + 0.68 * envelope) * entry.baseOpacity;
+            }
+            entry.lastT = Math.round(tVal * 1000) / 1000;
+        });
+    };
+
+    const syncThermalVisuals = () => {
+        if (!THREE || !modelRoot || !thermalGroup || !currentLayout) return;
+        const nextState = resolveEffectiveThermalState();
+        thermalVisualState = nextState;
+
+        if (!nextState.active) {
+            clearThermalGroup();
+            return;
+        }
+
+        const nextSig = JSON.stringify({
+            struct: lastStructureSig || 'built',
+            showHeatmap: nextState.showHeatmap,
+            showAirflow: nextState.showAirflow,
+            minTempC: nextState.minTempC,
+            maxTempC: nextState.maxTempC,
+            points: nextState.points.map((p) => [p.xNorm, p.zNorm, p.tempC]),
+        });
+        if (nextSig === thermalLastSig && thermalGroup.children.length > 0) {
+            thermalGroup.visible = true;
+            return;
+        }
+
+        clearThermalGroup();
+        thermalLastSig = nextSig;
+
+        const isDouble = currentLayout.rowMode === 'double';
+        const minX = currentLayout.boundsMm.minX * MM_TO_M;
+        const maxX = currentLayout.boundsMm.maxX * MM_TO_M;
+        const spanX = Math.max(0.6, maxX - minX);
+        const centerX = (minX + maxX) * 0.5;
+        const aisleW = isDouble
+            ? Math.max(0.55, (currentLayout.aisleWidthMm || 1280) * MM_TO_M)
+            : 1.05;
+        const aisleCenterZ = isDouble
+            ? 0
+            : (currentLayout.rows.A.innerFaceZMm * MM_TO_M - aisleW * 0.5);
+        const maxH = Math.max(1.8, (currentLayout.maxHeightMm || 2100) * MM_TO_M);
+
+        const tagThermalObj = (obj, partName) => {
+            obj.userData = {
+                kind: 'decor',
+                part: partName,
+                excludeFromBounds: true,
+            };
+            thermalGroup.add(obj);
+        };
+
+        // 1. Layered 3D IDW Temperature Thermal Heatmap Clouds inside Cold Aisle
+        if (nextState.showHeatmap) {
+            thermalHeatmapTexture = createThermalHeatmapTexture(
+                nextState.points,
+                nextState.minTempC,
+                nextState.maxTempC
+            );
+            if (thermalHeatmapTexture) {
+                const floorMat = new THREE.MeshBasicMaterial({
+                    map: thermalHeatmapTexture,
+                    transparent: true,
+                    opacity: 0.78,
+                    side: THREE.DoubleSide,
+                    depthWrite: false,
+                });
+                const floorCloud = new THREE.Mesh(
+                    new THREE.PlaneGeometry(spanX - 0.08, aisleW - 0.06),
+                    floorMat
+                );
+                floorCloud.rotation.x = -Math.PI / 2;
+                floorCloud.position.set(centerX, 0.026, aisleCenterZ);
+                tagThermalObj(floorCloud, 'thermalFloorHeatmap');
+
+                const midMat = new THREE.MeshBasicMaterial({
+                    map: thermalHeatmapTexture,
+                    transparent: true,
+                    opacity: 0.34,
+                    side: THREE.DoubleSide,
+                    depthWrite: false,
+                });
+                const midCloud = new THREE.Mesh(
+                    new THREE.PlaneGeometry(spanX - 0.14, aisleW - 0.12),
+                    midMat
+                );
+                midCloud.rotation.x = -Math.PI / 2;
+                midCloud.position.set(centerX, maxH * 0.52, aisleCenterZ);
+                tagThermalObj(midCloud, 'thermalMidHeatmap');
+            }
+
+            // Perimeter thermal containment border frame on cold-aisle floor
+            const hx = (spanX - 0.08) * 0.5;
+            const hz = (aisleW - 0.06) * 0.5;
+            const rimGeo = new THREE.BufferGeometry().setFromPoints([
+                new THREE.Vector3(centerX - hx, 0.032, aisleCenterZ - hz),
+                new THREE.Vector3(centerX + hx, 0.032, aisleCenterZ - hz),
+                new THREE.Vector3(centerX + hx, 0.032, aisleCenterZ + hz),
+                new THREE.Vector3(centerX - hx, 0.032, aisleCenterZ + hz),
+                new THREE.Vector3(centerX - hx, 0.032, aisleCenterZ - hz),
+            ]);
+            const rimLine = new THREE.Line(
+                rimGeo,
+                new THREE.LineBasicMaterial({
+                    color: 0x38bdf8,
+                    transparent: true,
+                    opacity: 0.65,
+                })
+            );
+            tagThermalObj(rimLine, 'thermalAisleRim');
+        }
+
+        // 2. 3D Closed Cold-Aisle Airflow Streamlines (Cold Supply Cyan + Hot Exhaust Warm Rising Plumes)
+        if (nextState.showAirflow) {
+            const addFlowStream = (p0, p1, p2, colorHex, speed, particleCount, baseOpacity = 0.92) => {
+                const curvePts = [];
+                for (let s = 0; s <= 14; s += 1) {
+                    const pt = sampleQuadraticPoint(p0, p1, p2, s / 14);
+                    curvePts.push(new THREE.Vector3(pt.x, pt.y, pt.z));
+                }
+                const lineGeo = new THREE.BufferGeometry().setFromPoints(curvePts);
+                const lineMat = new THREE.LineBasicMaterial({
+                    color: new THREE.Color(colorHex),
+                    transparent: true,
+                    opacity: 0.34,
+                });
+                const guideLine = new THREE.Line(lineGeo, lineMat);
+                tagThermalObj(guideLine, 'thermalAirflowGuide');
+
+                for (let k = 0; k < particleCount; k += 1) {
+                    const coneGeo = new THREE.ConeGeometry(0.036, 0.145, 10);
+                    const coneMat = new THREE.MeshBasicMaterial({
+                        color: new THREE.Color(colorHex),
+                        transparent: true,
+                        opacity: baseOpacity,
+                        depthWrite: false,
+                    });
+                    const coneMesh = new THREE.Mesh(coneGeo, coneMat);
+                    tagThermalObj(coneMesh, 'thermalAirflowParticle');
+                    thermalAirflowParticles.push({
+                        mesh: coneMesh,
+                        mat: coneMat,
+                        p0,
+                        p1,
+                        p2,
+                        speed,
+                        phase: k / Math.max(1, particleCount),
+                        baseOpacity,
+                        lastT: 0,
+                    });
+                }
+            };
+
+            const activeRows = isDouble ? ['A', 'B'] : ['A'];
+            const coolingUnits = [];
+            const itRacks = [];
+            activeRows.forEach((rk) => {
+                (currentLayout.rows[rk].items || []).forEach((it) => {
+                    if (!it.visible) return;
+                    if (it.type === 'cooling') coolingUnits.push(it);
+                    else if (it.type === 'it') itRacks.push(it);
+                });
+            });
+
+            // Cold supply airflow jets from precision ACs sweeping along cold aisle into IT rack intakes
+            const sources = coolingUnits.length > 0
+                ? coolingUnits
+                : [{
+                    rowKey: 'A',
+                    centerMm: { x: (minX + maxX) * 500, z: currentLayout.rows.A.innerFaceZMm },
+                }];
+            sources.forEach((ac) => {
+                const sx = ac.centerMm.x * MM_TO_M;
+                const innerZ = ac.rowKey === 'B'
+                    ? currentLayout.rows.B.innerFaceZMm * MM_TO_M + 0.06
+                    : currentLayout.rows.A.innerFaceZMm * MM_TO_M - 0.06;
+                const intoAisleSign = ac.rowKey === 'B' ? 1 : -1;
+                const targetZ = isDouble
+                    ? (ac.rowKey === 'B'
+                        ? currentLayout.rows.A.innerFaceZMm * MM_TO_M - 0.08
+                        : currentLayout.rows.B.innerFaceZMm * MM_TO_M + 0.08)
+                    : (aisleCenterZ - aisleW * 0.25);
+
+                [-1, 1].forEach((xDir) => {
+                    [0.58, 1.28].forEach((tierY, tIdx) => {
+                        const endX = clampNumber(sx + xDir * Math.min(1.65, spanX * 0.36), minX + 0.16, maxX - 0.16);
+                        const midX = (sx + endX) * 0.5;
+                        const midZ = aisleCenterZ + intoAisleSign * aisleW * 0.06;
+                        const p0 = { x: sx, y: tierY, z: innerZ };
+                        const p1 = { x: midX, y: tierY + 0.10, z: midZ };
+                        const p2 = { x: endX, y: tierY + (tIdx === 0 ? 0.16 : 0.06), z: targetZ };
+                        addFlowStream(p0, p1, p2, tIdx === 0 ? '#0ea5e9' : '#38bdf8', 0.44 + tIdx * 0.08, 3, 0.94);
+                    });
+                });
+            });
+
+            // Warm exhaust rising plumes behind IT rack rear faces (colored by local thermal load)
+            const tempByUid = new Map(nextState.points.map((pt) => [pt.uid, pt.tempC]));
+            const stride = itRacks.length > 8 ? 2 : 1;
+            itRacks.forEach((rack, idx) => {
+                if (idx % stride !== 0) return;
+                const rx = rack.centerMm.x * MM_TO_M;
+                const outSign = rack.rowKey === 'B' ? -1 : 1;
+                const rearZ = (rack.centerMm.z + outSign * (rack.depthMm * 0.5)) * MM_TO_M + outSign * 0.06;
+                const localTemp = tempByUid.get(rack.uid) || nextState.avgTempC;
+                const isHot = localTemp >= nextState.minTempC + (nextState.maxTempC - nextState.minTempC) * 0.62;
+                const plumeColor = isHot ? '#ef4444' : '#f97316';
+                const p0 = { x: rx, y: 0.72, z: rearZ };
+                const p1 = { x: rx, y: maxH * 0.76, z: rearZ + outSign * 0.24 };
+                const p2 = { x: rx, y: maxH + 0.34, z: rearZ + outSign * 0.12 };
+                addFlowStream(p0, p1, p2, plumeColor, isHot ? 0.62 : 0.42, 2, 0.88);
+            });
+
+            applyThermalAirflowStep(getNowMs());
+        }
+
+        thermalGroup.visible = true;
+    };
+
     const applyInsideCutawayAndSelection = () => {
         if (!THREE || !modelRoot || !currentLayout) return;
 
@@ -918,7 +2344,10 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                     entry.material.transparent = true;
                     entry.material.opacity = translucent ? 0.14 : entry.baseOpacity;
                 } else if (entry.isLabel) {
-                    entry.mesh.visible = currentLayout.visibility.labels && !translucent;
+                    const hiddenByOpenRack = Boolean(
+                        openRackUid && entry.hideWhenRackOpen && entry.uid === openRackUid
+                    );
+                    entry.mesh.visible = currentLayout.visibility.labels && !translucent && !hiddenByOpenRack;
                 } else {
                     const mats = Array.isArray(entry.mesh.material) ? entry.mesh.material : [entry.mesh.material];
                     mats.forEach((mat) => {
@@ -931,6 +2360,20 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 }
             });
         });
+
+        if (telemetryOverlayGroup) {
+            telemetryOverlayGroup.children.forEach((child) => {
+                if (!child || !child.material || !child.userData || child.userData.isBeaconManaged) return;
+                const faded = Boolean(isInside && occludingRow && child.userData.rowKey === occludingRow);
+                const baseOp = Number.isFinite(child.userData.baseOpacity) ? child.userData.baseOpacity : 1.0;
+                child.material.transparent = true;
+                child.material.opacity = faded ? Math.min(0.14, baseOp * 0.25) : baseOp;
+                child.material.needsUpdate = true;
+            });
+        }
+        if (alarmBeaconEntries.length > 0) {
+            applyAlarmBeaconPulses(getNowMs());
+        }
 
         const occludingEnds = determineOccludingEndKeys();
         ['front', 'rear'].forEach((ek) => {
@@ -953,6 +2396,10 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 }
             });
         });
+
+        if (lightStripVisualState.active && lightStripEntries.length > 0 && lightStripVisualState.pulseHz <= 0) {
+            applyLightStripWave(1.0);
+        }
 
         // Rebuild cyan highlight box around selectedUid
         if (selectionGroup) {
@@ -1002,6 +2449,518 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
         }
     };
 
+    const DOOR_MAX_OPEN_RAD = 1.88;
+    const ASSET_PULL_OUT_M = 0.125;
+
+    const getNowMs = () => (
+        typeof performance !== 'undefined' && typeof performance.now === 'function'
+            ? performance.now()
+            : Date.now()
+    );
+
+    const easeOutCubic = (tVal) => {
+        const clamped = clampNumber(tVal, 0, 1);
+        return 1 - Math.pow(1 - clamped, 3);
+    };
+
+    const shortestAngleDeltaDeg = (fromDeg, toDeg) => (
+        ((((toDeg - fromDeg) % 360) + 540) % 360) - 180
+    );
+
+    const setClosedRackVisualsVisible = (uid, visible) => {
+        if (!uid) return;
+        const closed = deviceClosedVisualsByUid.get(uid);
+        if (!closed) return;
+        if (closed.bodyMesh) closed.bodyMesh.visible = visible;
+        if (closed.edgeLines) closed.edgeLines.visible = visible;
+        const showLabels = visible && Boolean(currentLayout && currentLayout.visibility.labels);
+        if (closed.frontPlate) closed.frontPlate.visible = showLabels;
+        if (closed.backPlate) closed.backPlate.visible = showLabels;
+    };
+
+    const clearOpenRackVisuals = () => {
+        if (openRackUid) {
+            setClosedRackVisualsVisible(openRackUid, true);
+        }
+        openRackUid = null;
+        openRackDoorPivots = null;
+        openRackAssetEntries = [];
+        openRackRaycastObjects = [];
+        doorOpenProgress = 0;
+        doorAnim = null;
+        if (openRackGroup) {
+            disposeObjectTree(openRackGroup, []);
+            while (openRackGroup.children.length > 0) {
+                openRackGroup.remove(openRackGroup.children[0]);
+            }
+        }
+    };
+
+    const applyDoorProgressToOpenRack = () => {
+        if (!openRackDoorPivots) return;
+        const angle = easeOutCubic(doorOpenProgress) * DOOR_MAX_OPEN_RAD;
+        if (openRackDoorPivots.front) {
+            openRackDoorPivots.front.rotation.y = -angle;
+        }
+        if (openRackDoorPivots.rear) {
+            openRackDoorPivots.rear.rotation.y = -angle;
+        }
+    };
+
+    const applyAssetPullToOpenRack = () => {
+        if (!openRackAssetEntries.length || !openRackUid || !currentLayout) return;
+        const item = currentLayout.allByUid[openRackUid];
+        if (!item) return;
+        const rackCenterZ = item.centerMm.z * MM_TO_M;
+        const camZSign = activeCamera && activeCamera.position.z < rackCenterZ ? -1 : 1;
+        openRackAssetEntries.forEach((entry) => {
+            const rawP = assetPullProgressById.get(entry.assetId) || 0;
+            const pullDist = easeOutCubic(rawP) * ASSET_PULL_OUT_M;
+            entry.group.position.z = entry.baseZ + camZSign * pullDist;
+        });
+    };
+
+    const rebuildOpenRackGeometry = (uid) => {
+        if (!THREE || !openRackGroup || !currentLayout) return;
+        disposeObjectTree(openRackGroup, []);
+        while (openRackGroup.children.length > 0) {
+            openRackGroup.remove(openRackGroup.children[0]);
+        }
+        openRackRaycastObjects = [];
+        openRackDoorPivots = null;
+        openRackAssetEntries = [];
+
+        const item = uid && currentLayout.allByUid[uid];
+        if (!item || !item.visible || item.type !== 'it') return;
+
+        setClosedRackVisualsVisible(uid, false);
+
+        const w = item.widthMm * MM_TO_M;
+        const h = item.heightMm * MM_TO_M;
+        const d = item.depthMm * MM_TO_M;
+        const cx = item.centerMm.x * MM_TO_M;
+        const cy = item.centerMm.y * MM_TO_M;
+        const cz = item.centerMm.z * MM_TO_M;
+        const minY = item.boxMm.minY * MM_TO_M;
+        const maxY = item.boxMm.maxY * MM_TO_M;
+
+        const wallT = Math.min(0.024, w * 0.06);
+        const topT = 0.036;
+        const botT = 0.044;
+        const innerW = Math.max(0.08, w - wallT * 2);
+        const innerH = Math.max(0.2, h - topT - botT);
+
+        const makeMat = (opts) => (
+            isSoftwareWebGL
+                ? new THREE.MeshLambertMaterial({
+                    color: opts.color,
+                    map: opts.map || null,
+                    transparent: Boolean(opts.transparent),
+                    opacity: opts.opacity !== undefined ? opts.opacity : 1,
+                })
+                : new THREE.MeshStandardMaterial(opts)
+        );
+
+        const shellMat = makeMat({
+            color: 0x1a2536,
+            roughness: 0.52,
+            metalness: 0.34,
+        });
+        const cavityMat = makeMat({
+            color: 0x0b121e,
+            roughness: 0.72,
+            metalness: 0.22,
+        });
+        const railMat = makeMat({
+            color: 0x334155,
+            roughness: 0.42,
+            metalness: 0.55,
+        });
+
+        const shellUserData = {
+            kind: 'device',
+            uid: item.uid,
+            code: item.code,
+            rowKey: item.rowKey,
+            type: 'it',
+            part: 'openRackShell',
+        };
+
+        const addShellPart = (geo, px, py, pz, mat = shellMat) => {
+            const m = new THREE.Mesh(geo, mat);
+            m.position.set(px, py, pz);
+            m.userData = shellUserData;
+            openRackGroup.add(m);
+            openRackRaycastObjects.push(m);
+            return m;
+        };
+
+        // Stationary outer walls keep identical AABB to closed rack body so projectedBounds never shifts
+        addShellPart(new THREE.BoxGeometry(wallT, h, d), cx - w / 2 + wallT / 2, cy, cz);
+        addShellPart(new THREE.BoxGeometry(wallT, h, d), cx + w / 2 - wallT / 2, cy, cz);
+        addShellPart(new THREE.BoxGeometry(w, topT, d), cx, maxY - topT / 2, cz);
+        addShellPart(new THREE.BoxGeometry(w, botT, d), cx, minY + botT / 2, cz);
+        // Dark interior mounting backplane at center Z blocks empty-slot clicks from piercing through rack
+        addShellPart(new THREE.BoxGeometry(innerW, innerH, 0.022), cx, cy, cz, cavityMat);
+
+        // Outer frame wireframe
+        const frameEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(Math.max(0.05, w - 0.004), h, d));
+        const frameLine = new THREE.LineSegments(
+            frameEdges,
+            new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 })
+        );
+        frameLine.position.set(cx, cy, cz);
+        frameLine.userData = { kind: 'decor', excludeFromBounds: true };
+        openRackGroup.add(frameLine);
+
+        const liveEntry = currentTelemetry && currentTelemetry.byUid
+            ? currentTelemetry.byUid[uid] || null
+            : null;
+        const totalU = Math.max(
+            4,
+            Number((liveEntry && liveEntry.totalU) || item.uCapacity || 42)
+        );
+        const uBayBottomY = minY + botT + 0.032;
+        const uBayTopY = maxY - topT - 0.058;
+        const uBayH = Math.max(0.35, uBayTopY - uBayBottomY);
+        const uBayCenterY = (uBayBottomY + uBayTopY) * 0.5;
+
+        // 4 vertical 19-inch EIA mounting U-rails + U-number scale strips
+        const railXOff = Math.max(0.03, w / 2 - wallT - 0.016);
+        const railZOff = Math.max(0.04, d / 2 - 0.046);
+        const railGeo = new THREE.BoxGeometry(0.022, uBayH, 0.022);
+        [-1, 1].forEach((xSign) => {
+            [-1, 1].forEach((zSign) => {
+                const railMesh = new THREE.Mesh(railGeo, railMat);
+                railMesh.position.set(cx + xSign * railXOff, uBayCenterY, cz + zSign * railZOff);
+                railMesh.userData = { kind: 'decor', excludeFromBounds: true };
+                openRackGroup.add(railMesh);
+            });
+        });
+
+        const uScaleTex = acquireDynamicTexture(`u-rail:${totalU}`, () => createURailScaleTexture(THREE, totalU));
+        if (uScaleTex) {
+            const scaleMat = new THREE.MeshBasicMaterial({ map: uScaleTex, side: THREE.FrontSide });
+            const scaleFront = new THREE.Mesh(new THREE.PlaneGeometry(0.032, uBayH), scaleMat);
+            scaleFront.position.set(cx - railXOff + 0.004, uBayCenterY, cz + railZOff + 0.013);
+            scaleFront.userData = { kind: 'decor', excludeFromBounds: true };
+            openRackGroup.add(scaleFront);
+
+            const scaleRear = new THREE.Mesh(new THREE.PlaneGeometry(0.032, uBayH), scaleMat);
+            scaleRear.rotation.y = Math.PI;
+            scaleRear.position.set(cx + railXOff - 0.004, uBayCenterY, cz - railZOff - 0.013);
+            scaleRear.userData = { kind: 'decor', excludeFromBounds: true };
+            openRackGroup.add(scaleRear);
+        }
+
+        // Interior ambient LED strips tinted with VIBuilder v2 capacity color
+        const ledColorHex = (liveEntry && liveEntry.rateColor) || '#38bdf8';
+        const ledMat = new THREE.MeshBasicMaterial({
+            color: new THREE.Color(ledColorHex),
+            transparent: true,
+            opacity: 0.9,
+        });
+        const ledGeo = new THREE.BoxGeometry(0.008, uBayH, 0.010);
+        [-1, 1].forEach((xSign) => {
+            [-1, 1].forEach((zSign) => {
+                const ledStrip = new THREE.Mesh(ledGeo, ledMat);
+                ledStrip.position.set(
+                    cx + xSign * (w / 2 - wallT - 0.005),
+                    uBayCenterY,
+                    cz + zSign * (d / 2 - 0.022)
+                );
+                ledStrip.userData = { kind: 'decor', excludeFromBounds: true };
+                openRackGroup.add(ledStrip);
+            });
+        });
+
+        // 3D Installed Rack-Mounted Equipment Chassis at exact 1U..totalU positions
+        const installedAssets = liveEntry && liveEntry.kind === 'asset' && Array.isArray(liveEntry.assets)
+            ? liveEntry.assets
+            : [];
+        if (installedAssets.length > 0) {
+            const unitH = uBayH / totalU;
+            const chassisW = Math.max(0.08, innerW - 0.044);
+            const chassisD = Math.max(0.14, d - 0.088);
+            const chassisSideMat = makeMat({
+                color: 0x243247,
+                roughness: 0.44,
+                metalness: 0.45,
+            });
+            const chassisTopMat = makeMat({
+                color: 0x334155,
+                roughness: 0.38,
+                metalness: 0.5,
+            });
+
+            installedAssets.forEach((asset) => {
+                if (!asset || !asset.id) return;
+                const assetIdStr = String(asset.id);
+                const isAssetSel = selectedAssetId !== null && String(selectedAssetId) === assetIdStr;
+                const uStart = clampNumber(Number(asset.uStart) || 1, 1, totalU);
+                const uEnd = clampNumber(Number(asset.uEnd) || uStart, uStart, totalU);
+                const uSpan = Math.max(1, uEnd - uStart + 1);
+                const chassisH = Math.max(0.024, uSpan * unitH - 0.005);
+                const chassisY = uBayBottomY + (uStart - 1 + uSpan * 0.5) * unitH;
+
+                const faceCacheKey = `rack-asset:${assetIdStr}:${asset.uRange}:${asset.name}:${asset.model || ''}:${isAssetSel ? 1 : 0}`;
+                const faceTex = acquireDynamicTexture(
+                    faceCacheKey,
+                    () => createRackAssetFaceplateTexture(THREE, asset, isAssetSel)
+                );
+                const faceMat = makeMat({
+                    color: 0xffffff,
+                    map: faceTex,
+                    roughness: 0.35,
+                    metalness: 0.25,
+                });
+
+                const assetGroup = new THREE.Group();
+                assetGroup.position.set(cx, chassisY, cz);
+
+                const chassisGeo = new THREE.BoxGeometry(chassisW, chassisH, chassisD);
+                const chassisMesh = new THREE.Mesh(
+                    chassisGeo,
+                    [chassisSideMat, chassisSideMat, chassisTopMat, chassisSideMat, faceMat, faceMat]
+                );
+                chassisMesh.userData = {
+                    kind: 'device',
+                    subKind: 'rackAsset',
+                    uid: item.uid,
+                    assetId: assetIdStr,
+                    assetName: asset.name,
+                    uRange: asset.uRange,
+                    rowKey: item.rowKey,
+                    type: 'it',
+                    excludeFromBounds: true,
+                };
+                assetGroup.add(chassisMesh);
+                openRackRaycastObjects.push(chassisMesh);
+
+                const outlineGeo = new THREE.EdgesGeometry(
+                    new THREE.BoxGeometry(chassisW + 0.008, chassisH + 0.006, chassisD + 0.008)
+                );
+                const outlineMat = new THREE.LineBasicMaterial({
+                    color: isAssetSel ? 0xf59e0b : 0x38bdf8,
+                    transparent: true,
+                    opacity: isAssetSel ? 0.98 : 0.36,
+                });
+                const outlineSegs = new THREE.LineSegments(outlineGeo, outlineMat);
+                outlineSegs.userData = { kind: 'decor', excludeFromBounds: true };
+                assetGroup.add(outlineSegs);
+
+                openRackGroup.add(assetGroup);
+                openRackAssetEntries.push({
+                    assetId: assetIdStr,
+                    group: assetGroup,
+                    baseZ: cz,
+                    isSelected: isAssetSel,
+                });
+            });
+        }
+
+        // Hinged Perforated Front (+Z) & Rear (-Z) Doors with Cabinet Nameplate
+        const doorW = Math.max(0.06, w - 0.014);
+        const doorH = Math.max(0.15, h - 0.016);
+        const doorThick = 0.018;
+        const swingDoorSideMat = makeMat({
+            color: 0x1e293b,
+            roughness: 0.45,
+            metalness: 0.35,
+        });
+        const swingDoorFaceMat = makeMat({
+            color: 0xffffff,
+            map: (sharedTextures && sharedTextures.itSwingDoor) || (sharedTextures && sharedTextures.itDoor),
+            transparent: true,
+            opacity: 0.95,
+            roughness: 0.4,
+            metalness: 0.25,
+        });
+        const doorMaterials = [
+            swingDoorSideMat,
+            swingDoorSideMat,
+            swingDoorSideMat,
+            swingDoorSideMat,
+            swingDoorFaceMat,
+            swingDoorFaceMat,
+        ];
+        const doorUserData = {
+            kind: 'device',
+            uid: item.uid,
+            code: item.code,
+            rowKey: item.rowKey,
+            type: 'it',
+            part: 'swingDoor',
+            excludeFromBounds: true,
+        };
+
+        const labelTex = item.code
+            ? acquireDynamicTexture(`label:${item.type}:${item.code}`, () => createNameplateTexture(THREE, item.code, item.type))
+            : null;
+        const labelW = Math.min(w * 0.84, 0.36);
+        const labelH = labelW * 0.29;
+
+        // +Z door hinged on left (-X) edge, swinging outward (+Z) via rotation.y = -angle
+        const frontPivot = new THREE.Group();
+        frontPivot.position.set(cx - w / 2 + 0.008, cy, cz + d / 2 + 0.008);
+        const frontDoorLeaf = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, doorThick), doorMaterials);
+        frontDoorLeaf.position.set(doorW / 2, 0, 0);
+        frontDoorLeaf.userData = doorUserData;
+        frontPivot.add(frontDoorLeaf);
+        openRackRaycastObjects.push(frontDoorLeaf);
+
+        if (labelTex && currentLayout.visibility.labels) {
+            const fpLabel = new THREE.Mesh(
+                new THREE.PlaneGeometry(labelW, labelH),
+                new THREE.MeshBasicMaterial({ map: labelTex, side: THREE.DoubleSide })
+            );
+            fpLabel.position.set(doorW / 2, h / 2 - 0.09, doorThick / 2 + 0.004);
+            fpLabel.userData = doorUserData;
+            frontPivot.add(fpLabel);
+            openRackRaycastObjects.push(fpLabel);
+        }
+        openRackGroup.add(frontPivot);
+
+        // -Z door hinged on its left (+X) edge, swinging outward (-Z) via rotation.y = -angle
+        const rearPivot = new THREE.Group();
+        rearPivot.position.set(cx + w / 2 - 0.008, cy, cz - d / 2 - 0.008);
+        const rearDoorLeaf = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, doorThick), doorMaterials);
+        rearDoorLeaf.rotation.y = Math.PI;
+        rearDoorLeaf.position.set(-doorW / 2, 0, 0);
+        rearDoorLeaf.userData = doorUserData;
+        rearPivot.add(rearDoorLeaf);
+        openRackRaycastObjects.push(rearDoorLeaf);
+
+        if (labelTex && currentLayout.visibility.labels) {
+            const rpLabel = new THREE.Mesh(
+                new THREE.PlaneGeometry(labelW, labelH),
+                new THREE.MeshBasicMaterial({ map: labelTex, side: THREE.DoubleSide })
+            );
+            rpLabel.rotation.y = Math.PI;
+            rpLabel.position.set(-doorW / 2, h / 2 - 0.09, -doorThick / 2 - 0.004);
+            rpLabel.userData = doorUserData;
+            rearPivot.add(rpLabel);
+            openRackRaycastObjects.push(rpLabel);
+        }
+        openRackGroup.add(rearPivot);
+
+        openRackDoorPivots = {
+            front: frontPivot,
+            rear: rearPivot,
+        };
+
+        applyDoorProgressToOpenRack();
+        applyAssetPullToOpenRack();
+    };
+
+    const startInspectionCameraTween = (targetRackItem) => {
+        if (!enableRackInspection || viewMode !== 'orbit' || !currentLayout) return;
+        const now = getNowMs();
+        if (targetRackItem) {
+            if (!savedPreRackCamera) {
+                savedPreRackCamera = {
+                    azimuthDeg,
+                    elevationDeg,
+                    zoom,
+                };
+            }
+            const isRowB = currentLayout.rowMode === 'double' && targetRackItem.rowKey === 'B';
+            const targetAz = isRowB ? 200 : 20;
+            const targetEl = 15;
+            const targetZoom = 2.42;
+            const azRad = targetAz * DEG_TO_RAD;
+            const rightShiftM = viewportW >= 560 ? 0.46 : 0;
+            const bounds = currentLayout.boundsMm;
+            const targetOffset = {
+                x: (targetRackItem.centerMm.x - bounds.center.x) * MM_TO_M + Math.cos(azRad) * rightShiftM,
+                y: (targetRackItem.centerMm.y - bounds.center.y) * MM_TO_M,
+                z: (targetRackItem.centerMm.z - bounds.center.z) * MM_TO_M - Math.sin(azRad) * rightShiftM,
+            };
+            camTween = {
+                fromAz: azimuthDeg,
+                deltaAz: shortestAngleDeltaDeg(azimuthDeg, targetAz),
+                fromEl: elevationDeg,
+                toEl: targetEl,
+                fromZoom: zoom,
+                toZoom: targetZoom,
+                fromOffset: { ...focusOffsetM },
+                toOffset: targetOffset,
+                startMs: now,
+                durationMs: 460,
+            };
+        } else if (savedPreRackCamera) {
+            const restore = savedPreRackCamera;
+            savedPreRackCamera = null;
+            camTween = {
+                fromAz: azimuthDeg,
+                deltaAz: shortestAngleDeltaDeg(azimuthDeg, restore.azimuthDeg),
+                fromEl: elevationDeg,
+                toEl: restore.elevationDeg,
+                fromZoom: zoom,
+                toZoom: restore.zoom,
+                fromOffset: { ...focusOffsetM },
+                toOffset: { x: 0, y: 0, z: 0 },
+                startMs: now,
+                durationMs: 400,
+            };
+        }
+    };
+
+    const syncOpenRackSelection = ({ animate = true, adjustCamera = true } = {}) => {
+        if (!THREE || !openRackGroup || !currentLayout) return;
+        const targetItem = selectedUid && currentLayout.allByUid[selectedUid] && currentLayout.allByUid[selectedUid].visible
+            ? currentLayout.allByUid[selectedUid]
+            : null;
+        const desiredRackUid = targetItem && targetItem.type === 'it' ? targetItem.uid : null;
+        const now = getNowMs();
+
+        if (desiredRackUid) {
+            if (openRackUid !== desiredRackUid) {
+                if (openRackUid) {
+                    setClosedRackVisualsVisible(openRackUid, true);
+                }
+                openRackUid = desiredRackUid;
+                selectedAssetId = null;
+                assetPullProgressById.clear();
+                pullAnim = null;
+                doorOpenProgress = animate ? 0 : 1;
+                rebuildOpenRackGeometry(openRackUid);
+                doorAnim = animate
+                    ? { from: 0, to: 1, startMs: now, durationMs: 440 }
+                    : null;
+            } else if (doorAnim && doorAnim.to === 0) {
+                doorAnim = {
+                    from: doorOpenProgress,
+                    to: 1,
+                    startMs: now,
+                    durationMs: 360,
+                };
+            }
+            if (adjustCamera) {
+                startInspectionCameraTween(targetItem);
+            }
+        } else {
+            selectedAssetId = null;
+            assetPullProgressById.clear();
+            pullAnim = null;
+            if (openRackUid) {
+                if (animate && doorOpenProgress > 0.02) {
+                    doorAnim = {
+                        from: doorOpenProgress,
+                        to: 0,
+                        startMs: now,
+                        durationMs: 340,
+                    };
+                } else {
+                    clearOpenRackVisuals();
+                }
+            }
+            if (adjustCamera) {
+                startInspectionCameraTween(null);
+            }
+        }
+    };
+
     const updateCameras = () => {
         if (!THREE || !perspCamera || !orthoCamera || !currentLayout) return;
         const aspect = Math.max(0.05, viewportW / Math.max(1, viewportH));
@@ -1047,16 +3006,23 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
             const azRad = azimuthDeg * DEG_TO_RAD;
             const elRad = clampNumber(elevationDeg, ELEVATION_MIN_DEG, ELEVATION_MAX_DEG) * DEG_TO_RAD;
 
-            const camX = cx + dist * Math.cos(elRad) * Math.sin(azRad);
-            const camY = cy + dist * Math.sin(elRad);
-            const camZ = cz + dist * Math.cos(elRad) * Math.cos(azRad);
+            const offX = viewMode === 'orbit' ? focusOffsetM.x : 0;
+            const offY = viewMode === 'orbit' ? focusOffsetM.y : 0;
+            const offZ = viewMode === 'orbit' ? focusOffsetM.z : 0;
+            const targetX = cx + offX;
+            const targetY = cy + offY;
+            const targetZ = cz + offZ;
+
+            const camX = targetX + dist * Math.cos(elRad) * Math.sin(azRad);
+            const camY = targetY + dist * Math.sin(elRad);
+            const camZ = targetZ + dist * Math.cos(elRad) * Math.cos(azRad);
 
             perspCamera.aspect = aspect;
             perspCamera.near = 0.08;
             perspCamera.far = Math.max(60, dist * 5);
             perspCamera.position.set(camX, camY, camZ);
             perspCamera.up.set(0, 1, 0);
-            perspCamera.lookAt(cx, cy * 0.94, cz);
+            perspCamera.lookAt(targetX, cy * 0.94 + offY, targetZ);
             perspCamera.updateProjectionMatrix();
             perspCamera.updateMatrixWorld(true);
             activeCamera = perspCamera;
@@ -1081,11 +3047,22 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
             return;
         }
         activeCamera.updateMatrixWorld(true);
-        const anchorWorld = new THREE.Vector3(
-            target.centerMm.x * MM_TO_M,
-            viewMode === 'top' ? (target.boxMm.maxY * MM_TO_M + 0.02) : (target.boxMm.maxY * MM_TO_M * 0.92),
-            target.centerMm.z * MM_TO_M
-        );
+        const matchedAssetEntry = (
+            selectedAssetId !== null
+            && openRackUid === selectedUid
+            && openRackAssetEntries.find((e) => e.assetId === String(selectedAssetId))
+        ) || null;
+        const anchorWorld = matchedAssetEntry && viewMode !== 'top'
+            ? new THREE.Vector3(
+                target.centerMm.x * MM_TO_M,
+                matchedAssetEntry.group.position.y,
+                matchedAssetEntry.group.position.z
+            )
+            : new THREE.Vector3(
+                target.centerMm.x * MM_TO_M,
+                viewMode === 'top' ? (target.boxMm.maxY * MM_TO_M + 0.02) : (target.boxMm.maxY * MM_TO_M * 0.92),
+                target.centerMm.z * MM_TO_M
+            );
         anchorWorld.project(activeCamera);
         const sx = (anchorWorld.x * 0.5 + 0.5) * viewportW;
         const sy = (-anchorWorld.y * 0.5 + 0.5) * viewportH;
@@ -1094,11 +3071,12 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
             && anchorWorld.z >= -1 && anchorWorld.z <= 1;
         const inPixels = sx >= 0 && sx <= viewportW && sy >= 0 && sy <= viewportH;
         const visible = inNdc && inPixels;
-        const key = `${selectedUid}:${visible}:${Math.round(sx)}:${Math.round(sy)}`;
+        const key = `${selectedUid}:${selectedAssetId || ''}:${visible}:${Math.round(sx)}:${Math.round(sy)}`;
         if (key !== lastAnchorKey) {
             lastAnchorKey = key;
             onAnchorChange({
                 uid: selectedUid,
+                assetId: selectedAssetId,
                 visible,
                 x: sx,
                 y: sy,
@@ -1125,13 +3103,33 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
         rowVisualBuckets.B = [];
         endVisualBuckets.front = [];
         endVisualBuckets.rear = [];
+        screenMeshesBySlot.clear();
+        deviceClosedVisualsByUid.clear();
         raycastObjects = [];
+        openRackRaycastObjects = [];
+        openRackDoorPivots = null;
+        openRackAssetEntries = [];
+        alarmBeaconEntries = [];
+        lightStripEntries = [];
+        lightStripGeometrySig = '';
+        thermalAirflowParticles = [];
+        thermalLastSig = '';
+        if (thermalHeatmapTexture) {
+            if (typeof thermalHeatmapTexture.dispose === 'function') {
+                thermalHeatmapTexture.dispose();
+            }
+            thermalHeatmapTexture = null;
+        }
 
         modelRoot = new THREE.Group();
         roofGroup = new THREE.Group();
         traysGroup = new THREE.Group();
         labelsGroup = new THREE.Group();
         selectionGroup = new THREE.Group();
+        telemetryOverlayGroup = new THREE.Group();
+        lightStripGroup = new THREE.Group();
+        thermalGroup = new THREE.Group();
+        openRackGroup = new THREE.Group();
 
         applyBackgroundMode();
 
@@ -1279,6 +3277,9 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 isLine: true,
             });
 
+            let frontPlateRef = null;
+            let backPlateRef = null;
+
             // Nameplate labels on outer face, inner aisle face, and top roof (for crisp Top View)
             if (item.code) {
                 const labelCacheKey = `label:${item.type}:${item.code}`;
@@ -1306,7 +3307,13 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                     frontPlate.userData = plateUserData;
                     labelsGroup.add(frontPlate);
                     raycastObjects.push(frontPlate);
-                    rowVisualBuckets[item.rowKey].push({ mesh: frontPlate, isLabel: true });
+                    rowVisualBuckets[item.rowKey].push({
+                        mesh: frontPlate,
+                        isLabel: true,
+                        uid: item.uid,
+                        hideWhenRackOpen: true,
+                    });
+                    frontPlateRef = frontPlate;
 
                     // -Z face nameplate
                     const backPlate = new THREE.Mesh(new THREE.PlaneGeometry(labelW, labelH), labelMat);
@@ -1315,7 +3322,13 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                     backPlate.userData = plateUserData;
                     labelsGroup.add(backPlate);
                     raycastObjects.push(backPlate);
-                    rowVisualBuckets[item.rowKey].push({ mesh: backPlate, isLabel: true });
+                    rowVisualBuckets[item.rowKey].push({
+                        mesh: backPlate,
+                        isLabel: true,
+                        uid: item.uid,
+                        hideWhenRackOpen: true,
+                    });
+                    backPlateRef = backPlate;
 
                     // Top roof nameplate oriented left-to-right (+X right, -Z up) for Top View!
                     const topLabelW = Math.min(w * 0.88, 0.46);
@@ -1328,6 +3341,15 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                     raycastObjects.push(topPlate);
                     rowVisualBuckets[item.rowKey].push({ mesh: topPlate, isLabel: true });
                 }
+            }
+
+            if (item.type === 'it') {
+                deviceClosedVisualsByUid.set(item.uid, {
+                    bodyMesh: mesh,
+                    edgeLines,
+                    frontPlate: frontPlateRef,
+                    backPlate: backPlateRef,
+                });
             }
         });
 
@@ -1534,6 +3556,12 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                         screenZ
                     );
                     registerEndOpaqueMesh(endKey, faceMesh, `screenFace:${slotKey}`);
+                    screenMeshesBySlot.set(`${endKey}.${slotKey}`, {
+                        mesh: faceMesh,
+                        kind: sc.kind,
+                        text: sc.text,
+                        isHeader: slotKey === 'header',
+                    });
                 }
             });
         };
@@ -1655,6 +3683,10 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
         modelRoot.add(traysGroup);
         modelRoot.add(labelsGroup);
         modelRoot.add(selectionGroup);
+        modelRoot.add(telemetryOverlayGroup);
+        modelRoot.add(lightStripGroup);
+        modelRoot.add(thermalGroup);
+        modelRoot.add(openRackGroup);
         scene.add(modelRoot);
 
         // Resolve any pre-selected device queued before async Three.js initialization (P2-06).
@@ -1671,7 +3703,12 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
             idleReady = false;
         }
 
+        openRackUid = null;
+        syncOpenRackSelection({ animate: false, adjustCamera: false });
         updateCameras();
+        applyTelemetryOverlays();
+        syncLightStripVisuals();
+        syncThermalVisuals();
         applyInsideCutawayAndSelection();
         scene.updateMatrixWorld(true);
         publishSelectedAnchor();
@@ -1684,7 +3721,102 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
         if (disposed || !renderer || !scene || !activeCamera) return;
         if (!frameActive) return;
 
-        const rotating = computeAutoRotatingNow();
+        const now = getNowMs();
+        let hasActiveTweens = false;
+
+        if (doorAnim) {
+            const raw = clampNumber((now - doorAnim.startMs) / Math.max(1, doorAnim.durationMs), 0, 1);
+            doorOpenProgress = doorAnim.from + (doorAnim.to - doorAnim.from) * raw;
+            applyDoorProgressToOpenRack();
+            needsRender = true;
+            if (raw >= 1) {
+                const targetVal = doorAnim.to;
+                doorAnim = null;
+                if (targetVal <= 0.001) {
+                    clearOpenRackVisuals();
+                    applyInsideCutawayAndSelection();
+                }
+            } else {
+                hasActiveTweens = true;
+            }
+        }
+
+        if (pullAnim) {
+            const raw = clampNumber((now - pullAnim.startMs) / Math.max(1, pullAnim.durationMs), 0, 1);
+            pullAnim.entries.forEach((pe) => {
+                const cur = pe.from + (pe.to - pe.from) * raw;
+                if (cur <= 0.001 && pe.to === 0) {
+                    assetPullProgressById.delete(pe.assetId);
+                } else {
+                    assetPullProgressById.set(pe.assetId, cur);
+                }
+            });
+            applyAssetPullToOpenRack();
+            needsRender = true;
+            if (raw >= 1) {
+                pullAnim = null;
+            } else {
+                hasActiveTweens = true;
+            }
+        }
+
+        if (camTween) {
+            const raw = clampNumber((now - camTween.startMs) / Math.max(1, camTween.durationMs), 0, 1);
+            const eased = easeOutCubic(raw);
+            azimuthDeg = normalizeAzimuthDeg(camTween.fromAz + camTween.deltaAz * eased);
+            elevationDeg = clampNumber(
+                camTween.fromEl + (camTween.toEl - camTween.fromEl) * eased,
+                ELEVATION_MIN_DEG,
+                ELEVATION_MAX_DEG
+            );
+            zoom = clampNumber(
+                camTween.fromZoom + (camTween.toZoom - camTween.fromZoom) * eased,
+                ZOOM_MIN,
+                ZOOM_MAX
+            );
+            focusOffsetM = {
+                x: camTween.fromOffset.x + (camTween.toOffset.x - camTween.fromOffset.x) * eased,
+                y: camTween.fromOffset.y + (camTween.toOffset.y - camTween.fromOffset.y) * eased,
+                z: camTween.fromOffset.z + (camTween.toOffset.z - camTween.fromOffset.z) * eased,
+            };
+            updateCameras();
+            applyAssetPullToOpenRack();
+            needsRender = true;
+            if (raw >= 1) {
+                camTween = null;
+                emitState();
+            } else {
+                hasActiveTweens = true;
+            }
+        }
+
+        if (!editorMode && alarmBeaconEntries.length > 0) {
+            applyAlarmBeaconPulses(now);
+            needsRender = true;
+            hasActiveTweens = true;
+        }
+
+        if (thermalVisualState.active && thermalAirflowParticles.length > 0) {
+            applyThermalAirflowStep(now);
+            needsRender = true;
+            hasActiveTweens = true;
+        }
+
+        const pulsingLightStrip = Boolean(
+            lightStripVisualState.active
+            && lightStripVisualState.pulseHz > 0
+            && lightStripEntries.length > 0
+        );
+        if (pulsingLightStrip) {
+            const nowSec = now / 1000;
+            const rawSin = 0.5 + 0.5 * Math.sin(nowSec * lightStripVisualState.pulseHz * Math.PI * 2);
+            const shaped = lightStripVisualState.level >= 4 ? Math.pow(rawSin, 0.72) : rawSin;
+            applyLightStripWave(shaped);
+            needsRender = true;
+            hasActiveTweens = true;
+        }
+
+        const rotating = !camTween && computeAutoRotatingNow();
         if (rotating) {
             if (lastFrameTimeMs > 0) {
                 const dtSec = Math.min(0.1, Math.max(0, (timestampMs - lastFrameTimeMs) / 1000));
@@ -1702,11 +3834,12 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
 
         if (needsRender) {
             needsRender = false;
+            scene.updateMatrixWorld(true);
             renderer.render(scene, activeCamera);
             publishSelectedAnchor();
         }
 
-        if (rotating || needsRender) {
+        if (rotating || hasActiveTweens || needsRender) {
             requestLoop();
         }
     };
@@ -1837,13 +3970,7 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
         activeCamera = perspCamera;
 
         if (currentConfig) {
-            lastStructureSig = JSON.stringify({
-                name: currentConfig.name,
-                rowMode: currentConfig.rowMode,
-                aisleWidthMm: currentConfig.aisleWidthMm,
-                rows: currentConfig.rows,
-                ends: currentConfig.ends,
-            });
+            lastStructureSig = computeStructureGeometrySig(currentConfig);
             lastAppearanceSig = JSON.stringify(currentConfig.appearance || {});
             buildSceneFromConfig();
         }
@@ -1900,13 +4027,7 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 scheduleIdleResume();
             }
 
-            const nextStructureSig = JSON.stringify({
-                name: nextConfig.name,
-                rowMode: nextConfig.rowMode,
-                aisleWidthMm: nextConfig.aisleWidthMm,
-                rows: nextConfig.rows,
-                ends: nextConfig.ends,
-            });
+            const nextStructureSig = computeStructureGeometrySig(nextConfig);
             const nextAppearanceSig = JSON.stringify(nextConfig.appearance || {});
 
             if (THREE && scene) {
@@ -1917,6 +4038,8 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 } else if (nextAppearanceSig !== lastAppearanceSig) {
                     lastAppearanceSig = nextAppearanceSig;
                     applyBackgroundMode();
+                    syncLightStripVisuals();
+                    syncThermalVisuals();
                     updateCameras();
                     applyInsideCutawayAndSelection();
                     scene.updateMatrixWorld(true);
@@ -1924,6 +4047,8 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                     needsRender = true;
                     requestLoop();
                 } else {
+                    syncLightStripVisuals();
+                    syncThermalVisuals();
                     updateCameras();
                     scene.updateMatrixWorld(true);
                     publishSelectedAnchor();
@@ -1931,6 +4056,65 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                     requestLoop();
                 }
                 emitState();
+            }
+        },
+
+        setThermalOverlay(override) {
+            if (disposed) return;
+            thermalOverlayOverride = override && typeof override === 'object'
+                ? {
+                    enabled: typeof override.enabled === 'boolean' ? override.enabled : undefined,
+                    showHeatmap: typeof override.showHeatmap === 'boolean' ? override.showHeatmap : undefined,
+                    showAirflow: typeof override.showAirflow === 'boolean' ? override.showAirflow : undefined,
+                }
+                : null;
+            if (THREE && scene && modelRoot) {
+                syncThermalVisuals();
+                scene.updateMatrixWorld(true);
+                needsRender = true;
+                requestLoop();
+            }
+        },
+
+        setTelemetry(nextSnapshot) {
+            if (disposed) return;
+            const safeSnap = nextSnapshot && typeof nextSnapshot === 'object' ? nextSnapshot : null;
+            const rackAssetsSig = safeSnap && safeSnap.byUid
+                ? Object.keys(safeSnap.byUid)
+                    .filter((k) => safeSnap.byUid[k] && safeSnap.byUid[k].kind === 'asset')
+                    .sort()
+                    .map((k) => [
+                        k,
+                        safeSnap.byUid[k].totalU || 0,
+                        (safeSnap.byUid[k].assets || []).map((a) => `${a.id}:${a.uRange}:${a.name}:${a.model || ''}`),
+                    ])
+                : [];
+            const nextSig = safeSnap
+                ? JSON.stringify({
+                    alarmUids: safeSnap.alarmUids || [],
+                    alarmByUid: safeSnap.alarmByUid || null,
+                    rackColorByUid: safeSnap.rackColorByUid || {},
+                    lightStrip: safeSnap.lightStrip || null,
+                    thermal: safeSnap.thermal || null,
+                    screens: safeSnap.screens || null,
+                    rackAssetsSig,
+                })
+                : '';
+            if (nextSig === lastTelemetrySig) return;
+            lastTelemetrySig = nextSig;
+            currentTelemetry = safeSnap;
+            if (THREE && scene && modelRoot) {
+                applyTelemetryOverlays();
+                syncLightStripVisuals();
+                syncThermalVisuals();
+                if (openRackUid) {
+                    rebuildOpenRackGeometry(openRackUid);
+                }
+                applyInsideCutawayAndSelection();
+                scene.updateMatrixWorld(true);
+                publishSelectedAnchor();
+                needsRender = true;
+                requestLoop();
             }
         },
 
@@ -1976,6 +4160,7 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
         onInteractionStart() {
             if (disposed) return;
             isPointerInteracting = true;
+            camTween = null;
             idleReady = false;
             clearResumeTimer();
             emitState();
@@ -1991,9 +4176,11 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
 
         applyOrbitDelta(dx, dy) {
             if (disposed || viewMode === 'top') return;
+            camTween = null;
             azimuthDeg = normalizeAzimuthDeg(azimuthDeg - dx * 0.42);
             elevationDeg = clampNumber(elevationDeg + dy * 0.32, ELEVATION_MIN_DEG, ELEVATION_MAX_DEG);
             updateCameras();
+            applyAssetPullToOpenRack();
             if (viewMode === 'inside') {
                 applyInsideCutawayAndSelection();
             }
@@ -2006,8 +4193,10 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
 
         applyZoomFactor(factor) {
             if (disposed || !Number.isFinite(factor) || factor <= 0) return;
+            camTween = null;
             zoom = clampNumber(zoom * factor, ZOOM_MIN, ZOOM_MAX);
             updateCameras();
+            applyAssetPullToOpenRack();
             if (viewMode === 'inside') {
                 applyInsideCutawayAndSelection();
             }
@@ -2066,12 +4255,53 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
             } else {
                 scheduleIdleResume();
             }
+            syncOpenRackSelection({ animate: true, adjustCamera: true });
+            updateCameras();
             applyInsideCutawayAndSelection();
             scene.updateMatrixWorld(true);
             publishSelectedAnchor();
             needsRender = true;
             requestLoop();
             emitState();
+        },
+
+        setSelectedAssetId(assetId) {
+            if (disposed) return;
+            const nextId = assetId !== undefined && assetId !== null && String(assetId).trim() !== ''
+                ? String(assetId).trim()
+                : null;
+            if (selectedAssetId === nextId) return;
+
+            const entries = [];
+            const affectedIds = new Set(Array.from(assetPullProgressById.keys()));
+            if (selectedAssetId) affectedIds.add(selectedAssetId);
+            if (nextId) affectedIds.add(nextId);
+
+            affectedIds.forEach((idStr) => {
+                const fromVal = assetPullProgressById.get(idStr) || 0;
+                const toVal = idStr === nextId ? 1 : 0;
+                if (Math.abs(fromVal - toVal) > 0.001) {
+                    entries.push({ assetId: idStr, from: fromVal, to: toVal });
+                }
+            });
+
+            selectedAssetId = nextId;
+            if (THREE && scene && modelRoot && openRackUid) {
+                rebuildOpenRackGeometry(openRackUid);
+                if (entries.length > 0) {
+                    pullAnim = {
+                        startMs: getNowMs(),
+                        durationMs: 260,
+                        entries,
+                    };
+                } else {
+                    pullAnim = null;
+                }
+                scene.updateMatrixWorld(true);
+                publishSelectedAnchor();
+                needsRender = true;
+                requestLoop();
+            }
         },
 
         setViewMode(nextMode) {
@@ -2081,6 +4311,12 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 targetMode = 'orbit';
             }
             if (targetMode === viewMode) return;
+
+            camTween = null;
+            if (targetMode !== 'orbit') {
+                savedPreRackCamera = null;
+                focusOffsetM = { x: 0, y: 0, z: 0 };
+            }
 
             if (targetMode === 'inside' && viewMode !== 'inside') {
                 savedPreInsideState = {
@@ -2112,6 +4348,7 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 idleReady = false;
             }
             updateCameras();
+            applyAssetPullToOpenRack();
             applyInsideCutawayAndSelection();
             if (scene) scene.updateMatrixWorld(true);
             publishSelectedAnchor();
@@ -2122,6 +4359,7 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
 
         exitInsideView() {
             if (disposed || viewMode !== 'inside') return;
+            camTween = null;
             if (savedPreInsideState) {
                 viewMode = savedPreInsideState.viewMode === 'top' ? 'top' : 'orbit';
                 azimuthDeg = savedPreInsideState.azimuthDeg;
@@ -2135,6 +4373,7 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 scheduleIdleResume();
             }
             updateCameras();
+            applyAssetPullToOpenRack();
             applyInsideCutawayAndSelection();
             if (scene) scene.updateMatrixWorld(true);
             publishSelectedAnchor();
@@ -2151,8 +4390,11 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
             pendingSelectedUid = undefined;
             clearResumeTimer();
             idleReady = false;
+            camTween = null;
 
             if (enterInside && currentLayout.rowMode === 'double') {
+                savedPreRackCamera = null;
+                focusOffsetM = { x: 0, y: 0, z: 0 };
                 if (viewMode !== 'inside') {
                     savedPreInsideState = {
                         viewMode,
@@ -2166,7 +4408,9 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 elevationDeg = 26;
                 zoom = 1.06;
             }
+            syncOpenRackSelection({ animate: true, adjustCamera: !enterInside });
             updateCameras();
+            applyAssetPullToOpenRack();
             applyInsideCutawayAndSelection();
             if (scene) scene.updateMatrixWorld(true);
             publishSelectedAnchor();
@@ -2190,7 +4434,10 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
 
             const occludingRow = determineOccludingRowKey();
             const occludingEnds = determineOccludingEndKeys();
-            const candidates = raycastObjects.filter((m) => {
+            const allTargets = openRackRaycastObjects.length > 0
+                ? raycastObjects.concat(openRackRaycastObjects)
+                : raycastObjects;
+            const candidates = allTargets.filter((m) => {
                 if (!isHierarchyVisible(m)) return false;
                 const ud = m.userData;
                 if (!ud) return true;
@@ -2201,14 +4448,112 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
 
             const hits = raycaster.intersectObjects(candidates, false);
             const firstObj = hits.length > 0 ? hits[0].object : null;
-            const hitUid = firstObj && firstObj.userData && firstObj.userData.kind === 'device'
-                ? firstObj.userData.uid
+            const firstUd = (firstObj && firstObj.userData) || null;
+
+            if (firstUd && firstUd.kind === 'device' && firstUd.subKind === 'rackAsset') {
+                const hitUid = firstUd.uid;
+                const hitAssetId = String(firstUd.assetId);
+                if (selectedUid !== hitUid) {
+                    this.setSelectedUid(hitUid);
+                    if (typeof onSelect === 'function') {
+                        onSelect(hitUid);
+                    }
+                }
+                this.setSelectedAssetId(hitAssetId);
+                if (typeof onSelectAsset === 'function') {
+                    onSelectAsset({ uid: hitUid, assetId: hitAssetId });
+                }
+                return hitUid;
+            }
+
+            const hitUid = firstUd && firstUd.kind === 'device'
+                ? firstUd.uid
                 : null;
+            const hadSelectedAsset = selectedAssetId !== null;
+            if (selectedUid === hitUid && hadSelectedAsset) {
+                this.setSelectedAssetId(null);
+                if (typeof onSelectAsset === 'function') {
+                    onSelectAsset({ uid: hitUid, assetId: null });
+                }
+                return hitUid;
+            }
+
             this.setSelectedUid(hitUid);
+            if (hadSelectedAsset && typeof onSelectAsset === 'function') {
+                onSelectAsset({ uid: hitUid, assetId: null });
+            }
             if (typeof onSelect === 'function') {
                 onSelect(hitUid);
             }
             return hitUid;
+        },
+
+        flushAnimations() {
+            if (disposed) return;
+            if (doorAnim) {
+                doorOpenProgress = doorAnim.to;
+                const finishedTo = doorAnim.to;
+                doorAnim = null;
+                if (finishedTo <= 0.001) {
+                    clearOpenRackVisuals();
+                } else {
+                    applyDoorProgressToOpenRack();
+                }
+            }
+            if (pullAnim) {
+                pullAnim.entries.forEach((pe) => {
+                    if (pe.to <= 0.001) {
+                        assetPullProgressById.delete(pe.assetId);
+                    } else {
+                        assetPullProgressById.set(pe.assetId, pe.to);
+                    }
+                });
+                pullAnim = null;
+                applyAssetPullToOpenRack();
+            }
+            if (camTween) {
+                azimuthDeg = normalizeAzimuthDeg(camTween.fromAz + camTween.deltaAz);
+                elevationDeg = clampNumber(camTween.toEl, ELEVATION_MIN_DEG, ELEVATION_MAX_DEG);
+                zoom = clampNumber(camTween.toZoom, ZOOM_MIN, ZOOM_MAX);
+                focusOffsetM = { ...camTween.toOffset };
+                camTween = null;
+                updateCameras();
+                applyAssetPullToOpenRack();
+            }
+            if (THREE && scene && activeCamera) {
+                applyInsideCutawayAndSelection();
+                scene.updateMatrixWorld(true);
+                if (renderer) {
+                    renderer.render(scene, activeCamera);
+                }
+                publishSelectedAnchor();
+                emitState();
+            }
+        },
+
+        stepPulseAtMs(timestampMs = 0) {
+            if (disposed || !THREE || !scene) return;
+            const ts = Number.isFinite(timestampMs) ? timestampMs : 0;
+            if (alarmBeaconEntries.length > 0) {
+                applyAlarmBeaconPulses(ts);
+            }
+            if (thermalVisualState.active && thermalAirflowParticles.length > 0) {
+                applyThermalAirflowStep(ts);
+            }
+            if (
+                lightStripVisualState.active
+                && lightStripVisualState.pulseHz > 0
+                && lightStripEntries.length > 0
+            ) {
+                const nowSec = ts / 1000;
+                const rawSin = 0.5 + 0.5 * Math.sin(nowSec * lightStripVisualState.pulseHz * Math.PI * 2);
+                const shaped = lightStripVisualState.level >= 4 ? Math.pow(rawSin, 0.72) : rawSin;
+                applyLightStripWave(shaped);
+            }
+            scene.updateMatrixWorld(true);
+            if (renderer && activeCamera) {
+                renderer.render(scene, activeCamera);
+            }
         },
 
         getCameraAngles() {
@@ -2286,16 +4631,60 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                     nameplateTexts[key] = tex && tex.__mm3dText;
                 }
             });
+            const screenTexts = {};
+            screenMeshesBySlot.forEach((info, slotId) => {
+                const mapTex = info && info.mesh && info.mesh.material && info.mesh.material.map;
+                screenTexts[slotId] = mapTex ? mapTex.__mm3dText : null;
+            });
+            const selAssetEntry = selectedAssetId
+                ? openRackAssetEntries.find((e) => e.assetId === String(selectedAssetId))
+                : null;
+            const pulledAssetOffsetZ = selAssetEntry
+                ? Math.round((selAssetEntry.group.position.z - selAssetEntry.baseZ) * 1000) / 1000
+                : 0;
+            const alarmBeaconByUid = {};
+            alarmBeaconEntries.forEach((entry) => {
+                alarmBeaconByUid[entry.uid] = {
+                    level: entry.level,
+                    colorHex: entry.colorHex,
+                    pulseHz: entry.pulseHz,
+                    wave: entry.lastWave,
+                    ringScales: entry.lastRingScales,
+                    ringOpacities: entry.lastRingOpacities,
+                };
+            });
             return {
                 ready: Boolean(renderer && scene),
                 viewMode,
                 selectedUid,
+                selectedAssetId,
+                openRackUid,
+                doorOpenProgress: Math.round(doorOpenProgress * 1000) / 1000,
+                openRackAssetCount: openRackAssetEntries.length,
+                pulledAssetOffsetZ,
                 viewportW,
                 viewportH,
                 structureBuildCount,
                 textureCreateCount,
                 cachedTextureCount: dynamicTextureCache.size,
                 selectionChildCount: selectionGroup ? selectionGroup.children.length : 0,
+                telemetryChildCount: telemetryOverlayGroup ? telemetryOverlayGroup.children.length : 0,
+                alarmOverlayCount,
+                alarmBeaconCount: alarmBeaconEntries.length,
+                alarmBeaconByUid,
+                rackIndicatorCount,
+                lightStripActive: lightStripVisualState.active,
+                lightStripIsAlarm: lightStripVisualState.isAlarm,
+                lightStripAlarmLevel: lightStripVisualState.level,
+                lightStripColorHex: lightStripVisualState.colorHex,
+                lightStripPulseHz: lightStripVisualState.pulseHz,
+                lightStripMeshCount: lightStripGroup ? lightStripGroup.children.length : 0,
+                thermalActive: thermalVisualState.active,
+                thermalShowHeatmap: thermalVisualState.showHeatmap,
+                thermalShowAirflow: thermalVisualState.showAirflow,
+                thermalMeshCount: thermalGroup ? thermalGroup.children.length : 0,
+                thermalParticleCount: thermalAirflowParticles.length,
+                thermalFirstParticleT: thermalAirflowParticles.length > 0 ? thermalAirflowParticles[0].lastT : 0,
                 traysVisible: traysGroup ? traysGroup.visible : false,
                 roofVisible: roofGroup ? roofGroup.visible : false,
                 occludingRow: determineOccludingRowKey(),
@@ -2306,12 +4695,20 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 },
                 projectedBounds,
                 nameplateTexts,
+                screenTexts,
             };
         },
 
         reset() {
             if (disposed) return;
             savedPreInsideState = null;
+            savedPreRackCamera = null;
+            camTween = null;
+            focusOffsetM = { x: 0, y: 0, z: 0 };
+            selectedAssetId = null;
+            assetPullProgressById.clear();
+            pullAnim = null;
+            clearOpenRackVisuals();
             viewMode = 'orbit';
             selectedUid = null;
             pendingSelectedUid = undefined;
@@ -2325,6 +4722,9 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
             applyInsideCutawayAndSelection();
             if (scene) scene.updateMatrixWorld(true);
             publishSelectedAnchor();
+            if (typeof onSelectAsset === 'function') {
+                onSelectAsset({ uid: null, assetId: null });
+            }
             if (typeof onSelect === 'function') {
                 onSelect(null);
             }
@@ -2338,6 +4738,18 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
             disposed = true;
             stopLoop();
             clearResumeTimer();
+            camTween = null;
+            doorAnim = null;
+            pullAnim = null;
+            assetPullProgressById.clear();
+            deviceClosedVisualsByUid.clear();
+            openRackRaycastObjects = [];
+            openRackAssetEntries = [];
+            openRackDoorPivots = null;
+            alarmBeaconEntries = [];
+            lightStripEntries = [];
+            lightStripGeometrySig = '';
+            clearThermalGroup();
             if (renderer && renderer.domElement) {
                 renderer.domElement.removeEventListener('webglcontextlost', handleContextLost, false);
                 if (renderer.domElement.parentNode) {
@@ -2364,6 +4776,7 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 }
             });
             dynamicTextureCache.clear();
+            screenMeshesBySlot.clear();
             if (renderer) {
                 if (typeof renderer.dispose === 'function') {
                     renderer.dispose();

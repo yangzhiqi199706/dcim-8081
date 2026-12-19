@@ -13,6 +13,7 @@ import {
     isUnknownHigherSchemaVersion,
 } from './model';
 import { computeMicroModuleLayout } from './layout';
+import { isValidOptionalSourceHost } from './telemetry';
 
 const isPositiveInteger = (value) => typeof value === 'number' && Number.isInteger(value) && value > 0;
 const isAnyInteger = (value) => typeof value === 'number' && Number.isInteger(value);
@@ -104,6 +105,8 @@ export const formatValidationIssueMessage = (issue) => {
             return formatTemplate('microModule3D.err_corruptedField', { field: p.field || issue.path || 'root' });
         case 'invalid-row-data':
             return formatTemplate('microModule3D.err_invalidRowData', { row: rowLabel(p.rowKey) });
+        case 'invalid-source-host':
+            return formatTemplate('microModule3D.err_invalidSourceHost', { target: p.target || issue.path });
         case 'row-length-mismatch':
             return formatTemplate('microModule3D.warn_rowLengthGap', {
                 shortRow: rowLabel(p.shortRow),
@@ -296,6 +299,15 @@ export const validateMicroModule3DConfig = (rawConfig) => {
                     code: rawCode,
                 });
             }
+
+            if (device.telemetryBinding && typeof device.telemetryBinding === 'object'
+                && !isValidOptionalSourceHost(device.telemetryBinding.sourceHost)) {
+                addIssue('invalid-source-host', 'error', `${basePath}.telemetryBinding.sourceHost`, {
+                    rowKey: rk,
+                    index: idx,
+                    target: rawCode || `${rk}#${idx + 1}`,
+                });
+            }
         });
     });
 
@@ -326,6 +338,16 @@ export const validateMicroModule3DConfig = (rawConfig) => {
                 }
                 if (slotRaw.kind === 'none') {
                     return;
+                }
+
+                if (slotRaw.telemetryBinding && typeof slotRaw.telemetryBinding === 'object'
+                    && slotRaw.telemetryBinding.mode === 'device'
+                    && !isValidOptionalSourceHost(slotRaw.telemetryBinding.sourceHost)) {
+                    addIssue('invalid-source-host', 'error', `${slotPath}.telemetryBinding.sourceHost`, {
+                        endKey,
+                        slotKey,
+                        target: `${endKey}.${slotKey}`,
+                    });
                 }
 
                 if (slotKey === 'header') {
@@ -395,6 +417,22 @@ export const validateMicroModule3DConfig = (rawConfig) => {
             || delay < 0
             || delay > 60000) {
             addIssue('invalid-view-param', 'error', 'view', {});
+        }
+    }
+
+    if (rawConfig.alarmLightStrip && typeof rawConfig.alarmLightStrip === 'object' && !Array.isArray(rawConfig.alarmLightStrip)) {
+        if (!isValidOptionalSourceHost(rawConfig.alarmLightStrip.sourceHost)) {
+            addIssue('invalid-source-host', 'error', 'alarmLightStrip.sourceHost', {
+                target: t('microModule3D.lightStripSection'),
+            });
+        }
+    }
+
+    if (rawConfig.thermalOverlay && typeof rawConfig.thermalOverlay === 'object' && !Array.isArray(rawConfig.thermalOverlay)) {
+        const tMin = rawConfig.thermalOverlay.minTempC === undefined ? 18 : Number(rawConfig.thermalOverlay.minTempC);
+        const tMax = rawConfig.thermalOverlay.maxTempC === undefined ? 32 : Number(rawConfig.thermalOverlay.maxTempC);
+        if (!Number.isFinite(tMin) || !Number.isFinite(tMax) || tMin < 0 || tMax > 60 || tMax <= tMin) {
+            addIssue('invalid-appearance', 'error', 'thermalOverlay', {});
         }
     }
 
