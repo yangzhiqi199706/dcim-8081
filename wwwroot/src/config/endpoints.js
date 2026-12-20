@@ -26,7 +26,49 @@ function joinUrl(base, path) {
   return `${cleanBase}/${cleanPath}`;
 }
 
-export const appBase = buildOrigin(HOSTNAME, APP_PORT);
+function resolveAppBasePath(pathnameOverride, publicUrlOverride, configuredOverride) {
+  const configured = configuredOverride !== undefined ? configuredOverride : RUNTIME_ENDPOINTS.appBasePath;
+  if (typeof configured === 'string' && configured.trim()) {
+    return configured.trim().replace(/^\/+|\/+$/g, '');
+  }
+  const pathnameSource = pathnameOverride !== undefined
+    ? pathnameOverride
+    : (typeof window !== 'undefined' && window.location ? window.location.pathname : '');
+  if (pathnameSource) {
+    const dirPath = String(pathnameSource).replace(/\/[^/]*\.html?$/i, '');
+    const cleaned = dirPath.replace(/^\/+|\/+$/g, '');
+    if (cleaned) return cleaned;
+  }
+  const publicUrl = String(
+    publicUrlOverride !== undefined ? publicUrlOverride : (process.env.PUBLIC_URL || '')
+  ).trim();
+  if (publicUrl && publicUrl !== '.' && publicUrl !== './') {
+    const withoutOrigin = publicUrl.replace(/^https?:\/\/[^/]+/i, '');
+    const cleaned = withoutOrigin.replace(/^\/+|\/+$/g, '');
+    if (cleaned) return cleaned;
+  }
+  return '';
+}
+
+export function resolveAppBase(options = {}) {
+  const origin = options.origin || (
+    !DEV_MODE
+    && typeof window !== 'undefined'
+    && window.location
+    && /^https?:$/i.test(window.location.protocol)
+    && window.location.origin
+      ? window.location.origin
+      : buildOrigin(HOSTNAME, APP_PORT)
+  );
+  const basePath = resolveAppBasePath(
+    options.pathname,
+    options.publicUrl,
+    options.configuredBasePath
+  );
+  return basePath ? joinUrl(origin, basePath) : String(origin || '').replace(/\/+$/, '');
+}
+
+export const appBase = resolveAppBase();
 export const mainApiBase = buildOrigin(HOSTNAME, MAIN_API_PORT);
 export const videoApiBase = buildOrigin(HOSTNAME, VIDEO_API_PORT);
 

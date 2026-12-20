@@ -9,10 +9,12 @@ import DoorStatsChartControl from './DoorStatsChartControl';
 import PageCarouselControl from './PageCarouselControl';
 import AssetCapacityChart from './AssetCapacityChart';
 import AssetCapacityOverview from './AssetCapacityOverview';
+import AssetKpiStrip from './AssetKpiStrip';
 import IndustrialWidgetView, { EnhancedRectView, FormattedDataTextView, StatusBadgeView } from './IndustrialWidgetRenderer';
 import { hasEnhancedRectStyle, isIndustrialWidgetClass } from './industrialWidgets';
 import { hasCustomUnitStyle } from './dataEnhancements';
 import { normalizeAlarmListTools } from './alarmListQuery';
+import { alarmDeviceName } from './alarmDetails';
 import { resizeCabinetAssetsShape } from './cabinetAssets';
 import { MicroModule3DCanvasPreview } from './MicroModule3D/Viewport';
 import { isMicroModule3DShape, resizeMicroModule3DShape } from './MicroModule3D/model';
@@ -549,6 +551,14 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
+                    } else if (Ele === 'assetKpiStrip') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <AssetKpiStrip designMode config={shapeProps.moduleJson.attrs.assetKpiStrip}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
                     } else if (Ele === 'microModule3D') {
                         return <Fragment key={i}>
                             <Html divProps={htmlOverlayDivProps}>
@@ -676,7 +686,8 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                                         <div className="alarm-list-compact-list" style={{ fontSize: img.attrs.tbodySize || 12 }}>
                                             {sampleRows.length > 0 ? sampleRows.slice(0, 4).map((val, n) => (
                                                 <div key={i + n} className={'alarm-list-compact-item ' + (val.colorName || '')}>
-                                                    <span className="alarm-list-compact-name">{val.AlarmName}</span>
+                                                    <span className="alarm-list-compact-device" title={alarmDeviceName(val)}>{alarmDeviceName(val) || '\u2014'}</span>
+                                                    <span className="alarm-list-compact-name" title={val.AlarmName}>{val.AlarmName}</span>
                                                     <span className="alarm-list-compact-meta">
                                                         {val.LevelName && <span className="alarm-list-compact-level">{val.LevelName}</span>}
                                                         {val.AlarmTime && <span>{String(val.AlarmTime).slice(-8)}</span>}
@@ -693,6 +704,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                                         <table>
                                             <thead style={{ fontSize: img.attrs.theadSize, color: img.attrs.theadColor, lineHeight: img.attrs.theadlineHeight ,backgroundColor: img.attrs.theadbgColor}}>
                                                 <tr style={{ backgroundImage: img.attrs.theadbgColor ? 'none' : undefined }}>
+                                                    <th scope="col">{t('alarmDetails.alarmDevice')}</th>
                                                     <th>{t('preview.alarmEvent')}</th>
                                                     <th>{t('preview.alarmLevel')}</th>
                                                     <th>{t('preview.alarmTime')}</th>
@@ -701,9 +713,10 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                                             <tbody style={{ fontSize: img.attrs.tbodySize, lineHeight: img.attrs.lineHeight }}>
                                                 {sampleRows.map((val, n) => {
                                                     return <tr key={i + n + 0} className={val.colorName}>
-                                                        <td>{val.AlarmName}</td>
-                                                        <td>{val.LevelName}</td>
-                                                        <td>{val.AlarmTime}</td>
+                                                        <td title={alarmDeviceName(val)}>{alarmDeviceName(val) || '\u2014'}</td>
+                                                        <td title={val.AlarmName}>{val.AlarmName}</td>
+                                                        <td title={val.LevelName}>{val.LevelName}</td>
+                                                        <td title={val.AlarmTime}>{val.AlarmTime}</td>
                                                     </tr>
                                                 })}
                                             </tbody>

@@ -1,21 +1,29 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../../i18n';
 import { isFrameActive, subscribeFrameActivity } from '../frameActivity';
-import { parseMicroModule3DSource } from './model';
+import { normalizeAssetOverlayConfig, parseMicroModule3DSource } from './model';
 import { computeMicroModuleLayout } from './layout';
 import { createViewportGestureController, resolveLocalNormalizedPoint } from './controls';
 import { createMicroModuleScene } from './scene';
 import {
+    buildMicroModuleVideoUrl,
     buildThermalFieldFromSnapshot,
     countMicroModuleBindings,
     formatLightStripAreaSummary,
     normalizeAlarmLightStripConfig,
+    normalizeCommandControlConfig,
     normalizeThermalOverlayConfig,
+    normalizeVideoMonitorConfig,
+    sendMicroModuleControlCommand,
     useMicroModuleTelemetry,
 } from './telemetry';
 import MicroModule3DDetails from './Details';
 import MicroModule3DFallback from './Fallback';
+import { DcimCockpitCard, DcimKpiStrip } from './DcimCockpitPanel';
 import './styles.css';
+
+const AssetKpiStrip = lazy(() => import('../AssetKpiStrip'));
+const AssetCapacityChart = lazy(() => import('../AssetCapacityChart'));
 
 const stopUiEvent = (event) => {
     event.stopPropagation();
@@ -31,12 +39,15 @@ export function MicroModule3DCanvasPreview({ config, width = 960, height = 540 }
     const bindingCounts = useMemo(() => countMicroModuleBindings(parsed.draft), [parsed.draft]);
     const safeW = Math.max(180, Number(width) || 960);
     const safeH = Math.max(120, Number(height) || 540);
-    const isTransparent = parsed.draft && parsed.draft.appearance && parsed.draft.appearance.background === 'transparent';
+    const bgMode = parsed.draft && parsed.draft.appearance ? parsed.draft.appearance.background : 'light';
+    const isTransparent = bgMode === 'transparent';
+    const isDarkBlue = bgMode === 'darkBlue';
+    const bgClass = isTransparent ? ' is-transparent' : (isDarkBlue ? ' is-dark-blue' : '');
 
     if (parsed.readOnly) {
         return (
             <div
-                className={`mm3d-canvas-card${isTransparent ? ' is-transparent' : ''}`}
+                className={`mm3d-canvas-card${bgClass}`}
                 style={{ width: safeW, height: safeH }}
             >
                 <div className="mm3d-canvas-header">
@@ -86,7 +97,7 @@ export function MicroModule3DCanvasPreview({ config, width = 960, height = 540 }
 
     return (
         <div
-            className={`mm3d-canvas-card${isTransparent ? ' is-transparent' : ''}`}
+            className={`mm3d-canvas-card${bgClass}`}
             style={{ width: safeW, height: safeH }}
             data-testid="micromodule3d-canvas-preview"
         >
@@ -175,6 +186,7 @@ export default function MicroModule3DViewport({
     width,
     height,
     editorMode = false,
+    showCockpitPreview = false,
     selectedUid: controlledSelectedUid,
     onSelectDevice,
     sceneApiRef,
@@ -203,6 +215,131 @@ export default function MicroModule3DViewport({
     const selectedAssetIdRef = useRef(null);
     selectedAssetIdRef.current = selectedAssetId;
     const [stripPopoverOpen, setStripPopoverOpen] = useState(false);
+    const cfgAssetOverlay = useMemo(
+        () => normalizeAssetOverlayConfig(parsed.draft && parsed.draft.assetOverlay),
+        [parsed.draft]
+    );
+    const cfgCommandControl = useMemo(
+        () => normalizeCommandControlConfig(parsed.draft && parsed.draft.commandControl),
+        [parsed.draft]
+    );
+    const cfgVideoMonitor = useMemo(
+        () => normalizeVideoMonitorConfig(parsed.draft && parsed.draft.videoMonitor),
+        [parsed.draft]
+    );
+    const [panelsHidden, setPanelsHidden] = useState(() => Boolean(cfgAssetOverlay.defaultHidden));
+    const [commandPanelOpen, setCommandPanelOpen] = useState(false);
+    const [videoPanelOpen, setVideoPanelOpen] = useState(false);
+    const [videoPanelExpanded, setVideoPanelExpanded] = useState(false);
+    const [activeVideoChannelId, setActiveVideoChannelId] = useState('__all__');
+    const [confirmCmdId, setConfirmCmdId] = useState('');
+    const [sendingCmdId, setSendingCmdId] = useState('');
+    const [cmdFeedback, setCmdFeedback] = useState(null); // { type: 'info'|'success'|'error', text: string }
+
+    useEffect(() => {
+        if (!cfgCommandControl.enabled) {
+            setCommandPanelOpen(false);
+            setConfirmCmdId('');
+        }
+    }, [cfgCommandControl.enabled]);
+
+    useEffect(() => {
+        if (!cfgVideoMonitor.enabled) {
+            setVideoPanelOpen(false);
+            setVideoPanelExpanded(false);
+        }
+    }, [cfgVideoMonitor.enabled]);
+
+    const validVideoChannels = useMemo(
+        () => (Array.isArray(cfgVideoMonitor.channels)
+            ? cfgVideoMonitor.channels.filter((c) => c && c.channelId)
+            : []),
+        [cfgVideoMonitor.channels]
+    );
+
+    const activeVideoUrl = useMemo(() => {
+        if (validVideoChannels.length === 0) return '';
+        if (activeVideoChannelId && activeVideoChannelId !== '__all__') {
+            const matched = validVideoChannels.find((c) => c.channelId === activeVideoChannelId);
+            if (matched) return buildMicroModuleVideoUrl([matched.channelId]);
+        }
+        return buildMicroModuleVideoUrl([validVideoChannels[0].channelId]);
+    }, [validVideoChannels, activeVideoChannelId]);
+
+    const handleVideoIframeLoad = useCallback((event) => {
+        try {
+            const doc = event && event.target && event.target.contentDocument;
+            if (!doc || !doc.head) return;
+            ['.x-nav', '.video-preview-nav', '.video-preview-channels', '.video-num'].forEach((sel) => {
+                const nodes = doc.querySelectorAll(sel);
+                nodes.forEach((node) => {
+                    node.style.setProperty('display', 'none', 'important');
+                });
+            });
+            if (doc.getElementById('mm3d-video-embed-style')) return;
+            const styleEl = doc.createElement('style');
+            styleEl.id = 'mm3d-video-embed-style';
+            styleEl.textContent = [
+                'html.video-preview-page, html.video-preview-page body { margin: 0 !important; padding: 0 !important; background: #020617 !important; overflow: hidden !important; width: 100% !important; height: 100% !important; }',
+                'html.video-preview-page .x-nav, html.video-preview-page .video-preview-nav, html.video-preview-page nav.video-preview-nav, html.video-preview-page .video-preview-channels, html.video-preview-page .video-num { display: none !important; }',
+                'html.video-preview-page .layui-fluid, html.video-preview-page .layui-row, html.video-preview-page .layui-col-md12, html.video-preview-page .layui-card, html.video-preview-page .layui-card-body { margin: 0 !important; padding: 0 !important; border: none !important; border-radius: 0 !important; box-shadow: none !important; background: #020617 !important; width: 100% !important; height: 100% !important; max-width: none !important; }',
+                'html.video-preview-page .video-preview-workspace { --video-wall-height: 100vh !important; display: block !important; width: 100% !important; height: 100vh !important; padding: 0 !important; margin: 0 !important; gap: 0 !important; }',
+                'html.video-preview-page .video-preview-wall, html.video-preview-page .video-list, html.video-preview-page .video-list-one { width: 100% !important; height: 100vh !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: none !important; }',
+                'html.video-preview-page .video-preview-workspace .video-list > div, html.video-preview-page .video-preview-workspace .video-list > .video-js-check { width: 100% !important; height: 100vh !important; min-height: 0 !important; border: none !important; border-radius: 0 !important; background: #020617 !important; }',
+            ].join('\n');
+            doc.head.appendChild(styleEl);
+        } catch (err) {
+            // Cross-origin iframe: leave player chrome untouched
+        }
+    }, []);
+
+    const handleDispatchCommand = useCallback(async (item) => {
+        if (!item || !item.deviceId || !item.command || sendingCmdId) return;
+        const displayLabel = item.label || item.commandLabel || item.deviceName || item.id;
+        setConfirmCmdId('');
+        setSendingCmdId(item.id);
+        setCmdFeedback({
+            type: 'info',
+            text: t('microModule3D.commandControlSending').replace('{label}', displayLabel),
+        });
+        try {
+            await sendMicroModuleControlCommand(item);
+            setCmdFeedback({
+                type: 'success',
+                text: t('microModule3D.commandControlSuccess').replace('{label}', displayLabel),
+            });
+        } catch (err) {
+            setCmdFeedback({
+                type: 'error',
+                text: t('microModule3D.commandControlFailed').replace('{label}', displayLabel),
+            });
+        } finally {
+            setSendingCmdId('');
+        }
+    }, [sendingCmdId]);
+
+    const groupedControlCommands = useMemo(() => {
+        const list = Array.isArray(cfgCommandControl.commands)
+            ? cfgCommandControl.commands.filter((c) => c && c.deviceId && c.command)
+            : [];
+        const groups = [];
+        const byName = new Map();
+        const fallbackGroup = t('microModule3D.commandControlDefaultGroup');
+        list.forEach((item) => {
+            const gName = item.group || fallbackGroup;
+            if (!byName.has(gName)) {
+                const entry = { name: gName, items: [] };
+                byName.set(gName, entry);
+                groups.push(entry);
+            }
+            byName.get(gName).items.push(item);
+        });
+        return groups;
+    }, [cfgCommandControl.commands]);
+
+    useEffect(() => {
+        setPanelsHidden(Boolean(cfgAssetOverlay.defaultHidden));
+    }, [cfgAssetOverlay.defaultHidden]);
     const [anchor, setAnchor] = useState(null);
     const [fallbackError, setFallbackError] = useState('');
     const [retryCount, setRetryCount] = useState(0);
@@ -447,7 +584,10 @@ export default function MicroModule3DViewport({
         }
     };
 
-    const isTransparent = parsed.draft && parsed.draft.appearance && parsed.draft.appearance.background === 'transparent';
+    const bgMode = parsed.draft && parsed.draft.appearance ? parsed.draft.appearance.background : 'light';
+    const isTransparent = bgMode === 'transparent';
+    const isDarkBlue = bgMode === 'darkBlue';
+    const bgClass = isTransparent ? ' is-transparent' : (isDarkBlue ? ' is-dark-blue' : '');
     const selectedDevice = activeSelectedUid && layout.allByUid[activeSelectedUid] && layout.allByUid[activeSelectedUid].visible
         ? layout.allByUid[activeSelectedUid]
         : null;
@@ -513,6 +653,25 @@ export default function MicroModule3DViewport({
         }
     }, [thermalState, sceneState.ready]);
 
+    const leftSlotValues = cfgAssetOverlay.showLeft
+        ? [cfgAssetOverlay.slots.leftTop, cfgAssetOverlay.slots.leftMid, cfgAssetOverlay.slots.leftBottom]
+        : ['none', 'none', 'none'];
+    const rightSlotValues = cfgAssetOverlay.showRight
+        ? [cfgAssetOverlay.slots.rightTop, cfgAssetOverlay.slots.rightMid, cfgAssetOverlay.slots.rightBottom]
+        : ['none', 'none', 'none'];
+    const hasTopSlot = cfgAssetOverlay.showTop && cfgAssetOverlay.topKind !== 'none';
+    const hasLeftColumn = leftSlotValues.some((v) => v && v !== 'none');
+    const hasRightColumn = rightSlotValues.some((v) => v && v !== 'none');
+
+    const cockpitLayoutMode = (!editorMode && cfgAssetOverlay.enabled && !panelsHidden)
+        ? ((hasLeftColumn || hasRightColumn) ? 'sidePanels' : (hasTopSlot ? 'topOnly' : 'none'))
+        : 'none';
+    useEffect(() => {
+        if (sceneRef.current && typeof sceneRef.current.setCockpitPanelsVisible === 'function') {
+            sceneRef.current.setCockpitPanelsVisible(cockpitLayoutMode);
+        }
+    }, [cockpitLayoutMode, sceneState.ready]);
+
     const effectiveThermalField = useMemo(() => (
         (telemetrySnapshot && telemetrySnapshot.thermal)
         || buildThermalFieldFromSnapshot(parsed.draft, (telemetrySnapshot && telemetrySnapshot.byUid) || {})
@@ -522,7 +681,7 @@ export default function MicroModule3DViewport({
         return (
             <div
                 ref={rootRef}
-                className={`mm3d-viewport${isTransparent ? ' is-transparent' : ''}`}
+                className={`mm3d-viewport${bgClass}`}
                 style={width && height ? { width, height } : undefined}
             >
                 <div className="mm3d-readonly-screen" role="status">
@@ -542,11 +701,62 @@ export default function MicroModule3DViewport({
                 .replace('{cooling}', String(layout.stats.cooling))
                 .replace('{power}', String(layout.stats.power)));
 
+    const sidePanelWidth = Math.round(Math.min(444, Math.max(280, measuredSize.w * 0.23)));
+    const overlayInsets = (cfgAssetOverlay.enabled && !panelsHidden)
+        ? {
+            left: hasLeftColumn ? sidePanelWidth + 28 : 16,
+            right: hasRightColumn ? sidePanelWidth + 28 : 16,
+            top: hasTopSlot ? 136 : 14,
+        }
+        : { left: 16, right: 16, top: 14 };
+
+    const renderCockpitSlot = (slotValue, slotKey) => {
+        if (!slotValue || slotValue === 'none') {
+            return <div key={slotKey} className="mm3d-cockpit-card-slot is-empty" />;
+        }
+        if (slotValue.startsWith('dcim:')) {
+            const dcimKind = slotValue.slice(5);
+            return (
+                <div key={slotKey} className="mm3d-cockpit-card-slot">
+                    <DcimCockpitCard
+                        kind={dcimKind}
+                        slotConfig={cfgAssetOverlay.slotConfigs && cfgAssetOverlay.slotConfigs[slotKey]}
+                        layout={layout}
+                        telemetrySnapshot={telemetrySnapshot}
+                        effectiveLightStrip={effectiveLightStrip}
+                        effectiveThermalField={effectiveThermalField}
+                        onFocusDevice={(uid) => {
+                            if (sceneRef.current && typeof sceneRef.current.focusDevice === 'function') {
+                                sceneRef.current.focusDevice(uid, { enterInside: false });
+                            }
+                        }}
+                    />
+                </div>
+            );
+        }
+        if (slotValue.startsWith('asset:')) {
+            const assetKind = slotValue.slice(6);
+            const isCab = ['cabinetRank', 'columnCapacity', 'cabinetPower', 'cabinetWeight'].includes(assetKind);
+            return (
+                <div key={slotKey} className="mm3d-cockpit-card-slot">
+                    <AssetCapacityChart
+                        designMode={editorMode}
+                        kind={assetKind}
+                        config={isCab ? { capacityScaleVersion: 2, includeAllCabinets: true } : { capacityScaleVersion: 2 }}
+                        width="100%"
+                        height="100%"
+                    />
+                </div>
+            );
+        }
+        return <div key={slotKey} className="mm3d-cockpit-card-slot is-empty" />;
+    };
+
     return (
         <div
             ref={rootRef}
             tabIndex={0}
-            className={`mm3d-viewport${isTransparent ? ' is-transparent' : ''}${editorMode ? ' is-editor' : ''}`}
+            className={`mm3d-viewport${bgClass}${editorMode ? ' is-editor' : ''}`}
             style={width && height ? { width, height } : undefined}
             data-testid="micromodule3d-viewport"
             data-view-mode={sceneState.viewMode}
@@ -608,7 +818,15 @@ export default function MicroModule3DViewport({
             {/* Top HUD header (Preview mode) or Compact View Switcher (Editor mode) */}
             {!editorMode ? (
                 <>
-                    <div className="mm3d-hud-top" aria-hidden="false">
+                    <div
+                        className="mm3d-hud-top"
+                        aria-hidden="false"
+                        style={{
+                            top: `${overlayInsets.top}px`,
+                            left: `${overlayInsets.left}px`,
+                            right: `${overlayInsets.right}px`,
+                        }}
+                    >
                         <div className="mm3d-hud-brand">
                             <span className="mm3d-cube-badge">3D</span>
                             <div>
@@ -669,6 +887,12 @@ export default function MicroModule3DViewport({
                             data-testid="mm3d-lightstrip-popover"
                             role="dialog"
                             aria-label={t('microModule3D.lightStripSection')}
+                            style={{
+                                top: `${overlayInsets.top + 38}px`,
+                                ...((parsed.draft.background === 'darkBlue' || parsed.draft.background === 'transparent')
+                                    ? { left: `${overlayInsets.left}px`, right: 'auto' }
+                                    : { right: `${overlayInsets.right}px` }),
+                            }}
                             onPointerDown={stopUiEvent}
                             onMouseDown={stopUiEvent}
                             onWheel={stopUiEvent}
@@ -885,6 +1109,7 @@ export default function MicroModule3DViewport({
                     onClose={() => updateSelection(null)}
                     onLocateInside={!fallbackError && layout.rowMode === 'double' ? handleLocateInside : null}
                     onExitInside={!fallbackError && sceneState.viewMode === 'inside' ? handleExitInside : null}
+                    overlayInsets={overlayInsets}
                 />
             )}
 
@@ -893,6 +1118,7 @@ export default function MicroModule3DViewport({
                 <div
                     className="mm3d-thermal-legend"
                     data-testid="mm3d-thermal-legend"
+                    style={{ left: `${overlayInsets.left}px` }}
                     onPointerDown={stopUiEvent}
                     onMouseDown={stopUiEvent}
                     onClick={stopUiEvent}
@@ -940,6 +1166,267 @@ export default function MicroModule3DViewport({
                         >
                             {t('microModule3D.thermalShowAirflow')}
                         </button>
+                    </div>
+                </div>
+            )}
+
+            {/* Integrated Cockpit Floating Overlay (Customizable Asset & DCIM Panels) */}
+            {(!editorMode || showCockpitPreview) && !fallbackError && cfgAssetOverlay.enabled && (
+                <Suspense fallback={null}>
+                    <div
+                        className={`mm3d-cockpit-overlay${(!editorMode && panelsHidden) ? ' is-hidden' : ''}${editorMode ? ' is-editor-preview' : ''}`}
+                        data-testid="mm3d-cockpit-overlay"
+                    >
+                        {hasTopSlot && (
+                            <div
+                                className={`mm3d-cockpit-top${(!hasLeftColumn && !hasRightColumn) ? ' is-top-only' : ''}`}
+                                style={(!hasLeftColumn || !hasRightColumn) && (hasLeftColumn || hasRightColumn) ? {
+                                    left: hasLeftColumn ? '24.5%' : '14px',
+                                    right: hasRightColumn ? '24.5%' : '14px',
+                                } : undefined}
+                                onPointerDown={stopUiEvent}
+                                onMouseDown={stopUiEvent}
+                                onWheel={stopUiEvent}
+                                onClick={stopUiEvent}
+                            >
+                                {cfgAssetOverlay.topKind === 'assetKpi' ? (
+                                    <AssetKpiStrip designMode={editorMode} width="100%" height="100%" />
+                                ) : (
+                                    <DcimKpiStrip
+                                        topKind={cfgAssetOverlay.topKind}
+                                        topBindings={cfgAssetOverlay.topBindings}
+                                        moduleName={parsed.draft && parsed.draft.name}
+                                        layout={layout}
+                                        telemetrySnapshot={telemetrySnapshot}
+                                        effectiveLightStrip={effectiveLightStrip}
+                                        effectiveThermalField={effectiveThermalField}
+                                    />
+                                )}
+                            </div>
+                        )}
+                        {hasLeftColumn && (
+                            <div
+                                className="mm3d-cockpit-side is-left"
+                                onPointerDown={stopUiEvent}
+                                onMouseDown={stopUiEvent}
+                                onWheel={stopUiEvent}
+                                onClick={stopUiEvent}
+                            >
+                                {renderCockpitSlot(cfgAssetOverlay.slots.leftTop, 'leftTop')}
+                                {renderCockpitSlot(cfgAssetOverlay.slots.leftMid, 'leftMid')}
+                                {renderCockpitSlot(cfgAssetOverlay.slots.leftBottom, 'leftBottom')}
+                            </div>
+                        )}
+                        {hasRightColumn && (
+                            <div
+                                className="mm3d-cockpit-side is-right"
+                                onPointerDown={stopUiEvent}
+                                onMouseDown={stopUiEvent}
+                                onWheel={stopUiEvent}
+                                onClick={stopUiEvent}
+                            >
+                                {renderCockpitSlot(cfgAssetOverlay.slots.rightTop, 'rightTop')}
+                                {renderCockpitSlot(cfgAssetOverlay.slots.rightMid, 'rightMid')}
+                                {renderCockpitSlot(cfgAssetOverlay.slots.rightBottom, 'rightBottom')}
+                            </div>
+                        )}
+                    </div>
+                </Suspense>
+            )}
+
+            {/* Floating Command Control Panel above Bottom Control Bar */}
+            {!editorMode && !fallbackError && cfgCommandControl.enabled && commandPanelOpen && (
+                <div
+                    className="mm3d-cmd-panel"
+                    data-testid="mm3d-command-control-panel"
+                    role="dialog"
+                    aria-label={cfgCommandControl.title || t('microModule3D.commandControlBtn')}
+                    onPointerDown={stopUiEvent}
+                    onMouseDown={stopUiEvent}
+                    onWheel={stopUiEvent}
+                    onClick={stopUiEvent}
+                >
+                    <div className="mm3d-cmd-panel-head">
+                        <div className="mm3d-cmd-panel-title">
+                            <span className="mm3d-cmd-panel-icon">{'\u26a1'}</span>
+                            <span>{cfgCommandControl.title || t('microModule3D.commandControlBtn')}</span>
+                        </div>
+                        <button
+                            type="button"
+                            className="mm3d-detail-close"
+                            aria-label={t('microModule3D.close')}
+                            onClick={() => {
+                                setCommandPanelOpen(false);
+                                setConfirmCmdId('');
+                            }}
+                        >
+                            {'\u00d7'}
+                        </button>
+                    </div>
+                    {cmdFeedback && (
+                        <div
+                            className={`mm3d-cmd-feedback is-${cmdFeedback.type}`}
+                            data-testid="mm3d-command-control-feedback"
+                            role="status"
+                        >
+                            {cmdFeedback.text}
+                        </div>
+                    )}
+                    <div className="mm3d-cmd-panel-body">
+                        {groupedControlCommands.length === 0 ? (
+                            <div className="mm3d-cmd-empty">{t('microModule3D.commandControlPreviewEmpty')}</div>
+                        ) : (
+                            groupedControlCommands.map((grp) => (
+                                <div key={grp.name} className="mm3d-cmd-group">
+                                    {groupedControlCommands.length > 1 && (
+                                        <div className="mm3d-cmd-group-title">{grp.name}</div>
+                                    )}
+                                    <div className="mm3d-cmd-grid">
+                                        {grp.items.map((item) => {
+                                            const isConfirming = confirmCmdId === item.id;
+                                            const isSending = sendingCmdId === item.id;
+                                            const btnLabel = item.label || item.commandLabel || item.deviceName;
+                                            const subText = item.deviceName && item.commandLabel && btnLabel !== `${item.deviceName} ${item.commandLabel}`
+                                                ? `${item.deviceName} \u00b7 ${item.commandLabel}`
+                                                : (item.deviceName || item.commandLabel || '');
+                                            if (isConfirming) {
+                                                return (
+                                                    <div
+                                                        key={item.id}
+                                                        className={`mm3d-cmd-btn is-confirming is-tone-${item.tone || 'primary'}`}
+                                                        data-testid={`mm3d-cmd-confirm-${item.id}`}
+                                                    >
+                                                        <div className="mm3d-cmd-confirm-text">
+                                                            {`${t('microModule3D.commandControlConfirmPrompt')} (${btnLabel})`}
+                                                        </div>
+                                                        <div className="mm3d-cmd-confirm-actions">
+                                                            <button
+                                                                type="button"
+                                                                className="mm3d-cmd-confirm-ok"
+                                                                data-testid={`mm3d-cmd-confirm-ok-${item.id}`}
+                                                                disabled={Boolean(sendingCmdId)}
+                                                                onClick={() => handleDispatchCommand(item)}
+                                                            >
+                                                                {t('microModule3D.commandControlConfirmOk')}
+                                                            </button>
+                                                            <button
+                                                                type="button"
+                                                                className="mm3d-cmd-confirm-cancel"
+                                                                onClick={() => setConfirmCmdId('')}
+                                                            >
+                                                                {t('microModule3D.commandControlConfirmCancel')}
+                                                            </button>
+                                                        </div>
+                                                    </div>
+                                                );
+                                            }
+                                            return (
+                                                <button
+                                                    key={item.id}
+                                                    type="button"
+                                                    data-testid={`mm3d-cmd-exec-${item.id}`}
+                                                    disabled={Boolean(sendingCmdId)}
+                                                    className={`mm3d-cmd-btn is-tone-${item.tone || 'primary'}${isSending ? ' is-sending' : ''}`}
+                                                    onClick={() => {
+                                                        if (cfgCommandControl.requireConfirm) {
+                                                            setConfirmCmdId(item.id);
+                                                        } else {
+                                                            handleDispatchCommand(item);
+                                                        }
+                                                    }}
+                                                >
+                                                    <span className="mm3d-cmd-btn-label">{btnLabel}</span>
+                                                    {subText && <span className="mm3d-cmd-btn-sub">{subText}</span>}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            ))
+                        )}
+                    </div>
+                </div>
+            )}
+
+            {/* Floating Video Monitor Panel above Bottom Control Bar */}
+            {!editorMode && !fallbackError && cfgVideoMonitor.enabled && videoPanelOpen && (
+                <div
+                    className={`mm3d-video-panel${videoPanelExpanded ? ' is-expanded' : ''}`}
+                    data-testid="mm3d-video-monitor-panel"
+                    role="dialog"
+                    aria-label={cfgVideoMonitor.title || t('microModule3D.videoMonitorBtn')}
+                    onPointerDown={stopUiEvent}
+                    onMouseDown={stopUiEvent}
+                    onWheel={stopUiEvent}
+                    onClick={stopUiEvent}
+                >
+                    <div className="mm3d-cmd-panel-head mm3d-video-panel-head">
+                        <div className="mm3d-cmd-panel-title">
+                            <span className="mm3d-video-live-dot" aria-hidden="true" />
+                            <span>{cfgVideoMonitor.title || t('microModule3D.videoMonitorBtn')}</span>
+                            {validVideoChannels.length === 1 && (
+                                <span className="mm3d-video-single-tag">
+                                    {validVideoChannels[0].label || validVideoChannels[0].channelId}
+                                </span>
+                            )}
+                        </div>
+                        <div className="mm3d-video-panel-actions">
+                            <button
+                                type="button"
+                                className="mm3d-video-size-btn"
+                                onClick={() => setVideoPanelExpanded((prev) => !prev)}
+                            >
+                                {videoPanelExpanded
+                                    ? t('microModule3D.videoMonitorRestore')
+                                    : t('microModule3D.videoMonitorExpand')}
+                            </button>
+                            <button
+                                type="button"
+                                className="mm3d-detail-close"
+                                aria-label={t('microModule3D.close')}
+                                onClick={() => {
+                                    setVideoPanelOpen(false);
+                                    setVideoPanelExpanded(false);
+                                }}
+                            >
+                                {'\u00d7'}
+                            </button>
+                        </div>
+                    </div>
+                    {validVideoChannels.length > 1 && (
+                        <div className="mm3d-video-channel-bar" data-testid="mm3d-video-channel-bar">
+                            {validVideoChannels.map((ch, idx) => {
+                                const isActive = activeVideoChannelId === ch.channelId
+                                    || (activeVideoChannelId === '__all__' && idx === 0);
+                                return (
+                                    <button
+                                        key={ch.id}
+                                        type="button"
+                                        data-testid={`mm3d-video-ch-${ch.id}`}
+                                        className={`mm3d-video-ch-chip${isActive ? ' is-active' : ''}`}
+                                        onClick={() => setActiveVideoChannelId(ch.channelId)}
+                                    >
+                                        {ch.label || ch.channelId}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    )}
+                    <div className="mm3d-video-panel-body">
+                        {!activeVideoUrl ? (
+                            <div className="mm3d-cmd-empty">{t('microModule3D.videoMonitorPreviewEmpty')}</div>
+                        ) : (
+                            <iframe
+                                key={activeVideoUrl}
+                                title={cfgVideoMonitor.title || t('microModule3D.videoMonitorBtn')}
+                                data-testid="mm3d-video-monitor-iframe"
+                                className="mm3d-video-iframe"
+                                src={activeVideoUrl}
+                                frameBorder="0"
+                                allowFullScreen
+                                onLoad={handleVideoIframeLoad}
+                            />
+                        )}
                     </div>
                 </div>
             )}
@@ -1004,6 +1491,59 @@ export default function MicroModule3DViewport({
                     >
                         {t('microModule3D.thermalToggleBtn')}
                     </button>
+                    {cfgCommandControl.enabled && (
+                        <button
+                            type="button"
+                            data-testid="mm3d-command-control-btn"
+                            className={`mm3d-ctrl-btn${commandPanelOpen ? ' is-active' : ''}`}
+                            aria-pressed={commandPanelOpen}
+                            onClick={() => {
+                                setCommandPanelOpen((prev) => {
+                                    const next = !prev;
+                                    if (next) setVideoPanelOpen(false);
+                                    return next;
+                                });
+                                setConfirmCmdId('');
+                            }}
+                        >
+                            <span>{'\u26a1'}</span>
+                            <span>{t('microModule3D.commandControlBtn')}</span>
+                        </button>
+                    )}
+                    {cfgVideoMonitor.enabled && (
+                        <button
+                            type="button"
+                            data-testid="mm3d-video-monitor-btn"
+                            className={`mm3d-ctrl-btn${videoPanelOpen ? ' is-active' : ''}`}
+                            aria-pressed={videoPanelOpen}
+                            onClick={() => {
+                                setVideoPanelOpen((prev) => {
+                                    const next = !prev;
+                                    if (next) {
+                                        setCommandPanelOpen(false);
+                                        setConfirmCmdId('');
+                                        setActiveVideoChannelId('__all__');
+                                    }
+                                    return next;
+                                });
+                            }}
+                        >
+                            <span>{'\ud83c\udfa5'}</span>
+                            <span>{t('microModule3D.videoMonitorBtn')}</span>
+                        </button>
+                    )}
+                    {cfgAssetOverlay.enabled && (
+                        <button
+                            type="button"
+                            data-testid="mm3d-toggle-panels-btn"
+                            className={`mm3d-ctrl-btn${panelsHidden ? ' is-active' : ''}`}
+                            aria-pressed={panelsHidden}
+                            onClick={() => setPanelsHidden((prev) => !prev)}
+                        >
+                            <span>{panelsHidden ? '⊞' : '⊡'}</span>
+                            <span>{panelsHidden ? t('microModule3D.showPanels') : t('microModule3D.hidePanels')}</span>
+                        </button>
+                    )}
                     <button
                         type="button"
                         className="mm3d-ctrl-btn"

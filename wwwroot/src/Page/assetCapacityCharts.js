@@ -37,6 +37,7 @@ export const normalizeAssetChartConfig = (kind, input) => {
         areaId: cabinetText(value.areaId),
         column: cabinetText(value.column),
         cabinetIds: normalizeIds(value.cabinetIds),
+        includeAllCabinets: Boolean(value.includeAllCabinets),
         refreshSeconds: capacity.refreshSeconds,
         showLegend: value.showLegend !== false,
         showLabels: value.showLabels !== false,
@@ -50,8 +51,8 @@ export const normalizeAssetChartConfig = (kind, input) => {
 };
 
 export const selectChartCabinets = (catalog, input) => {
-    const { serverId, areaId, column, cabinetIds } = normalizeAssetChartConfig('columnCapacity', input);
-    if (!cabinetIds.length && (!serverId || !areaId)) return [];
+    const { serverId, areaId, column, cabinetIds, includeAllCabinets } = normalizeAssetChartConfig('columnCapacity', input);
+    if (!includeAllCabinets && !cabinetIds.length && (!serverId || !areaId)) return [];
     const selected = new Set(cabinetIds);
     return readRows(catalog).filter(cabinet => cabinet && (!serverId || serverId === cabinet.serverId) &&
         (!areaId || areaId === cabinet.areaId) && (!column || column === cabinet.column) &&

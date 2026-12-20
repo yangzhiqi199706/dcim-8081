@@ -61,9 +61,9 @@ export default function AssetCapacityChart({ kind, config: input, width, height,
     const [visible, setVisible] = useState(() => isFrameActive());
     const [session, setSession] = useState(cabinetSession);
     const cabinetChart = isCabinetChart(kind);
-    const scoped = !cabinetChart || config.cabinetIds.length > 0 || Boolean(config.serverId && config.areaId);
+    const scoped = !cabinetChart || config.includeAllCabinets || config.cabinetIds.length > 0 || Boolean(config.serverId && config.areaId);
     const request = JSON.stringify(cabinetChart ? { serverId: config.serverId, areaId: config.areaId,
-        column: config.column, cabinetIds: config.cabinetIds } : { assetCategory: config.assetCategory });
+        column: config.column, cabinetIds: config.cabinetIds, includeAllCabinets: config.includeAllCabinets } : { assetCategory: config.assetCategory });
     const currentSession = cabinetSession();
     const key = JSON.stringify([kind, request, currentSession]);
     const ready = scoped && currentSession;

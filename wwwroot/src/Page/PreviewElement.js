@@ -14,6 +14,7 @@ import {
 } from './pageCarousel';
 import AssetCapacityChart from './AssetCapacityChart';
 import AssetCapacityOverview from './AssetCapacityOverview';
+import AssetKpiStrip from './AssetKpiStrip';
 import IndustrialWidgetView, { EnhancedRectView, FormattedDataTextView, StatusBadgeView } from './IndustrialWidgetRenderer';
 import { INTERACTIVE_INDUSTRIAL_WIDGET_CLASSES, hasEnhancedRectStyle, isIndustrialWidgetClass } from './industrialWidgets';
 import { hasCustomUnitStyle } from './dataEnhancements';
@@ -1025,6 +1026,14 @@ const PreviewElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = fal
                             <Html divProps={htmlLayerProps}>
                                 <CabinetAssetsControl config={shapeProps.moduleJson.attrs.cabinetAssets}
                                     backgroundColor={shapeProps.moduleJson.attrs.popupBackgroundColor}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'assetKpiStrip') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlLayerProps}>
+                                <AssetKpiStrip config={shapeProps.moduleJson.attrs.assetKpiStrip}
                                     width={img.attrs.width} height={img.attrs.height} />
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />

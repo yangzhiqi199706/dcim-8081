@@ -22,12 +22,29 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); jest.useRealTimers(); });
 
 test('keeps default global behavior, filters device ids without metadata requests, and isolates multiple lists', async () => {
-    await act(async () => root.render(<><AlarmListView attrs={{ data: rows }} /><AlarmListView attrs={{ data: rows }} scope={{ deviceIds: ['21'] }} /></>));
+    const data = rows.map((row, index) => ({ ...row, DeviceName: index ? 'Room B sensor' : 'UPS' }));
+    await act(async () => root.render(<><AlarmListView attrs={{ data }} /><AlarmListView attrs={{ data }} scope={{ deviceIds: ['21'] }} /></>));
     const lists = container.querySelectorAll('.alarmList');
     expect(lists[0].querySelectorAll('tbody tr').length).toBe(2);
     expect(lists[1].textContent).toContain('Room B alarm');
     expect(lists[1].textContent).not.toContain('UPS alarm');
     expect(loadAlarmCatalog).not.toHaveBeenCalled();
+});
+
+test('puts the alarm device before the event in the list and before the name in details', async () => {
+    loadAlarmCatalog.mockResolvedValue({ ...catalog, devices: [{ id: '11', name: 'Catalog UPS' }] });
+    const data = [rows[0], { ...rows[1], DevName: 'Room B sensor' }, { AlarmName: 'Unknown device alarm' }];
+    await act(async () => root.render(<AlarmListView attrs={{ data }} />));
+    const header = selector => Array.from(container.querySelectorAll(selector + ' th'), cell => cell.textContent);
+    const firstRow = selector => Array.from(container.querySelectorAll(selector + ' tbody tr:first-child td'), cell => cell.textContent);
+    expect(header('.alarmList').slice(0, 2)).toEqual([t('alarmDetails.alarmDevice'), t('auto.k0214')]);
+    expect(firstRow('.alarmList').slice(0, 2)).toEqual(['Catalog UPS', 'UPS alarm']);
+    expect(container.querySelector('.alarmList tbody tr:nth-child(2) td').textContent).toBe('Room B sensor');
+    expect(container.querySelector('.alarmList tbody tr:nth-child(3) td').textContent).toBe('\u2014');
+    await act(async () => Simulate.click(container.querySelector('.alarmList')));
+    expect(header('.alarm-details-table').slice(0, 2)).toEqual([t('alarmDetails.alarmDevice'), t('alarmDetails.name')]);
+    expect(firstRow('.alarm-details-table').slice(0, 2)).toEqual(['Catalog UPS', 'UPS alarm']);
+    expect(header('.alarm-details-table')).toHaveLength(5);
 });
 
 test('refreshes area membership when the alarm rows themselves have not changed', async () => {

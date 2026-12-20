@@ -9,6 +9,12 @@ import {
     clearStoredCorruptedPath,
     createNewDeviceForRow,
     deepClone,
+    COCKPIT_ASSET_SLOT_KINDS,
+    COCKPIT_DCIM_SLOT_KINDS,
+    COCKPIT_PRESETS,
+    COCKPIT_SLOT_KEYS,
+    COCKPIT_TOP_KINDS,
+    normalizeAssetOverlayConfig,
     parseMicroModule3DSource,
     repairStoredCorruptedPath,
     sanitizeDraftForCommit,
@@ -17,11 +23,14 @@ import { computeMicroModuleLayout } from './layout';
 import { validateMicroModule3DConfig } from './validate';
 import MicroModule3DViewport from './Viewport';
 import MicroModule3DEndPanels from './EndPanels';
+import { CockpitPointBindingEditor } from './DcimCockpitPanel';
 import {
     AlarmLightStripEditor,
+    CommandControlEditor,
     RackAssetBindingEditor,
     TelemetryDeviceBindingEditor,
     ThermalOverlayEditor,
+    VideoMonitorEditor,
 } from './BindingEditors';
 import './styles.css';
 
@@ -886,19 +895,6 @@ export default function MicroModule3DEditorModal({
                     })}
                 />
 
-                <ThermalOverlayEditor
-                    value={draft.thermalOverlay}
-                    onChange={(nextThermal) => pushDraft((next) => {
-                        const updated = { ...next };
-                        if (nextThermal) {
-                            updated.thermalOverlay = nextThermal;
-                        } else {
-                            delete updated.thermalOverlay;
-                        }
-                        return updated;
-                    })}
-                />
-
                 <hr style={{ border: 'none', borderTop: '1px solid #e2e8f0', width: '100%' }} />
                 <h4 className="mm3d-panel-heading" style={{ fontSize: 13 }}>{t('microModule3D.cameraSection')}</h4>
 
@@ -1014,6 +1010,249 @@ export default function MicroModule3DEditorModal({
         );
     };
 
+    const renderThermalPanel = () => (
+        <div className="mm3d-panel-section" data-testid="mm3d-thermal-settings">
+            <h3 className="mm3d-panel-heading">{t('microModule3D.tabThermal')}</h3>
+            <ThermalOverlayEditor
+                value={draft.thermalOverlay}
+                onChange={(nextThermal) => pushDraft((next) => {
+                    const updated = { ...next };
+                    if (nextThermal) {
+                        updated.thermalOverlay = nextThermal;
+                    } else {
+                        delete updated.thermalOverlay;
+                    }
+                    return updated;
+                })}
+            />
+        </div>
+    );
+
+    const renderCommandControlPanel = () => (
+        <div className="mm3d-panel-section" data-testid="mm3d-command-control-settings">
+            <h3 className="mm3d-panel-heading">{t('microModule3D.tabCommandControl')}</h3>
+            <CommandControlEditor
+                value={draft.commandControl}
+                onChange={(nextCommandControl) => pushDraft((next) => {
+                    const updated = { ...next };
+                    if (nextCommandControl) {
+                        updated.commandControl = nextCommandControl;
+                    } else {
+                        delete updated.commandControl;
+                    }
+                    return updated;
+                })}
+            />
+        </div>
+    );
+
+    const renderVideoMonitorPanel = () => (
+        <div className="mm3d-panel-section" data-testid="mm3d-video-monitor-settings">
+            <h3 className="mm3d-panel-heading">{t('microModule3D.tabVideoMonitor')}</h3>
+            <VideoMonitorEditor
+                value={draft.videoMonitor}
+                onChange={(nextVideoMonitor) => pushDraft((next) => {
+                    const updated = { ...next };
+                    if (nextVideoMonitor) {
+                        updated.videoMonitor = nextVideoMonitor;
+                    } else {
+                        delete updated.videoMonitor;
+                    }
+                    return updated;
+                })}
+            />
+        </div>
+    );
+
+    const renderAssetOverlayPanel = () => {
+        const ao = normalizeAssetOverlayConfig(draft.assetOverlay);
+        const updateAo = (patch) => pushDraft((next) => {
+            const base = normalizeAssetOverlayConfig(next.assetOverlay);
+            return {
+                ...next,
+                assetOverlay: {
+                    ...base,
+                    ...patch,
+                    slots: patch.slots ? { ...base.slots, ...patch.slots } : base.slots,
+                    topBindings: patch.topBindings !== undefined ? patch.topBindings : base.topBindings,
+                    slotConfigs: patch.slotConfigs ? { ...base.slotConfigs, ...patch.slotConfigs } : base.slotConfigs,
+                },
+            };
+        });
+        const applyPreset = (presetKey) => {
+            const preset = COCKPIT_PRESETS[presetKey];
+            if (!preset) return;
+            updateAo({
+                enabled: true,
+                topKind: preset.topKind,
+                showTop: preset.showTop,
+                showLeft: preset.showLeft,
+                showRight: preset.showRight,
+                slots: { ...preset.slots },
+            });
+        };
+        const slotOptionLabel = (val) => {
+            if (val === 'none') return t('microModule3D.slot_none');
+            return t(`microModule3D.slot_${val.replace(':', '_')}`);
+        };
+        return (
+            <div className="mm3d-panel-section" data-testid="mm3d-asset-overlay-settings">
+                <h3 className="mm3d-panel-heading">{t('microModule3D.assetOverlaySection')}</h3>
+                <label className="mm3d-check-row">
+                    <span>{t('microModule3D.assetOverlayEnable')}</span>
+                    <input
+                        type="checkbox"
+                        checked={ao.enabled}
+                        onChange={(e) => updateAo({ enabled: e.target.checked })}
+                    />
+                </label>
+                <div style={{ fontSize: 12, color: '#64748b', lineHeight: 1.5 }}>
+                    {t('microModule3D.assetOverlayHint')}
+                </div>
+                {ao.enabled && (
+                    <>
+                        <hr style={{ border: 'none', borderTop: '1px solid #e2e8f0', width: '100%' }} />
+                        <div className="mm3d-field">
+                            <span className="mm3d-field-label">{t('microModule3D.cockpitPresetsLabel')}</span>
+                            <div className="mm3d-segmented">
+                                <button type="button" className="mm3d-segmented-item" onClick={() => applyPreset('asset')}>
+                                    {t('microModule3D.cockpitPresetAsset')}
+                                </button>
+                                <button type="button" className="mm3d-segmented-item" onClick={() => applyPreset('dcim')}>
+                                    {t('microModule3D.cockpitPresetDcim')}
+                                </button>
+                                <button type="button" className="mm3d-segmented-item" onClick={() => applyPreset('hybrid')}>
+                                    {t('microModule3D.cockpitPresetHybrid')}
+                                </button>
+                                <button type="button" className="mm3d-segmented-item" onClick={() => applyPreset('topOnly')}>
+                                    {t('microModule3D.cockpitPresetTopOnly')}
+                                </button>
+                            </div>
+                        </div>
+
+                        <label className="mm3d-field">
+                            <span className="mm3d-field-label">{t('microModule3D.cockpitTopSlot')}</span>
+                            <select
+                                className="mm3d-select"
+                                value={ao.showTop ? ao.topKind : 'none'}
+                                onChange={(e) => {
+                                    const val = e.target.value;
+                                    updateAo({ topKind: val, showTop: val !== 'none' });
+                                }}
+                            >
+                                {COCKPIT_TOP_KINDS.map((tk) => (
+                                    <option key={tk} value={tk}>
+                                        {t(`microModule3D.topKind_${tk}`)}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+
+                        {ao.showTop && ['dcimKpi', 'hybridKpi', 'energyKpi'].includes(ao.topKind) && (
+                            <details className="mm3d-cockpit-details">
+                                <summary>{t('microModule3D.cockpitTopManualBind')}</summary>
+                                <CockpitPointBindingEditor
+                                    fixedCount={4}
+                                    bindings={ao.topBindings}
+                                    slotLabels={['KPI 1', 'KPI 2', 'KPI 3', 'KPI 4']}
+                                    onChange={(nextBindings) => updateAo({ topBindings: nextBindings })}
+                                />
+                            </details>
+                        )}
+
+                        <hr style={{ border: 'none', borderTop: '1px solid #e2e8f0', width: '100%' }} />
+                        <h4 className="mm3d-panel-heading" style={{ fontSize: 13 }}>{t('microModule3D.cockpitSlotsHeading')}</h4>
+                        <label className="mm3d-check-row">
+                            <span>{t('microModule3D.assetOverlayShowLeft')}</span>
+                            <input
+                                type="checkbox"
+                                checked={ao.showLeft}
+                                onChange={(e) => updateAo({ showLeft: e.target.checked })}
+                            />
+                        </label>
+                        <label className="mm3d-check-row">
+                            <span>{t('microModule3D.assetOverlayShowRight')}</span>
+                            <input
+                                type="checkbox"
+                                checked={ao.showRight}
+                                onChange={(e) => updateAo({ showRight: e.target.checked })}
+                            />
+                        </label>
+
+                        {COCKPIT_SLOT_KEYS.filter((slotKey) => (
+                            (slotKey.startsWith('left') && ao.showLeft)
+                            || (slotKey.startsWith('right') && ao.showRight)
+                        )).map((slotKey) => {
+                            const currentVal = ao.slots[slotKey] || 'none';
+                            const slotCfg = (ao.slotConfigs && ao.slotConfigs[slotKey]) || { title: '', bindings: [] };
+                            return (
+                                <div key={slotKey} className="mm3d-slot-config-block">
+                                    <label className="mm3d-field">
+                                        <span className="mm3d-field-label">{t(`microModule3D.pos_${slotKey}`)}</span>
+                                        <select
+                                            className="mm3d-select"
+                                            value={currentVal}
+                                            onChange={(e) => updateAo({ slots: { [slotKey]: e.target.value } })}
+                                        >
+                                            <option value="none">{t('microModule3D.slot_none')}</option>
+                                            <optgroup label={t('microModule3D.slotGroupAsset')}>
+                                                {COCKPIT_ASSET_SLOT_KINDS.map((kindVal) => (
+                                                    <option key={kindVal} value={kindVal}>
+                                                        {slotOptionLabel(kindVal)}
+                                                    </option>
+                                                ))}
+                                            </optgroup>
+                                            <optgroup label={t('microModule3D.slotGroupDcim')}>
+                                                {COCKPIT_DCIM_SLOT_KINDS.map((kindVal) => (
+                                                    <option key={kindVal} value={kindVal}>
+                                                        {slotOptionLabel(kindVal)}
+                                                    </option>
+                                                ))}
+                                            </optgroup>
+                                        </select>
+                                    </label>
+                                    {currentVal === 'dcim:customTelemetry' && (
+                                        <div className="mm3d-slot-custom-body">
+                                            <input
+                                                type="text"
+                                                className="mm3d-input"
+                                                placeholder={t('microModule3D.cockpitCustomTitlePlaceholder')}
+                                                value={slotCfg.title || ''}
+                                                onChange={(e) => updateAo({
+                                                    slotConfigs: {
+                                                        [slotKey]: { ...slotCfg, title: e.target.value },
+                                                    },
+                                                })}
+                                            />
+                                            <CockpitPointBindingEditor
+                                                bindings={slotCfg.bindings || []}
+                                                onChange={(nextBindings) => updateAo({
+                                                    slotConfigs: {
+                                                        [slotKey]: { ...slotCfg, bindings: nextBindings },
+                                                    },
+                                                })}
+                                            />
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
+
+                        <hr style={{ border: 'none', borderTop: '1px solid #e2e8f0', width: '100%' }} />
+                        <label className="mm3d-check-row">
+                            <span>{t('microModule3D.assetOverlayDefaultHidden')}</span>
+                            <input
+                                type="checkbox"
+                                checked={ao.defaultHidden}
+                                onChange={(e) => updateAo({ defaultHidden: e.target.checked })}
+                            />
+                        </label>
+                    </>
+                )}
+            </div>
+        );
+    };
+
     return (
         <div
             className="mm3d-modal-backdrop"
@@ -1059,6 +1298,36 @@ export default function MicroModule3DEditorModal({
                                 onClick={() => setActiveTab('global')}
                             >
                                 {t('microModule3D.tabGlobal')}
+                            </button>
+                            <button
+                                type="button"
+                                className={`mm3d-nav-tab${activeTab === 'thermal' ? ' is-active' : ''}`}
+                                onClick={() => setActiveTab('thermal')}
+                            >
+                                {t('microModule3D.tabThermal')}
+                            </button>
+                            <button
+                                type="button"
+                                className={`mm3d-nav-tab${activeTab === 'assetOverlay' ? ' is-active' : ''}`}
+                                onClick={() => setActiveTab('assetOverlay')}
+                            >
+                                {t('microModule3D.tabAssetOverlay')}
+                            </button>
+                            <button
+                                type="button"
+                                className={`mm3d-nav-tab${activeTab === 'commandControl' ? ' is-active' : ''}`}
+                                data-testid="mm3d-tab-command-control"
+                                onClick={() => setActiveTab('commandControl')}
+                            >
+                                {t('microModule3D.tabCommandControl')}
+                            </button>
+                            <button
+                                type="button"
+                                className={`mm3d-nav-tab${activeTab === 'videoMonitor' ? ' is-active' : ''}`}
+                                data-testid="mm3d-tab-video-monitor"
+                                onClick={() => setActiveTab('videoMonitor')}
+                            >
+                                {t('microModule3D.tabVideoMonitor')}
                             </button>
                         </nav>
                     )}
@@ -1119,6 +1388,7 @@ export default function MicroModule3DEditorModal({
                             <div className="mm3d-modal-viewport-wrap">
                                 <MicroModule3DViewport
                                     editorMode
+                                    showCockpitPreview={activeTab === 'assetOverlay'}
                                     config={draft}
                                     selectedUid={selectedUid}
                                     onSelectDevice={(uid) => {
@@ -1232,6 +1502,10 @@ export default function MicroModule3DEditorModal({
                             )}
 
                             {activeTab === 'global' && renderGlobalSettingsPanel()}
+                            {activeTab === 'thermal' && renderThermalPanel()}
+                            {activeTab === 'assetOverlay' && renderAssetOverlayPanel()}
+                            {activeTab === 'commandControl' && renderCommandControlPanel()}
+                            {activeTab === 'videoMonitor' && renderVideoMonitorPanel()}
                         </aside>
                     </div>
                 )}

@@ -3961,5 +3961,48 @@
       "width": 960,
       "height": 540
     }
+  },
+  {
+    "moduleName": "__i18n__.assetKpiStrip.widgetName",
+    "img": "Images/icon/palette/kpi-card.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.auto.k0324",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0325",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "assetKpiStrip"
+              },
+              {
+                "attrName": "__i18n__.auto.k0326",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "assetKpiStrip"
+              }
+            ]
+          }
+        ],
+        "assetKpiStrip": {
+          "refreshSeconds": 30
+        }
+      },
+      "children": [
+        {
+          "className": "assetKpiStrip",
+          "attrs": {
+            "name": "assetKpiStrip",
+            "width": 968,
+            "height": 116
+          }
+        }
+      ],
+      "width": 968,
+      "height": 116
+    }
   }
 ]

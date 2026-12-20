@@ -3,7 +3,9 @@ import { t } from '../../i18n';
 import { buildCabinetUBlocks } from '../cabinetAssets';
 import {
     ALARM_LEVEL_VISUALS,
+    classifyTelemetryMetricCategory,
     fetchMicroModuleCabinetAssetDetail,
+    isTelemetryAlarmPointTriggered,
     parseAlarmLevelNumber,
 } from './telemetry';
 
@@ -126,6 +128,7 @@ export default function MicroModule3DDetails({
     onClose,
     onLocateInside,
     onExitInside,
+    overlayInsets = null,
 }) {
     const liveEntry = device && telemetrySnapshot && telemetrySnapshot.byUid
         ? telemetrySnapshot.byUid[device.uid] || null
@@ -153,6 +156,58 @@ export default function MicroModule3DDetails({
         error: '',
         data: null,
     });
+    const [telemetryTab, setTelemetryTab] = useState('status');
+
+    const telemetryBuckets = useMemo(() => {
+        const buckets = {
+            status: [],
+            param: [],
+            activeAlarms: [],
+            triggeredAlarmMetrics: [],
+        };
+        if (!liveEntry || liveEntry.kind !== 'telemetry') return buckets;
+        if (Array.isArray(liveEntry.alarms) && liveEntry.alarms.length > 0) {
+            buckets.activeAlarms = liveEntry.alarms;
+        }
+        const list = (Array.isArray(liveEntry.allMetrics) && liveEntry.allMetrics.length > 0)
+            ? liveEntry.allMetrics
+            : (Array.isArray(liveEntry.metrics) ? liveEntry.metrics : []);
+        list.forEach((m) => {
+            if (!m) return;
+            const cat = m.category || classifyTelemetryMetricCategory({
+                cmdType: m.cmdType,
+                pointKey: m.pointKey,
+                label: m.label,
+                valueText: m.valueText,
+                unit: m.unit,
+            });
+            if (cat === 'status') {
+                buckets.status.push(m);
+            } else if (cat === 'param') {
+                buckets.param.push(m);
+            }
+            if (isTelemetryAlarmPointTriggered({ ...m, category: cat })) {
+                buckets.triggeredAlarmMetrics.push(m);
+            }
+        });
+        return buckets;
+    }, [liveEntry]);
+
+    const deviceUid = device ? device.uid : '';
+    useEffect(() => {
+        if (!deviceUid) return;
+        if (telemetryBuckets.status.length > 0) {
+            setTelemetryTab('status');
+        } else if (telemetryBuckets.param.length > 0) {
+            setTelemetryTab('param');
+        } else if (telemetryBuckets.activeAlarms.length > 0 || telemetryBuckets.triggeredAlarmMetrics.length > 0) {
+            setTelemetryTab('alarm');
+        } else {
+            setTelemetryTab('status');
+        }
+    // Reset to first populated tab only when switching selected device
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [deviceUid]);
 
     useEffect(() => {
         if (!selectedAsset || !liveEntry || liveEntry.kind !== 'asset') {
@@ -210,12 +265,6 @@ export default function MicroModule3DDetails({
             || (alarmMetaFromSnap && alarmMetaFromSnap.colorHex)
             || deviceAlarmVis.colorHex)
         : '';
-    const deviceAlarmShortLabel = isAlarming
-        ? (t(`microModule3D.alarmLevelShort_${deviceAlarmLevel}`)
-            || (liveEntry && liveEntry.alarmLevelName)
-            || (alarmMetaFromSnap && alarmMetaFromSnap.levelName)
-            || '')
-        : '';
     const isRackDoorOpen = device.type === 'it' && viewMode !== 'fallback';
 
     const safeW = Math.max(120, Number(viewportWidth) || 640);
@@ -237,28 +286,38 @@ export default function MicroModule3DDetails({
         && anchor.y <= safeH
     );
 
-    const desktopCardW = device.type === 'it' && liveEntry
-        ? 308
-        : (liveEntry ? 276 : 248);
-    const cardWidth = isCompactBottom ? Math.max(120, Math.min(safeW - 20, 360)) : desktopCardW;
-    const placeOnLeft = hasValidAnchor && anchor.x > safeW * 0.56;
+    const insetLeft = Math.max(16, Number(overlayInsets && overlayInsets.left) || 16);
+    const insetRight = Math.max(16, Number(overlayInsets && overlayInsets.right) || 16);
+    const insetTop = Math.max(14, Number(overlayInsets && overlayInsets.top) || 14);
+    const usableCenterW = Math.max(160, safeW - insetLeft - insetRight);
+
+    const desktopCardW = selectedAsset
+        ? 360
+        : (device.type === 'it' && liveEntry ? 332 : (liveEntry ? 290 : 256));
+    const cardWidth = isCompactBottom
+        ? Math.max(120, Math.min(safeW - 20, 360))
+        : Math.min(desktopCardW, Math.max(220, usableCenterW - 24));
+    const safeMidX = insetLeft + usableCenterW * 0.54;
+    const placeOnLeft = hasValidAnchor && anchor.x > safeMidX;
 
     const bottomReserve = viewMode === 'fallback'
         ? 10
         : (safeH <= 240 ? 42 : 52);
     const topReserve = safeH <= 240 ? 44 : 52;
     const compactMaxHeight = Math.max(72, safeH - bottomReserve - topReserve);
-    const desktopMaxHeight = Math.max(120, safeH - 68);
-    const estimatedCardH = selectedAsset ? 390 : (liveEntry ? 350 : 230);
+    const desktopBottomSafe = 76;
+    const maxAllowedSpan = Math.max(180, safeH - insetTop - desktopBottomSafe);
+    const estimatedCardH = Math.min(maxAllowedSpan, selectedAsset ? 420 : (liveEntry ? 380 : 240));
     const desktopTop = Math.round(
         Math.max(
-            14,
+            insetTop,
             Math.min(
-                Math.max(14, safeH - Math.min(estimatedCardH, desktopMaxHeight) - 54),
-                hasValidAnchor ? anchor.y - 44 : 18
+                Math.max(insetTop, safeH - desktopBottomSafe - estimatedCardH),
+                hasValidAnchor ? anchor.y - 44 : insetTop + 4
             )
         )
     );
+    const desktopMaxHeight = Math.max(160, safeH - desktopTop - desktopBottomSafe);
 
     const alarmCssVarStyle = isAlarming && deviceAlarmColor
         ? { '--mm3d-alarm-color': deviceAlarmColor, borderColor: deviceAlarmColor }
@@ -280,15 +339,15 @@ export default function MicroModule3DDetails({
             overflowY: 'auto',
             width: `${cardWidth}px`,
             ...(placeOnLeft
-                ? { left: '16px' }
-                : { right: '16px' }),
+                ? { left: `${insetLeft}px` }
+                : { right: `${insetRight}px` }),
             ...alarmCssVarStyle,
         };
 
     let leaderPoints = null;
     if (hasValidAnchor && !isCompactBottom) {
         const targetY = desktopTop + 30;
-        const cardEdgeX = placeOnLeft ? (16 + cardWidth) : (safeW - 16 - cardWidth);
+        const cardEdgeX = placeOnLeft ? (insetLeft + cardWidth) : (safeW - insetRight - cardWidth);
         const elbowX = placeOnLeft
             ? Math.max(cardEdgeX + 18, anchor.x - 36)
             : Math.min(cardEdgeX - 18, anchor.x + 36);
@@ -676,34 +735,7 @@ export default function MicroModule3DDetails({
 
                 {(device.type === 'cooling' || device.type === 'power') && liveEntry && liveEntry.kind === 'telemetry' && (
                     <section className="mm3d-detail-live-section" data-testid="mm3d-detail-telemetry">
-                        <div className="mm3d-detail-live-head">
-                            <span className="mm3d-detail-live-heading">{t('microModule3D.telemetryLiveSection')}</span>
-                            {liveEntry.hasAlarm ? (
-                                <span
-                                    className="mm3d-status-pill is-alarm"
-                                    data-alarm-level={String(deviceAlarmLevel)}
-                                    style={{
-                                        backgroundColor: deviceAlarmColor,
-                                        color: deviceAlarmLevel === 2 ? '#0f172a' : '#ffffff',
-                                    }}
-                                >
-                                    {`${deviceAlarmShortLabel ? `${deviceAlarmShortLabel} \u00b7 ` : ''}${t('microModule3D.telemetryStatusAlarm').replace('{count}', String(liveEntry.alarmCount))}`}
-                                </span>
-                            ) : (
-                                <span className={`mm3d-status-pill ${liveEntry.online ? 'is-normal' : 'is-waiting'}`}>
-                                    {liveEntry.online
-                                        ? t('microModule3D.telemetryStatusNormal')
-                                        : t('microModule3D.telemetryStatusWaiting')}
-                                </span>
-                            )}
-                        </div>
-                        <dl className="mm3d-detail-grid is-compact">
-                            <div className="mm3d-detail-row">
-                                <dt>{t('microModule3D.telemetryBoundDevice')}</dt>
-                                <dd>{liveEntry.deviceName}</dd>
-                            </div>
-                        </dl>
-                        {liveEntry.hasAlarm && Array.isArray(liveEntry.alarms) && liveEntry.alarms.length > 0 && (
+                        {liveEntry.hasAlarm && Array.isArray(liveEntry.alarms) && liveEntry.alarms.length > 0 && telemetryTab !== 'alarm' && (
                             <div
                                 className="mm3d-detail-alarm-box"
                                 role="alert"
@@ -742,20 +774,135 @@ export default function MicroModule3DDetails({
                                 })}
                             </div>
                         )}
-                        {Array.isArray(liveEntry.metrics) && liveEntry.metrics.length > 0 && (
-                            <dl className="mm3d-detail-grid is-compact mm3d-live-metrics-dl">
-                                {liveEntry.metrics.map((m) => (
-                                    <div
-                                        key={m.pointKey}
-                                        className={`mm3d-detail-row${m.isAlarm ? ' is-alarm' : ''}`}
-                                        style={m.isAlarm ? { color: deviceAlarmColor } : undefined}
-                                    >
-                                        <dt style={m.isAlarm ? { color: deviceAlarmColor } : undefined}>{m.label}</dt>
-                                        <dd style={m.isAlarm ? { color: deviceAlarmColor } : undefined}>{m.formatted}</dd>
+                        {(() => {
+                            const activeAlarmCount = telemetryBuckets.activeAlarms.length > 0
+                                ? telemetryBuckets.activeAlarms.length
+                                : telemetryBuckets.triggeredAlarmMetrics.length;
+                            const totalMetricsCount = telemetryBuckets.status.length
+                                + telemetryBuckets.param.length
+                                + activeAlarmCount;
+                            if (totalMetricsCount === 0 && !liveEntry.online) return null;
+                            const tabItems = [
+                                { key: 'status', label: t('microModule3D.telemetryTabStatus'), count: telemetryBuckets.status.length },
+                                { key: 'param', label: t('microModule3D.telemetryTabParam'), count: telemetryBuckets.param.length },
+                                { key: 'alarm', label: t('microModule3D.telemetryTabAlarm'), count: activeAlarmCount, isAlarmTab: true },
+                            ];
+                            return (
+                                <>
+                                    <div className="mm3d-telemetry-tabs" role="tablist" data-testid="mm3d-telemetry-tabs">
+                                        {tabItems.map((tab) => {
+                                            const active = telemetryTab === tab.key;
+                                            const hasAlarmHighlight = tab.isAlarmTab && activeAlarmCount > 0;
+                                            return (
+                                                <button
+                                                    key={tab.key}
+                                                    type="button"
+                                                    role="tab"
+                                                    aria-selected={active}
+                                                    data-testid={`mm3d-telemetry-tab-${tab.key}`}
+                                                    className={`mm3d-telemetry-tab${active ? ' is-active' : ''}${hasAlarmHighlight ? ' is-alarm-dot' : ''}`}
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        setTelemetryTab(tab.key);
+                                                    }}
+                                                >
+                                                    <span>{tab.label}</span>
+                                                    <span className="mm3d-telemetry-tab-count">{tab.count}</span>
+                                                </button>
+                                            );
+                                        })}
                                     </div>
-                                ))}
-                            </dl>
-                        )}
+                                    {telemetryTab === 'alarm' ? (
+                                        activeAlarmCount === 0 ? (
+                                            <div className="mm3d-telemetry-tab-empty">
+                                                {t('microModule3D.telemetryNoActiveAlarms')}
+                                            </div>
+                                        ) : (
+                                            <div className="mm3d-telemetry-alarm-list">
+                                                {telemetryBuckets.activeAlarms.length > 0 && (
+                                                    <div
+                                                        className="mm3d-detail-alarm-box"
+                                                        role="alert"
+                                                        style={{
+                                                            borderColor: `${deviceAlarmColor}66`,
+                                                            borderLeft: `3px solid ${deviceAlarmColor}`,
+                                                        }}
+                                                    >
+                                                        {telemetryBuckets.activeAlarms.map((al) => {
+                                                            const alLevel = Number(al.levelNum)
+                                                                || parseAlarmLevelNumber(al.level)
+                                                                || deviceAlarmLevel
+                                                                || 4;
+                                                            const alVis = ALARM_LEVEL_VISUALS[alLevel] || ALARM_LEVEL_VISUALS[4];
+                                                            const alColor = al.colorHex || alVis.colorHex;
+                                                            const alShort = t(`microModule3D.alarmLevelShort_${alLevel}`)
+                                                                || al.levelName
+                                                                || `Lv${alLevel}`;
+                                                            return (
+                                                                <div key={al.id} className="mm3d-detail-alarm-line">
+                                                                    <span
+                                                                        className="mm3d-detail-alarm-lvl-tag"
+                                                                        data-level={String(alLevel)}
+                                                                        style={{
+                                                                            backgroundColor: alColor,
+                                                                            color: alLevel === 2 ? '#0f172a' : '#ffffff',
+                                                                        }}
+                                                                    >
+                                                                        {`Lv${alLevel} \u00b7 ${alShort}`}
+                                                                    </span>
+                                                                    <span className="mm3d-detail-alarm-msg">
+                                                                        {al.message || al.metricName}
+                                                                    </span>
+                                                                </div>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                )}
+                                                {telemetryBuckets.triggeredAlarmMetrics.length > 0 && (
+                                                    <dl className="mm3d-detail-grid is-compact mm3d-live-metrics-dl">
+                                                        {telemetryBuckets.triggeredAlarmMetrics.map((m) => (
+                                                            <div
+                                                                key={m.pointKey}
+                                                                className="mm3d-detail-row is-alarm"
+                                                                style={{ color: deviceAlarmColor || '#ef4444' }}
+                                                            >
+                                                                <dt style={{ color: deviceAlarmColor || '#ef4444' }}>{m.label}</dt>
+                                                                <dd style={{ color: deviceAlarmColor || '#ef4444' }}>{m.formatted}</dd>
+                                                            </div>
+                                                        ))}
+                                                    </dl>
+                                                )}
+                                            </div>
+                                        )
+                                    ) : (
+                                        (() => {
+                                            const activeMetrics = telemetryBuckets[telemetryTab] || [];
+                                            if (activeMetrics.length === 0) {
+                                                return (
+                                                    <div className="mm3d-telemetry-tab-empty">
+                                                        {t('microModule3D.telemetryTabEmpty')}
+                                                    </div>
+                                                );
+                                            }
+                                            return (
+                                                <dl className="mm3d-detail-grid is-compact mm3d-live-metrics-dl">
+                                                    {activeMetrics.map((m) => (
+                                                        <div
+                                                            key={m.pointKey}
+                                                            className={`mm3d-detail-row${m.isAlarm ? ' is-alarm' : ''}`}
+                                                            style={m.isAlarm ? { color: deviceAlarmColor } : undefined}
+                                                        >
+                                                            <dt style={m.isAlarm ? { color: deviceAlarmColor } : undefined}>{m.label}</dt>
+                                                            <dd style={m.isAlarm ? { color: deviceAlarmColor } : undefined}>{m.formatted}</dd>
+                                                        </div>
+                                                    ))}
+                                                </dl>
+                                            );
+                                        })()
+                                    )}
+                                </>
+                            );
+                        })()}
                     </section>
                 )}
 

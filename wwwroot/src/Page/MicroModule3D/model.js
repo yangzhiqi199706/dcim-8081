@@ -1,9 +1,11 @@
 import { resolveI18nToken, t } from '../../i18n';
 import {
     normalizeAlarmLightStripConfig,
+    normalizeCommandControlConfig,
     normalizeRackAssetBinding,
     normalizeTelemetryBinding,
     normalizeThermalOverlayConfig,
+    normalizeVideoMonitorConfig,
 } from './telemetry';
 
 export const MICRO_MODULE_3D_CLASS = 'microModule3D';
@@ -21,7 +23,158 @@ export const SIDE_SCREEN_KINDS = Object.freeze([
     'largePortrait',
 ]);
 export const HEADER_SCREEN_KINDS = Object.freeze(['none', 'strip']);
-export const BACKGROUND_MODES = Object.freeze(['light', 'transparent']);
+export const COCKPIT_TOP_KINDS = Object.freeze([
+    'assetKpi',
+    'dcimKpi',
+    'hybridKpi',
+    'energyKpi',
+    'alarmTicker',
+    'moduleTitle',
+    'none',
+]);
+export const COCKPIT_ASSET_SLOT_KINDS = Object.freeze([
+    'asset:assetType',
+    'asset:assetStatus',
+    'asset:assetWarranty',
+    'asset:assetModel',
+    'asset:cabinetRank',
+    'asset:columnCapacity',
+    'asset:cabinetPower',
+    'asset:cabinetWeight',
+]);
+export const COCKPIT_DCIM_SLOT_KINDS = Object.freeze([
+    'dcim:customTelemetry',
+    'dcim:alarmList',
+    'dcim:coolingTelemetry',
+    'dcim:powerTelemetry',
+    'dcim:thermalProfile',
+    'dcim:deviceStatus',
+    'dcim:lightStripStatus',
+]);
+export const COCKPIT_ALL_SLOT_VALUES = Object.freeze([
+    'none',
+    ...COCKPIT_ASSET_SLOT_KINDS,
+    ...COCKPIT_DCIM_SLOT_KINDS,
+]);
+export const COCKPIT_SLOT_KEYS = Object.freeze([
+    'leftTop',
+    'leftMid',
+    'leftBottom',
+    'rightTop',
+    'rightMid',
+    'rightBottom',
+]);
+export const COCKPIT_DEFAULT_SLOTS = Object.freeze({
+    leftTop: 'asset:assetType',
+    leftMid: 'asset:assetStatus',
+    leftBottom: 'asset:assetWarranty',
+    rightTop: 'asset:assetModel',
+    rightMid: 'asset:cabinetRank',
+    rightBottom: 'asset:columnCapacity',
+});
+export const COCKPIT_PRESETS = Object.freeze({
+    asset: Object.freeze({
+        topKind: 'assetKpi',
+        showTop: true,
+        showLeft: true,
+        showRight: true,
+        slots: COCKPIT_DEFAULT_SLOTS,
+    }),
+    dcim: Object.freeze({
+        topKind: 'dcimKpi',
+        showTop: true,
+        showLeft: true,
+        showRight: true,
+        slots: Object.freeze({
+            leftTop: 'dcim:alarmList',
+            leftMid: 'dcim:coolingTelemetry',
+            leftBottom: 'dcim:powerTelemetry',
+            rightTop: 'dcim:thermalProfile',
+            rightMid: 'dcim:deviceStatus',
+            rightBottom: 'dcim:lightStripStatus',
+        }),
+    }),
+    hybrid: Object.freeze({
+        topKind: 'dcimKpi',
+        showTop: true,
+        showLeft: true,
+        showRight: true,
+        slots: Object.freeze({
+            leftTop: 'dcim:alarmList',
+            leftMid: 'dcim:coolingTelemetry',
+            leftBottom: 'dcim:powerTelemetry',
+            rightTop: 'asset:assetType',
+            rightMid: 'asset:cabinetRank',
+            rightBottom: 'asset:columnCapacity',
+        }),
+    }),
+    topOnly: Object.freeze({
+        topKind: 'assetKpi',
+        showTop: true,
+        showLeft: false,
+        showRight: false,
+        slots: COCKPIT_DEFAULT_SLOTS,
+    }),
+});
+
+const normalizeCockpitPointBinding = (raw) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return { label: '', deviceId: '', deviceName: '', pointKey: '', pointLabel: '', unit: '' };
+    }
+    return {
+        label: String(raw.label || '').trim().slice(0, 48),
+        deviceId: String(raw.deviceId || '').trim().slice(0, 64),
+        deviceName: String(raw.deviceName || '').trim().slice(0, 120),
+        pointKey: String(raw.pointKey || '').trim().slice(0, 120),
+        pointLabel: String(raw.pointLabel || '').trim().slice(0, 120),
+        unit: String(raw.unit || '').trim().slice(0, 24),
+    };
+};
+
+export const normalizeAssetOverlayConfig = (raw) => {
+    const rawObj = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : null;
+    const rawSlots = (rawObj && rawObj.slots && typeof rawObj.slots === 'object' && !Array.isArray(rawObj.slots))
+        ? rawObj.slots
+        : {};
+    const slots = {};
+    COCKPIT_SLOT_KEYS.forEach((key) => {
+        const candidate = rawSlots[key];
+        slots[key] = COCKPIT_ALL_SLOT_VALUES.includes(candidate) ? candidate : COCKPIT_DEFAULT_SLOTS[key];
+    });
+    const rawTopKind = rawObj && rawObj.topKind;
+    const topKind = COCKPIT_TOP_KINDS.includes(rawTopKind)
+        ? rawTopKind
+        : (rawObj && rawObj.showTop === false ? 'none' : 'assetKpi');
+    const rawTopBindings = (rawObj && Array.isArray(rawObj.topBindings)) ? rawObj.topBindings : [];
+    const topBindings = [0, 1, 2, 3].map((idx) => normalizeCockpitPointBinding(rawTopBindings[idx]));
+    const rawSlotConfigs = (rawObj && rawObj.slotConfigs && typeof rawObj.slotConfigs === 'object' && !Array.isArray(rawObj.slotConfigs))
+        ? rawObj.slotConfigs
+        : {};
+    const slotConfigs = {};
+    COCKPIT_SLOT_KEYS.forEach((key) => {
+        const sc = rawSlotConfigs[key];
+        if (sc && typeof sc === 'object' && !Array.isArray(sc)) {
+            const list = Array.isArray(sc.bindings) ? sc.bindings.slice(0, 8).map(normalizeCockpitPointBinding) : [];
+            const title = String(sc.title || '').trim().slice(0, 48);
+            if (title || list.some((b) => b.deviceId || b.pointKey || b.label)) {
+                slotConfigs[key] = { title, bindings: list };
+            }
+        }
+    });
+    return {
+        enabled: Boolean(rawObj && rawObj.enabled),
+        defaultHidden: Boolean(rawObj && rawObj.defaultHidden),
+        showTop: rawObj ? (rawObj.showTop !== false && topKind !== 'none') : true,
+        showLeft: rawObj ? rawObj.showLeft !== false : true,
+        showRight: rawObj ? rawObj.showRight !== false : true,
+        topKind,
+        slots,
+        topBindings,
+        slotConfigs,
+    };
+};
+
+export const BACKGROUND_MODES = Object.freeze(['light', 'darkBlue', 'transparent']);
 export const ROTATE_DIRECTIONS = Object.freeze(['cw', 'ccw']);
 
 export const HEADER_BEAM_HEIGHT_MM = 240;
@@ -146,13 +299,42 @@ const prepareStoredSlot = (slotRaw) => {
     return cloned;
 };
 
+export const normalizeEndLogoConfig = (raw) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return {
+            enabled: false,
+            mode: 'image',
+            text: '',
+            imageUrl: '',
+            color: '#e2f1ff',
+            widthMm: 860,
+            heightMm: 220,
+        };
+    }
+    const rawW = Number(raw.widthMm);
+    const rawH = Number(raw.heightMm);
+    return {
+        enabled: Boolean(raw.enabled),
+        mode: raw.mode === 'text' ? 'text' : 'image',
+        text: String(raw.text || '').trim().slice(0, 60),
+        imageUrl: String(raw.imageUrl || '').trim(),
+        color: /^#[0-9a-f]{6}$/i.test(String(raw.color || '')) ? String(raw.color) : '#e2f1ff',
+        widthMm: Number.isFinite(rawW) ? Math.max(120, Math.min(1200, Math.round(rawW))) : 860,
+        heightMm: Number.isFinite(rawH) ? Math.max(60, Math.min(500, Math.round(rawH))) : 220,
+    };
+};
+
 const prepareStoredEnd = (endRaw) => {
     const src = endRaw && typeof endRaw === 'object' && !Array.isArray(endRaw) ? endRaw : {};
-    return {
+    const out = {
         left: prepareStoredSlot(src.left),
         right: prepareStoredSlot(src.right),
         header: prepareStoredSlot(src.header),
     };
+    if (src.logo && typeof src.logo === 'object' && !Array.isArray(src.logo)) {
+        out.logo = normalizeEndLogoConfig(src.logo);
+    }
+    return out;
 };
 
 const prepareStoredDevice = (item, rowKey = 'A', index = 0) => {
@@ -422,6 +604,18 @@ export const parseMicroModule3DSource = (rawConfig) => {
         draft.thermalOverlay = deepClone(rawConfig.thermalOverlay);
     }
 
+    if (rawConfig.assetOverlay && typeof rawConfig.assetOverlay === 'object' && !Array.isArray(rawConfig.assetOverlay)) {
+        draft.assetOverlay = normalizeAssetOverlayConfig(rawConfig.assetOverlay);
+    }
+
+    if (rawConfig.commandControl && typeof rawConfig.commandControl === 'object' && !Array.isArray(rawConfig.commandControl)) {
+        draft.commandControl = normalizeCommandControlConfig(rawConfig.commandControl);
+    }
+
+    if (rawConfig.videoMonitor && typeof rawConfig.videoMonitor === 'object' && !Array.isArray(rawConfig.videoMonitor)) {
+        draft.videoMonitor = normalizeVideoMonitorConfig(rawConfig.videoMonitor);
+    }
+
     if (Object.keys(corrupted).length > 0) {
         draft.__corrupted = corrupted;
     }
@@ -497,22 +691,34 @@ export const sanitizeDraftForCommit = (draft) => {
             B: (Array.isArray(draft.rows && draft.rows.B) ? draft.rows.B : []).map(sanitizeDeviceForCommit),
         },
         ends: {
-            front: {
-                left: sanitizeScreenSlotForCommit(draft.ends && draft.ends.front && draft.ends.front.left, false),
-                right: sanitizeScreenSlotForCommit(draft.ends && draft.ends.front && draft.ends.front.right, false),
-                header: sanitizeScreenSlotForCommit(draft.ends && draft.ends.front && draft.ends.front.header, true),
-            },
-            rear: {
-                left: sanitizeScreenSlotForCommit(draft.ends && draft.ends.rear && draft.ends.rear.left, false),
-                right: sanitizeScreenSlotForCommit(draft.ends && draft.ends.rear && draft.ends.rear.right, false),
-                header: sanitizeScreenSlotForCommit(draft.ends && draft.ends.rear && draft.ends.rear.header, true),
-            },
+            front: (() => {
+                const fe = {
+                    left: sanitizeScreenSlotForCommit(draft.ends && draft.ends.front && draft.ends.front.left, false),
+                    right: sanitizeScreenSlotForCommit(draft.ends && draft.ends.front && draft.ends.front.right, false),
+                    header: sanitizeScreenSlotForCommit(draft.ends && draft.ends.front && draft.ends.front.header, true),
+                };
+                const fLogo = normalizeEndLogoConfig(draft.ends && draft.ends.front && draft.ends.front.logo);
+                if (fLogo.enabled || fLogo.imageUrl || fLogo.text) fe.logo = fLogo;
+                return fe;
+            })(),
+            rear: (() => {
+                const re = {
+                    left: sanitizeScreenSlotForCommit(draft.ends && draft.ends.rear && draft.ends.rear.left, false),
+                    right: sanitizeScreenSlotForCommit(draft.ends && draft.ends.rear && draft.ends.rear.right, false),
+                    header: sanitizeScreenSlotForCommit(draft.ends && draft.ends.rear && draft.ends.rear.header, true),
+                };
+                const rLogo = normalizeEndLogoConfig(draft.ends && draft.ends.rear && draft.ends.rear.logo);
+                if (rLogo.enabled || rLogo.imageUrl || rLogo.text) re.logo = rLogo;
+                return re;
+            })(),
         },
         appearance: {
             roof: Boolean(draft.appearance && draft.appearance.roof),
             trays: Boolean(draft.appearance && draft.appearance.trays),
             labels: Boolean(draft.appearance && draft.appearance.labels),
-            background: draft.appearance && draft.appearance.background === 'transparent' ? 'transparent' : 'light',
+            background: BACKGROUND_MODES.includes(draft.appearance && draft.appearance.background)
+                ? draft.appearance.background
+                : 'light',
         },
         view: {
             azimuthDeg: Number(draft.view && draft.view.azimuthDeg),
@@ -529,8 +735,51 @@ export const sanitizeDraftForCommit = (draft) => {
         committed.alarmLightStrip = cleanStrip;
     }
     const cleanThermal = normalizeThermalOverlayConfig(draft.thermalOverlay);
-    if (cleanThermal && (cleanThermal.enabled || cleanThermal.minTempC !== 18 || cleanThermal.maxTempC !== 32 || !cleanThermal.showHeatmap || !cleanThermal.showAirflow)) {
+    if (
+        cleanThermal
+        && (
+            cleanThermal.enabled
+            || cleanThermal.minTempC !== 18
+            || cleanThermal.maxTempC !== 32
+            || !cleanThermal.showHeatmap
+            || !cleanThermal.showAirflow
+            || (Array.isArray(cleanThermal.sensors) && cleanThermal.sensors.length > 0)
+        )
+    ) {
         committed.thermalOverlay = cleanThermal;
+    }
+    const cleanAssetOverlay = normalizeAssetOverlayConfig(draft.assetOverlay);
+    const hasCustomSlots = COCKPIT_SLOT_KEYS.some((k) => cleanAssetOverlay.slots[k] !== COCKPIT_DEFAULT_SLOTS[k]);
+    const hasManualBindings = cleanAssetOverlay.topBindings.some((b) => b.deviceId && b.pointKey)
+        || Object.keys(cleanAssetOverlay.slotConfigs).length > 0;
+    if (
+        cleanAssetOverlay.enabled
+        || cleanAssetOverlay.defaultHidden
+        || !cleanAssetOverlay.showTop
+        || !cleanAssetOverlay.showLeft
+        || !cleanAssetOverlay.showRight
+        || cleanAssetOverlay.topKind !== 'assetKpi'
+        || hasCustomSlots
+        || hasManualBindings
+    ) {
+        committed.assetOverlay = cleanAssetOverlay;
+    }
+    const cleanCommandControl = normalizeCommandControlConfig(draft.commandControl);
+    if (
+        cleanCommandControl.enabled
+        || cleanCommandControl.commands.length > 0
+        || cleanCommandControl.title
+        || cleanCommandControl.requireConfirm === false
+    ) {
+        committed.commandControl = cleanCommandControl;
+    }
+    const cleanVideoMonitor = normalizeVideoMonitorConfig(draft.videoMonitor);
+    if (
+        cleanVideoMonitor.enabled
+        || cleanVideoMonitor.channels.length > 0
+        || cleanVideoMonitor.title
+    ) {
+        committed.videoMonitor = cleanVideoMonitor;
     }
     return committed;
 };

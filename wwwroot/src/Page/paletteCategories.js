@@ -25,7 +25,7 @@ const NAV_ID_TO_CATEGORY = {
     [DOOR_COMPONENTS_NAV_ID]: 'door',
 };
 
-const ASSET_CLASSES = ['cabinetAssets', 'microModule3D', 'assetCapacityChart'];
+const ASSET_CLASSES = ['cabinetAssets', 'microModule3D', 'assetKpiStrip', 'assetCapacityChart'];
 const DOOR_CLASSES = ['doorAttendance', 'doorStatusCard', 'doorRemoteControl', 'doorStatsChart'];
 const INDUSTRIAL_CLASSES = [
     'headerBar',

@@ -29,7 +29,7 @@ test('localizes severity and exported headers in English', () => {
     setLocale('en-US');
     const rows = normalizeAlarmDetails([{ AlarmLevel: '5', TypeName: 'Power alarm' }]);
     expect(rows[0].levelName).toBe(t('auto.k0606'));
-    expect(createAlarmDetailsCsv(rows)).toContain('Alarm name,Severity,Device,Area,Triggered at');
+    expect(createAlarmDetailsCsv(rows)).toContain('Alarm device,Alarm name,Severity,Area,Triggered at');
 });
 
 test('keeps the compact alarm name consistent when a manual refresh returns raw messages', () => {

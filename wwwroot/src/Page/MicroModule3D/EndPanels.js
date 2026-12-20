@@ -6,6 +6,7 @@ import {
     applyEndPreset,
     createScreenSlotForKind,
     deepClone,
+    normalizeEndLogoConfig,
     swapEndSideScreens,
 } from './model';
 import { copyEndConfigToOpposite } from './validate';
@@ -328,6 +329,172 @@ export default function MicroModule3DEndPanels({
         );
     };
 
+    const renderLogoEditor = () => {
+        const endCfg = (draft.ends && draft.ends[activeEnd]) || {};
+        const logo = normalizeEndLogoConfig(endCfg.logo);
+        const updateLogo = (patch) => {
+            const nextEnds = deepClone(draft.ends || {});
+            if (!nextEnds[activeEnd]) {
+                nextEnds[activeEnd] = { left: { kind: 'none' }, right: { kind: 'none' }, header: { kind: 'none' } };
+            }
+            nextEnds[activeEnd].logo = { ...logo, ...patch };
+            onUpdateEnds(nextEnds, `ends.${activeEnd}`);
+        };
+        const handleFileUpload = (ev) => {
+            const file = ev.target && ev.target.files && ev.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                const rawDataUrl = typeof reader.result === 'string' ? reader.result : '';
+                if (!rawDataUrl) return;
+                const img = new window.Image();
+                img.onload = () => {
+                    try {
+                        const maxW = 512;
+                        const maxH = 256;
+                        const scale = Math.min(1, maxW / Math.max(1, img.width), maxH / Math.max(1, img.height));
+                        const cw = Math.max(1, Math.round(img.width * scale));
+                        const ch = Math.max(1, Math.round(img.height * scale));
+                        const canvas = document.createElement('canvas');
+                        canvas.width = cw;
+                        canvas.height = ch;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, cw, ch);
+                        updateLogo({ enabled: true, mode: 'image', imageUrl: canvas.toDataURL('image/png') });
+                    } catch (err) {
+                        updateLogo({ enabled: true, mode: 'image', imageUrl: rawDataUrl });
+                    }
+                };
+                img.onerror = () => {
+                    updateLogo({ enabled: true, mode: 'image', imageUrl: rawDataUrl });
+                };
+                img.src = rawDataUrl;
+            };
+            reader.readAsDataURL(file);
+            ev.target.value = '';
+        };
+
+        return (
+            <div className="mm3d-slot-card" data-testid={`mm3d-end-logo-${activeEnd}`}>
+                <div className="mm3d-slot-card-head">
+                    <strong>{t('microModule3D.endLogoSection')}</strong>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
+                        <span>{t('microModule3D.endLogoEnable')}</span>
+                        <input
+                            type="checkbox"
+                            checked={logo.enabled}
+                            onChange={(e) => updateLogo({ enabled: e.target.checked })}
+                        />
+                    </label>
+                </div>
+                {logo.enabled && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+                        <div className="mm3d-segmented">
+                            <button
+                                type="button"
+                                className={`mm3d-segmented-item${logo.mode === 'image' ? ' is-active' : ''}`}
+                                onClick={() => updateLogo({ mode: 'image' })}
+                            >
+                                {t('microModule3D.endLogoModeImage')}
+                            </button>
+                            <button
+                                type="button"
+                                className={`mm3d-segmented-item${logo.mode === 'text' ? ' is-active' : ''}`}
+                                onClick={() => updateLogo({ mode: 'text' })}
+                            >
+                                {t('microModule3D.endLogoModeText')}
+                            </button>
+                        </div>
+
+                        {logo.mode === 'image' ? (
+                            <>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                    <label className="mm3d-btn" style={{ flex: 1, textAlign: 'center', cursor: 'pointer' }}>
+                                        {t('microModule3D.endLogoUploadBtn')}
+                                        <input
+                                            type="file"
+                                            accept="image/*"
+                                            style={{ display: 'none' }}
+                                            onChange={handleFileUpload}
+                                        />
+                                    </label>
+                                    {logo.imageUrl && (
+                                        <button
+                                            type="button"
+                                            className="mm3d-btn"
+                                            onClick={() => updateLogo({ imageUrl: '' })}
+                                        >
+                                            {t('microModule3D.endLogoClearBtn')}
+                                        </button>
+                                    )}
+                                </div>
+                                {logo.imageUrl && (
+                                    <div style={{ padding: 6, borderRadius: 6, background: '#0b1636', textAlign: 'center' }}>
+                                        <img
+                                            src={logo.imageUrl}
+                                            alt="Logo"
+                                            style={{ maxWidth: '100%', maxHeight: 54, objectFit: 'contain' }}
+                                        />
+                                    </div>
+                                )}
+                                <input
+                                    type="text"
+                                    className="mm3d-input"
+                                    placeholder={t('microModule3D.endLogoUrlPlaceholder')}
+                                    value={logo.imageUrl.startsWith('data:') ? '' : logo.imageUrl}
+                                    onChange={(e) => updateLogo({ imageUrl: e.target.value })}
+                                />
+                            </>
+                        ) : (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <input
+                                    type="text"
+                                    className="mm3d-input"
+                                    style={{ flex: 1 }}
+                                    placeholder={t('microModule3D.endLogoTextPlaceholder')}
+                                    value={logo.text}
+                                    onChange={(e) => updateLogo({ text: e.target.value })}
+                                />
+                                <input
+                                    type="color"
+                                    value={logo.color}
+                                    title={t('microModule3D.endLogoColor')}
+                                    onChange={(e) => updateLogo({ color: e.target.value })}
+                                    style={{ width: 34, height: 30, border: '1px solid #cbd5e1', borderRadius: 4, padding: 2, cursor: 'pointer' }}
+                                />
+                            </div>
+                        )}
+
+                        <div className="mm3d-field-row-2">
+                            <label className="mm3d-field">
+                                <span className="mm3d-field-label">{t('microModule3D.endLogoWidth')}</span>
+                                <input
+                                    type="number"
+                                    className="mm3d-input"
+                                    min={120}
+                                    max={1200}
+                                    value={logo.widthMm}
+                                    onChange={(e) => updateLogo({ widthMm: parseNumericInput(e.target.value) })}
+                                />
+                            </label>
+                            <label className="mm3d-field">
+                                <span className="mm3d-field-label">{t('microModule3D.endLogoHeight')}</span>
+                                <input
+                                    type="number"
+                                    className="mm3d-input"
+                                    min={60}
+                                    max={500}
+                                    value={logo.heightMm}
+                                    onChange={(e) => updateLogo({ heightMm: parseNumericInput(e.target.value) })}
+                                />
+                            </label>
+                        </div>
+                    </div>
+                )}
+            </div>
+        );
+    };
+
     return (
         <div className="mm3d-panel-section" data-testid="mm3d-end-panels">
             <div className="mm3d-segmented" role="tablist">
@@ -413,6 +580,7 @@ export default function MicroModule3DEndPanels({
                 </div>
             )}
 
+            {renderLogoEditor()}
             {renderSlotEditor('left')}
             {renderSlotEditor('right')}
             {renderSlotEditor('header')}

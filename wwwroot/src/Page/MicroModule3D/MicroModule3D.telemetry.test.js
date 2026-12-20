@@ -10,13 +10,19 @@ import {
 import { validateMicroModule3DConfig } from './validate';
 import {
     autoMatchTelemetryMetrics,
+    buildMicroModuleVideoUrl,
     buildThermalFieldFromSnapshot,
     clearMicroModuleAreaCache,
     clearMicroModuleProtocolCache,
     countMicroModuleBindings,
     extractDeviceAvailablePoints,
+    fetchMicroModuleVideoChannels,
+    fetchTelemetryDeviceCatalog,
+    normalizeCommandControlConfig,
     normalizeRackAssetBinding,
+    normalizeVideoMonitorConfig,
     pollMicroModuleTelemetrySnapshot,
+    sendMicroModuleControlCommand,
 } from './telemetry';
 import { createMicroModuleScene } from './scene';
 import { computeMicroModuleLayout } from './layout';
@@ -1702,6 +1708,320 @@ describe('MicroModule3D live DCIM telemetry and cabinet asset data binding', () 
         expect(offStats.structureBuildCount).toBe(1);
 
         sceneInstance.dispose();
+    });
+
+    test('thermal field reads allMetrics while ignoring limit/setpoint temps and supports manual cold-aisle temp sensors', async () => {
+        const cfg = createDefaultMicroModule3DConfig();
+        cfg.thermalOverlay = {
+            enabled: true,
+            showHeatmap: true,
+            showAirflow: true,
+            minTempC: 18,
+            maxTempC: 32,
+            sensors: [
+                {
+                    id: 'ts-front',
+                    label: 'Aisle-Front',
+                    position: 'front',
+                    deviceId: '901',
+                    deviceName: 'TH-Sensor-Front',
+                    pointKey: 'Temp',
+                },
+                {
+                    id: 'ts-rear',
+                    label: 'Aisle-Rear',
+                    position: 'rear',
+                    deviceId: '902',
+                    deviceName: 'TH-Sensor-Rear',
+                    pointKey: 'Temp',
+                },
+            ],
+        };
+
+        const committed = sanitizeDraftForCommit(cfg);
+        expect(committed.thermalOverlay.sensors).toHaveLength(2);
+        expect(committed.thermalOverlay.sensors[0].xNorm).toBeCloseTo(0.16, 2);
+        expect(committed.thermalOverlay.sensors[1].xNorm).toBeCloseTo(0.84, 2);
+
+        // 1) AC allMetrics skips setpoint/limit points (45 C) and picks real return/supply temps
+        const cfgNoSensors = createDefaultMicroModule3DConfig();
+        const acOnlyField = buildThermalFieldFromSnapshot(cfgNoSensors, {
+            'd-b-ac': {
+                kind: 'telemetry',
+                metrics: [
+                    { pointKey: 'RunState', label: 'RunState', valueText: 'OFF' },
+                ],
+                allMetrics: [
+                    { pointKey: 'RunState', label: 'RunState', valueText: 'OFF' },
+                    { pointKey: '\u51b7\u51bb\u6c34\u8fdb\u6c34\u6e29\u5ea6\u9ad8\u9650', label: '\u51b7\u51bb\u6c34\u8fdb\u6c34\u6e29\u5ea6\u9ad8\u9650', valueText: '45' },
+                    { pointKey: KEY_RETURN_TEMP, label: KEY_RETURN_TEMP, valueText: '25.4' },
+                    { pointKey: KEY_SUPPLY_TEMP, label: KEY_SUPPLY_TEMP, valueText: '19.2' },
+                ],
+            },
+        });
+        expect(acOnlyField.sourceMode).toBe('live');
+        expect(acOnlyField.returnAvgC).toBeCloseTo(25.4, 1);
+        expect(acOnlyField.supplyAvgC).toBeCloseTo(19.2, 1);
+        expect(acOnlyField.peakTempC).toBeLessThan(35);
+
+        // 2) Manual cold-aisle sensors polled through pollMicroModuleTelemetrySnapshot drive live thermal field
+        const mockRequester = async (host, route) => {
+            if (route === 'GetDevCommandListKey') {
+                return {
+                    code: 100,
+                    data: [
+                        { DevID: '901', CommandType: 'A1', LastReceiveData: '{"Temp":"21.4(\u2103)"}' },
+                        { DevID: '902', CommandType: 'A1', LastReceiveData: '{"Temp":"24.6(\u2103)"}' },
+                    ],
+                };
+            }
+            return { code: 100, data: [] };
+        };
+        const snap = await pollMicroModuleTelemetrySnapshot(committed, { requester: mockRequester });
+        expect(snap.thermal.sourceMode).toBe('live');
+        expect(snap.thermal.liveSensorCount).toBe(2);
+        expect(snap.thermal.avgTempC).toBeCloseTo(23.0, 1);
+        expect(snap.thermal.peakTempC).toBeCloseTo(24.6, 1);
+        expect(snap.thermal.peakCode).toBe('Aisle-Rear');
+    });
+
+    test('command control config persists, extracts CommandData, dispatches CreateDeviceCommandSendKey, and toggles preview bar button', async () => {
+        restoreCanvas2D = installMock2DCanvasContext();
+
+        // 1) Catalog extracts preset CommandData from GetDeviceListKey
+        const catalog = await fetchTelemetryDeviceCatalog('', async (host, route) => {
+            if (route === 'GetDeviceListKey') {
+                return {
+                    code: 100,
+                    data: [
+                        {
+                            id: '301',
+                            DeviceName: 'Precision-AC-1',
+                            CommandData: [
+                                { label: 'Power On', value: '01 06 00 01 00 01' },
+                                { label: 'Power Off', value: '01 06 00 01 00 00' },
+                            ],
+                        },
+                    ],
+                };
+            }
+            return { code: 100, data: [] };
+        });
+        expect(catalog).toHaveLength(1);
+        expect(catalog[0].commands).toHaveLength(2);
+        expect(catalog[0].commands[0]).toEqual({ label: 'Power On', value: '01 06 00 01 00 01' });
+
+        // 2) Config normalization + commit round-trip
+        const cfg = createDefaultMicroModule3DConfig();
+        cfg.commandControl = normalizeCommandControlConfig({
+            enabled: true,
+            title: 'Module Commands',
+            requireConfirm: true,
+            commands: [
+                {
+                    id: 'cc-ac-on',
+                    label: 'AC-1 Start',
+                    group: 'Cooling',
+                    deviceId: '301',
+                    deviceName: 'Precision-AC-1',
+                    commandLabel: 'Power On',
+                    command: '01 06 00 01 00 01',
+                    tone: 'success',
+                },
+            ],
+        });
+        const committed = sanitizeDraftForCommit(cfg);
+        expect(committed.commandControl.enabled).toBe(true);
+        expect(committed.commandControl.commands).toHaveLength(1);
+
+        // 3) Direct dispatch hits CreateDeviceCommandSendKey
+        const sentCalls = [];
+        await sendMicroModuleControlCommand(committed.commandControl.commands[0], async (host, route, payload) => {
+            sentCalls.push({ host, route, payload });
+            return { code: 100, data: [] };
+        });
+        expect(sentCalls).toHaveLength(1);
+        expect(sentCalls[0].route).toBe('CreateDeviceCommandSendKey');
+        expect(sentCalls[0].payload).toEqual({
+            DevID: '301',
+            Command: '01 06 00 01 00 01',
+            RecvData: '',
+            SendState: '0',
+        });
+
+        // 4) Preview viewport shows Command Control button only when enabled, and dispatches after inline confirm
+        httpsend.getDataFrom.mockImplementation(async (host, route, payload) => {
+            if (route === 'CreateDeviceCommandSendKey') {
+                return { code: 100, data: payload };
+            }
+            return { code: 100, data: [] };
+        });
+
+        await act(async () => {
+            root.render(
+                <MicroModule3DViewport
+                    config={committed}
+                    width={960}
+                    height={540}
+                    rendererFactory={createHeadlessRendererFactory()}
+                />
+            );
+        });
+        await flushAsync(5);
+
+        const cmdBtn = container.querySelector('[data-testid="mm3d-command-control-btn"]');
+        expect(cmdBtn).toBeTruthy();
+        await act(async () => {
+            cmdBtn.click();
+        });
+        expect(container.querySelector('[data-testid="mm3d-command-control-panel"]')).toBeTruthy();
+
+        const execBtn = container.querySelector('[data-testid="mm3d-cmd-exec-cc-ac-on"]');
+        expect(execBtn).toBeTruthy();
+        await act(async () => {
+            execBtn.click();
+        });
+        const confirmOk = container.querySelector('[data-testid="mm3d-cmd-confirm-ok-cc-ac-on"]');
+        expect(confirmOk).toBeTruthy();
+        await act(async () => {
+            confirmOk.click();
+        });
+        expect(httpsend.getDataFrom).toHaveBeenCalledWith(
+            '',
+            'CreateDeviceCommandSendKey',
+            expect.objectContaining({ DevID: '301', Command: '01 06 00 01 00 01' })
+        );
+
+        // Disabled command control hides bottom bar button
+        const disabledCfg = { ...committed, commandControl: { ...committed.commandControl, enabled: false } };
+        await act(async () => {
+            root.render(
+                <MicroModule3DViewport
+                    config={disabledCfg}
+                    width={960}
+                    height={540}
+                    rendererFactory={createHeadlessRendererFactory()}
+                />
+            );
+        });
+        expect(container.querySelector('[data-testid="mm3d-command-control-btn"]')).toBeNull();
+    });
+
+    test('video monitor config persists, fetches camera channels, builds player URL, and toggles preview video panel', async () => {
+        restoreCanvas2D = installMock2DCanvasContext();
+
+        // 1a) Fetch camera channels via modern same-origin /api/v1/video/catalog gateway
+        const modernChannels = await fetchMicroModuleVideoChannels(null, async (qs) => {
+            if (qs.startsWith('operation=devices')) {
+                return { code: 0, data: { list: [{ deviceId: '34020000001320000001', name: '34020000001320000001', online: true }] } };
+            }
+            if (qs.startsWith('operation=tree')) {
+                return {
+                    code: 0,
+                    data: {
+                        list: [
+                            { channelId: '34020000001310000001', name: 'Camera 01', online: true, parent: false },
+                            { channelId: '34020000001370000001', name: 'AudioOut1', online: true, parent: false },
+                        ],
+                    },
+                };
+            }
+            return null;
+        });
+        expect(modernChannels).toEqual([
+            { label: '34020000001320000001[Camera 01]', value: '34020000001320000001_34020000001310000001', online: true },
+        ]);
+
+        // 1b) Fetch camera channels via legacy 18080 video API fallback
+        const channels = await fetchMicroModuleVideoChannels(async (url) => {
+            if (url.startsWith('api/user/login')) return { code: 0, data: { accessToken: 'tok' } };
+            if (url.startsWith('api/device/query/devices')) {
+                return { code: 0, data: { list: [{ deviceId: '3402001', name: 'NVR-01' }] } };
+            }
+            if (url.startsWith('api/device/query/tree/3402001')) {
+                return {
+                    code: 0,
+                    data: {
+                        list: [
+                            { id: 'ch01', name: 'Aisle-Front-Cam' },
+                            { id: 'ch02', name: 'Aisle-Rear-Cam' },
+                        ],
+                    },
+                };
+            }
+            return null;
+        });
+        expect(channels).toEqual([
+            { label: 'NVR-01[Aisle-Front-Cam]', value: '3402001_ch01' },
+            { label: 'NVR-01[Aisle-Rear-Cam]', value: '3402001_ch02' },
+        ]);
+
+        // 2) URL builder generates donghuan-video-list.html?channel=... for immediate auto-play
+        expect(buildMicroModuleVideoUrl(['3402001_ch01'], 'http://192.168.1.100:8086/')).toBe(
+            'http://192.168.1.100:8086/donghuan-video-list.html?channel=3402001_ch01'
+        );
+
+        // 3) Config normalization + commit round-trip
+        const cfg = createDefaultMicroModule3DConfig();
+        cfg.videoMonitor = normalizeVideoMonitorConfig({
+            enabled: true,
+            title: 'Aisle Cameras',
+            channels: [
+                { id: 'vc-1', channelId: '3402001_ch01', label: 'Front Cam' },
+                { id: 'vc-2', channelId: '3402001_ch02', label: 'Rear Cam' },
+            ],
+        });
+        const committed = sanitizeDraftForCommit(cfg);
+        expect(committed.videoMonitor.enabled).toBe(true);
+        expect(committed.videoMonitor.channels).toHaveLength(2);
+
+        // 4) Preview viewport shows Video Monitor button when enabled and switches channels in iframe
+        await act(async () => {
+            root.render(
+                <MicroModule3DViewport
+                    config={committed}
+                    width={960}
+                    height={540}
+                    rendererFactory={createHeadlessRendererFactory()}
+                />
+            );
+        });
+        await flushAsync(5);
+
+        const videoBtn = container.querySelector('[data-testid="mm3d-video-monitor-btn"]');
+        expect(videoBtn).toBeTruthy();
+        await act(async () => {
+            videoBtn.click();
+        });
+        const videoPanel = container.querySelector('[data-testid="mm3d-video-monitor-panel"]');
+        expect(videoPanel).toBeTruthy();
+        const iframe = container.querySelector('[data-testid="mm3d-video-monitor-iframe"]');
+        expect(iframe).toBeTruthy();
+        expect(iframe.getAttribute('src')).toContain('donghuan-video-list.html?channel=3402001_ch01');
+
+        // Switch to second channel
+        const ch2Btn = container.querySelector('[data-testid="mm3d-video-ch-vc-2"]');
+        expect(ch2Btn).toBeTruthy();
+        await act(async () => {
+            ch2Btn.click();
+        });
+        expect(container.querySelector('[data-testid="mm3d-video-monitor-iframe"]').getAttribute('src')).toContain(
+            'donghuan-video-list.html?channel=3402001_ch02'
+        );
+
+        // Disabled video monitor hides bottom bar button
+        const disabledCfg = { ...committed, videoMonitor: { ...committed.videoMonitor, enabled: false } };
+        await act(async () => {
+            root.render(
+                <MicroModule3DViewport
+                    config={disabledCfg}
+                    width={960}
+                    height={540}
+                    rendererFactory={createHeadlessRendererFactory()}
+                />
+            );
+        });
+        expect(container.querySelector('[data-testid="mm3d-video-monitor-btn"]')).toBeNull();
     });
 });
 

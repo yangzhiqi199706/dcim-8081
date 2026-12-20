@@ -3863,7 +3863,7 @@ function DesignerApp() {
                                                         y: 0,
                                                         width: safeStageWidth,
                                                         height: safeStageHeight,
-                                                        fill: '#0b1420',
+                                                        fill: '#040B38',
                                                         id: 'canvasBackground',
                                                         draggable: false,
                                                         alarmCatch: '1',

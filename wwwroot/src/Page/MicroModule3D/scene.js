@@ -905,6 +905,7 @@ const computeStructureGeometrySig = (cfg) => {
                 left: mapSlot(en.left),
                 right: mapSlot(en.right),
                 header: mapSlot(en.header),
+                logo: en.logo || null,
             }
             : en
     );
@@ -1005,6 +1006,7 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
     let pullAnim = null; // { assetId, from, to, startMs, durationMs }
     let assetPullProgressById = new Map();
     let focusOffsetM = { x: 0, y: 0, z: 0 };
+    let cockpitLayoutMode = 'none';
     let savedPreRackCamera = null;
     let camTween = null;
 
@@ -1271,12 +1273,13 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
     };
 
     const applyBackgroundMode = () => {
-        const isTransparentBg = Boolean(currentConfig && currentConfig.appearance && currentConfig.appearance.background === 'transparent');
+        const bgMode = currentConfig && currentConfig.appearance && currentConfig.appearance.background;
+        const useTransparentCanvas = bgMode === 'transparent' || bgMode === 'darkBlue';
         if (floorMesh) {
-            floorMesh.visible = !isTransparentBg;
+            floorMesh.visible = !useTransparentCanvas;
         }
         if (renderer && typeof renderer.setClearColor === 'function') {
-            if (isTransparentBg) {
+            if (useTransparentCanvas) {
                 renderer.setClearColor(0x000000, 0);
             } else {
                 renderer.setClearColor(0xeef3f9, 1);
@@ -1961,7 +1964,11 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
             ? thermalOverlayOverride.showAirflow
             : cfgTherm.showAirflow;
         const field = (currentTelemetry && currentTelemetry.thermal)
-            || buildThermalFieldFromSnapshot(currentConfig, (currentTelemetry && currentTelemetry.byUid) || {});
+            || buildThermalFieldFromSnapshot(
+                currentConfig,
+                (currentTelemetry && currentTelemetry.byUid) || {},
+                (currentTelemetry && currentTelemetry.thermalSensorReadings) || {}
+            );
         return {
             active: Boolean(effEnabled && (showHeatmap || showAirflow)),
             showHeatmap: Boolean(effEnabled && showHeatmap),
@@ -2866,15 +2873,18 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
             }
             const isRowB = currentLayout.rowMode === 'double' && targetRackItem.rowKey === 'B';
             const targetAz = isRowB ? 200 : 20;
-            const targetEl = 15;
-            const targetZoom = 2.42;
+            const isSide = cockpitLayoutMode === 'sidePanels';
+            const isTopOnly = cockpitLayoutMode === 'topOnly';
+            const targetEl = isSide ? 18 : (isTopOnly ? 17 : 15);
+            const targetZoom = isSide ? 1.16 : (isTopOnly ? 1.45 : 2.42);
             const azRad = targetAz * DEG_TO_RAD;
-            const rightShiftM = viewportW >= 560 ? 0.46 : 0;
+            const rightShiftM = isSide ? 0 : (isTopOnly ? (viewportW >= 560 ? 0.22 : 0) : (viewportW >= 560 ? 0.46 : 0));
+            const offsetScale = isSide ? 0.25 : (isTopOnly ? 0.45 : 1);
             const bounds = currentLayout.boundsMm;
             const targetOffset = {
-                x: (targetRackItem.centerMm.x - bounds.center.x) * MM_TO_M + Math.cos(azRad) * rightShiftM,
-                y: (targetRackItem.centerMm.y - bounds.center.y) * MM_TO_M,
-                z: (targetRackItem.centerMm.z - bounds.center.z) * MM_TO_M - Math.sin(azRad) * rightShiftM,
+                x: (targetRackItem.centerMm.x - bounds.center.x) * MM_TO_M * offsetScale + Math.cos(azRad) * rightShiftM,
+                y: (targetRackItem.centerMm.y - bounds.center.y) * MM_TO_M * offsetScale,
+                z: (targetRackItem.centerMm.z - bounds.center.z) * MM_TO_M * offsetScale - Math.sin(azRad) * rightShiftM,
             };
             camTween = {
                 fromAz: azimuthDeg,
@@ -3510,6 +3520,85 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 );
                 registerEndOpaqueMesh(endKey, handleMesh, 'doorHandle');
             });
+
+            // Mount custom top-left Logo on left solid panel (Front & Rear independent)
+            const endLogo = currentConfig && currentConfig.ends && currentConfig.ends[endKey]
+                ? currentConfig.ends[endKey].logo
+                : null;
+            if (endLogo && endLogo.enabled && (endLogo.mode === 'text' ? Boolean(endLogo.text) : Boolean(endLogo.imageUrl))) {
+                const leftSurf = surf.left;
+                const logoWMm = Math.min(Math.max(120, Number(endLogo.widthMm) || 860), Math.max(120, leftSurf.widthMm - 60));
+                const logoHMm = Math.min(Math.max(60, Number(endLogo.heightMm) || 220), Math.max(60, leftSurf.heightMm * 0.35));
+                const logoW = logoWMm * MM_TO_M;
+                const logoH = logoHMm * MM_TO_M;
+                const logoY = (leftSurf.centerMm.y + leftSurf.heightMm / 2 - logoHMm / 2 - 48) * MM_TO_M;
+                const logoZ = leftSurf.centerMm.z * MM_TO_M;
+                const logoX = doorPlaneX + normalX * (frameThicknessM / 2 + 0.008);
+
+                const logoKey = `endLogo:${endKey}:${endLogo.mode}:${endLogo.color || ''}:${endLogo.text || ''}:${(endLogo.imageUrl || '').slice(0, 80)}:${(endLogo.imageUrl || '').length}`;
+                const logoTex = acquireDynamicTexture(logoKey, () => {
+                    if (typeof document === 'undefined') return null;
+                    const canvas = document.createElement('canvas');
+                    canvas.width = 512;
+                    canvas.height = 160;
+                    const ctx = canvas.getContext('2d');
+                    if (!ctx) return null;
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    const tex = new THREE.CanvasTexture(canvas);
+                    tex.minFilter = THREE.LinearFilter;
+                    tex.magFilter = THREE.LinearFilter;
+
+                    if (endLogo.mode === 'text') {
+                        ctx.fillStyle = endLogo.color || '#e2f1ff';
+                        ctx.font = '700 62px -apple-system, BlinkMacSystemFont, "Microsoft YaHei", sans-serif';
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.shadowColor = 'rgba(56, 189, 248, 0.55)';
+                        ctx.shadowBlur = 12;
+                        ctx.fillText(String(endLogo.text || '').slice(0, 24), canvas.width / 2, canvas.height / 2, canvas.width - 28);
+                        tex.needsUpdate = true;
+                    } else if (endLogo.imageUrl && typeof window !== 'undefined' && window.Image) {
+                        const img = new window.Image();
+                        img.crossOrigin = 'anonymous';
+                        img.onload = () => {
+                            if (disposed) return;
+                            ctx.clearRect(0, 0, canvas.width, canvas.height);
+                            const pad = 10;
+                            const availW = canvas.width - pad * 2;
+                            const availH = canvas.height - pad * 2;
+                            const ratio = Math.min(availW / Math.max(1, img.width), availH / Math.max(1, img.height));
+                            const dw = img.width * ratio;
+                            const dh = img.height * ratio;
+                            ctx.drawImage(img, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+                            tex.needsUpdate = true;
+                            needsRender = true;
+                            requestLoop();
+                        };
+                        img.src = endLogo.imageUrl;
+                    }
+                    return tex;
+                });
+
+                if (logoTex) {
+                    const logoGeo = new THREE.PlaneGeometry(logoW, logoH);
+                    const logoMat = new THREE.MeshBasicMaterial({
+                        map: logoTex,
+                        transparent: true,
+                        alphaTest: 0.02,
+                        side: THREE.DoubleSide,
+                    });
+                    const logoMesh = new THREE.Mesh(logoGeo, logoMat);
+                    logoMesh.rotation.y = normalX > 0 ? (Math.PI / 2) : (-Math.PI / 2);
+                    logoMesh.position.set(logoX, logoY, logoZ);
+                    modelRoot.add(logoMesh);
+                    endVisualBuckets[endKey].push({
+                        mesh: logoMesh,
+                        material: logoMat,
+                        baseOpacity: 1,
+                        isLine: false,
+                    });
+                }
+            }
 
             // Mount active screens on left, right, header
             ['left', 'right', 'header'].forEach((slotKey) => {
@@ -4216,6 +4305,15 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
             if (userAutoRotateEnabled) {
                 needsRender = true;
                 requestLoop();
+            }
+        },
+
+        setCockpitPanelsVisible(modeOrVisible) {
+            if (disposed) return;
+            if (modeOrVisible === 'sidePanels' || modeOrVisible === 'topOnly' || modeOrVisible === 'none') {
+                cockpitLayoutMode = modeOrVisible;
+            } else {
+                cockpitLayoutMode = modeOrVisible ? 'sidePanels' : 'none';
             }
         },
 

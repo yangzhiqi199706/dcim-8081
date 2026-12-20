@@ -123,6 +123,7 @@ describe('paletteCategories 6-category scheme', () => {
             'assetCapacityChart:assetStatus',
             'assetCapacityChart:assetModel',
             'assetCapacityChart:assetWarranty',
+            'assetKpiStrip',
         ]);
 
         const door = getCategoryPaletteItems(DOOR_COMPONENTS_NAV_ID, localizedBasic, localizedTemplates);

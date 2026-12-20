@@ -116,7 +116,7 @@
 
 .alarmList table {
     width: 100%;
-    padding: 0 10px;
+    table-layout: fixed;
 }
 
 .alarmList td,
@@ -130,6 +130,18 @@
     font-weight: 700;
     text-align: left;
 }
+
+.alarmList th,
+.alarmList td:not([colspan]) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding-inline: 5px;
+}
+
+.alarmList th:first-child { width: 21%; }
+.alarmList th:nth-child(2) { width: 22%; }
+.alarmList th:nth-child(3) { width: 16%; }
 
 .alarmList thead {
     position: sticky;

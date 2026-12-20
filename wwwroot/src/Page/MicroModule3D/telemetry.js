@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { mainApiBase } from '../../config/endpoints';
 import { normalizeDataSourceHost } from '../../Assets/dataSource';
 import { readGlobalDataSource } from '../../Assets/globalDataSource';
 import { t } from '../../i18n';
@@ -142,6 +143,348 @@ export const THERMAL_COLOR_STOPS = Object.freeze([
     Object.freeze({ t: 1.0, r: 239, g: 68, b: 68, hex: '#ef4444' }),
 ]);
 
+export const normalizeVideoChannelItem = (raw, idx = 0) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    return {
+        id: trimStr(raw.id, 64) || `vc-${idx + 1}`,
+        channelId: trimStr(raw.channelId, 160),
+        label: trimStr(raw.label, 120),
+    };
+};
+
+export const normalizeVideoMonitorConfig = (raw) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return {
+            enabled: false,
+            title: '',
+            channels: [],
+        };
+    }
+    const channels = Array.isArray(raw.channels)
+        ? raw.channels
+            .slice(0, 16)
+            .map((item, idx) => normalizeVideoChannelItem(item, idx))
+            .filter(Boolean)
+        : [];
+    return {
+        enabled: Boolean(raw.enabled),
+        title: trimStr(raw.title, 80),
+        channels,
+    };
+};
+
+const readVideoAuthToken = () => {
+    if (typeof window === 'undefined') return '';
+    const pick = (store) => {
+        if (!store) return '';
+        return trimStr(store.getItem('token') || store.getItem('wl') || '', 2048);
+    };
+    try {
+        const own = pick(window.localStorage);
+        if (own) return own;
+    } catch (err) {
+        // ignore storage errors
+    }
+    try {
+        if (window.parent && window.parent !== window) {
+            const parentTok = pick(window.parent.localStorage);
+            if (parentTok) return parentTok;
+        }
+    } catch (err) {
+        // ignore cross-origin parent errors
+    }
+    return '';
+};
+
+const defaultVideoCatalogFetcher = async (queryString) => {
+    if (typeof fetch !== 'function') return null;
+    const token = readVideoAuthToken();
+    const base = mainApiBase ? (mainApiBase.endsWith('/') ? mainApiBase.slice(0, -1) : mainApiBase) : '';
+    const url = `${base}/api/v1/video/catalog?${queryString}`;
+    const headers = { Accept: 'application/json' };
+    if (token) {
+        headers.Authorization = `Bearer ${token}`;
+    }
+    const resp = await fetch(url, {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers,
+    });
+    if (!resp || !resp.ok) return null;
+    return resp.json().catch(() => null);
+};
+
+const parseVideoOnlineFlag = (val) => {
+    if (typeof val === 'string') {
+        const up = val.trim().toUpperCase();
+        if (['1', 'ON', 'ONLINE', 'TRUE'].includes(up)) return true;
+        if (['0', 'OFF', 'OFFLINE', 'FALSE'].includes(up)) return false;
+        return null;
+    }
+    if (val === true || val === 1) return true;
+    if (val === false || val === 0) return false;
+    return null;
+};
+
+const fetchCatalogVideoChannels = async (catalogFetcher = defaultVideoCatalogFetcher) => {
+    const devRes = await catalogFetcher('operation=devices&page=1&count=1000');
+    if (!devRes || Number(devRes.code) !== 0 || !devRes.data || !Array.isArray(devRes.data.list) || devRes.data.list.length === 0) {
+        return [];
+    }
+    const collectLeaves = async (device, parentId, visited) => {
+        if (!parentId || visited.has(parentId) || visited.size >= 48) return [];
+        visited.add(parentId);
+        const qs = `operation=tree&page=1&count=1000&deviceId=${encodeURIComponent(device.deviceId)}&parent=${encodeURIComponent(parentId)}`;
+        const treeRes = await catalogFetcher(qs);
+        if (!treeRes || Number(treeRes.code) !== 0 || !treeRes.data || !Array.isArray(treeRes.data.list)) {
+            return [];
+        }
+        const devOnline = parseVideoOnlineFlag(device.online !== undefined ? device.online : device.onLine);
+        const devLabel = trimStr(device.name, 80) || String(device.deviceId);
+        const out = [];
+        for (let i = 0; i < treeRes.data.list.length; i += 1) {
+            const row = treeRes.data.list[i];
+            if (!row) continue;
+            const chId = trimStr(row.channelId || row.deviceId || row.id, 64);
+            if (!chId) continue;
+            const isParent = row.parent === true || row.parental === 1 || row.parental === '1';
+            if (isParent) {
+                // eslint-disable-next-line no-await-in-loop
+                const nested = await collectLeaves(device, chId, visited);
+                out.push(...nested);
+            } else {
+                const chName = trimStr(row.name, 80) || chId;
+                if (/^(?:audio[\s_-]*out|\u97f3\u9891\u8f93\u51fa)/i.test(chName)) continue;
+                const chOnline = devOnline === false
+                    ? false
+                    : parseVideoOnlineFlag(row.online !== undefined ? row.online : row.status);
+                out.push({
+                    label: `${devLabel}[${chName}]`,
+                    value: `${device.deviceId}_${chId}`,
+                    online: chOnline,
+                });
+            }
+        }
+        return out;
+    };
+
+    const lists = await Promise.all(devRes.data.list.map(async (dev) => {
+        if (!dev || !dev.deviceId) return [];
+        try {
+            return await collectLeaves(dev, String(dev.deviceId), new Set());
+        } catch (err) {
+            return [];
+        }
+    }));
+    return lists.flat();
+};
+
+const defaultVideoRequester = async (url, data = {}) => {
+    const mod = await import('../../Assets/httpsend');
+    const client = mod.default || mod;
+    return typeof client.getDataVideo === 'function' ? client.getDataVideo(url, data) : null;
+};
+
+export const fetchMicroModuleVideoChannels = async (videoRequester = null, catalogFetcher = defaultVideoCatalogFetcher) => {
+    // 1. Modern same-origin DCIM video gateway (/api/v1/video/catalog on 8086)
+    if (!videoRequester) {
+        try {
+            const catalogChannels = await fetchCatalogVideoChannels(catalogFetcher);
+            if (catalogChannels.length > 0) {
+                return catalogChannels;
+            }
+        } catch (err) {
+            // Fall through to legacy 18080 gateway
+        }
+    }
+
+    // 2. Legacy WVP gateway fallback (:18080 via httpsend.getDataVideo)
+    const legacyRequester = videoRequester || defaultVideoRequester;
+    try {
+        const resLogin = await legacyRequester('api/user/login?username=admin&password=551c76780e34e1c1fab9ff85dfc79947', {});
+        if (!resLogin) return [];
+        const resDev = await legacyRequester('api/device/query/devices?page=1&count=100', {});
+        if (!resDev || !resDev.data || !Array.isArray(resDev.data.list) || resDev.data.list.length === 0) {
+            return [];
+        }
+        const lists = await Promise.all(resDev.data.list.map(async (n) => {
+            if (!n || !n.deviceId) return [];
+            try {
+                const channelUrl = `api/device/query/tree/${n.deviceId}?page=1&count=100&parentId=${n.deviceId}&onlyCatalog=false`;
+                const resCh = await legacyRequester(channelUrl, {});
+                if (resCh && resCh.data && Array.isArray(resCh.data.list)) {
+                    return resCh.data.list
+                        .filter((y) => y && y.id !== undefined && y.id !== null)
+                        .map((y) => ({
+                            label: `${trimStr(n.name, 80) || n.deviceId}[${trimStr(y.name, 80) || y.id}]`,
+                            value: `${n.deviceId}_${y.id}`,
+                        }));
+                }
+            } catch (err) {
+                return [];
+            }
+            return [];
+        }));
+        return lists.flat();
+    } catch (err) {
+        return [];
+    }
+};
+
+export const buildMicroModuleVideoUrl = (channelIds = [], baseOverride = null) => {
+    const ids = (Array.isArray(channelIds) ? channelIds : [channelIds])
+        .map((v) => trimStr(typeof v === 'object' && v ? v.channelId : v, 160))
+        .filter(Boolean);
+    if (ids.length === 0) return '';
+    const base = baseOverride !== null && baseOverride !== undefined
+        ? String(baseOverride)
+        : (mainApiBase || '');
+    const prefix = base ? (base.endsWith('/') ? base : `${base}/`) : '';
+    if (ids.length === 1) {
+        return `${prefix}donghuan-video-list.html?channel=${encodeURIComponent(ids[0])}`;
+    }
+    return `${prefix}donghuan-video-list.html?channel=${encodeURIComponent(ids[0])}&channels=${ids.map((id) => encodeURIComponent(id)).join(',')}`;
+};
+
+export const COMMAND_CONTROL_TONES = Object.freeze(['primary', 'success', 'warning', 'danger']);
+
+export const normalizeCommandControlItem = (raw, idx = 0) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const tone = COMMAND_CONTROL_TONES.includes(raw.tone) ? raw.tone : 'primary';
+    return {
+        id: trimStr(raw.id, 64) || `cc-${idx + 1}`,
+        label: trimStr(raw.label, 80),
+        group: trimStr(raw.group, 60),
+        sourceHost: safeNormalizeHost(raw.sourceHost),
+        deviceId: trimStr(raw.deviceId, 64),
+        deviceName: trimStr(raw.deviceName, 160),
+        commandLabel: trimStr(raw.commandLabel, 120),
+        command: trimStr(raw.command, 4096),
+        tone,
+    };
+};
+
+export const normalizeCommandControlConfig = (raw) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return {
+            enabled: false,
+            title: '',
+            requireConfirm: true,
+            commands: [],
+        };
+    }
+    const commands = Array.isArray(raw.commands)
+        ? raw.commands
+            .slice(0, 24)
+            .map((item, idx) => normalizeCommandControlItem(item, idx))
+            .filter(Boolean)
+        : [];
+    return {
+        enabled: Boolean(raw.enabled),
+        title: trimStr(raw.title, 80),
+        requireConfirm: raw.requireConfirm !== false,
+        commands,
+    };
+};
+
+export const sendMicroModuleControlCommand = async (cmdItem, requester = defaultTelemetryRequester) => {
+    if (!cmdItem || typeof cmdItem !== 'object') {
+        throw new Error('command-invalid');
+    }
+    const deviceId = trimStr(cmdItem.deviceId, 64);
+    const command = trimStr(cmdItem.command, 4096);
+    if (!deviceId || !command) {
+        throw new Error('command-missing-fields');
+    }
+    const host = resolveEffectiveSourceHost(cmdItem.sourceHost);
+    const payload = {
+        DevID: deviceId,
+        Command: command,
+        RecvData: '',
+        SendState: '0',
+    };
+
+    // Check slave forwarding metadata if configured via localStorage or device detail
+    let useSlave = false;
+    try {
+        useSlave = typeof window !== 'undefined' && window.localStorage && window.localStorage.getItem('useSlaveId') === '1';
+    } catch (err) {
+        useSlave = false;
+    }
+
+    if (useSlave) {
+        try {
+            const detailRes = await requester(host, 'GetDeviceDetailKey', { id: deviceId });
+            const devDetail = detailRes && Number(detailRes.code) === 100 ? detailRes.data : null;
+            if (devDetail && !Array.isArray(devDetail) && devDetail.SlaveID) {
+                const srvRes = await requester(host, 'GetServerListKey', { ComboBox: 'all' });
+                const srv = srvRes && Array.isArray(srvRes.data)
+                    ? srvRes.data.find((s) => s && String(s.ServerCode) === String(devDetail.ServerCode))
+                    : null;
+                const slaveHost = srv && srv.ServerIP ? safeNormalizeHost(srv.ServerIP) : '';
+                if (!slaveHost) {
+                    throw new Error('command-slave-server-missing');
+                }
+                const slaveSend = await requester(slaveHost, 'CreateDeviceCommandSendKey', {
+                    DevID: String(devDetail.SlaveID),
+                    Command: command,
+                });
+                if (!slaveSend || Number(slaveSend.code) !== 100) {
+                    throw new Error('command-send-failed');
+                }
+                payload.RecvData = 'Accepted by slave server';
+                payload.SendState = '1';
+                await requester(host, 'CreateDeviceCommandSendKey', payload);
+                return { ok: true };
+            }
+        } catch (err) {
+            if (err && (err.message === 'command-slave-server-missing' || err.message === 'command-send-failed')) {
+                throw err;
+            }
+        }
+    }
+
+    const res = await requester(host, 'CreateDeviceCommandSendKey', payload);
+    if (!res || Number(res.code) !== 100) {
+        throw new Error('command-send-failed');
+    }
+    return { ok: true, response: res };
+};
+
+export const THERMAL_SENSOR_POSITIONS = Object.freeze({
+    front: Object.freeze({ key: 'front', xNorm: 0.16, zNorm: 0.5 }),
+    middle: Object.freeze({ key: 'middle', xNorm: 0.5, zNorm: 0.5 }),
+    rear: Object.freeze({ key: 'rear', xNorm: 0.84, zNorm: 0.5 }),
+    rowA: Object.freeze({ key: 'rowA', xNorm: 0.5, zNorm: 0.78 }),
+    rowB: Object.freeze({ key: 'rowB', xNorm: 0.5, zNorm: 0.22 }),
+});
+
+// Exclude threshold/limit/setpoint/alarm keys when auto-picking live air temperature or power values.
+const TELEMETRY_LIMIT_SETPOINT_RE = /\u9ad8\u9650|\u4f4e\u9650|\u4e0a\u9650|\u4e0b\u9650|\u8bbe\u5b9a|\u8bbe\u7f6e|\u9608\u503c|\u62a5\u8b66|\u544a\u8b66|\u4fdd\u62a4|\u504f\u5dee|\u56de\u5dee|\u6b7b\u533a|\u7d22\u5f15|limit|setpoint|alarm|thresh|offset|deadband/i;
+
+export const normalizeThermalSensorBinding = (raw, idx = 0) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const posKey = Object.prototype.hasOwnProperty.call(THERMAL_SENSOR_POSITIONS, raw.position)
+        ? raw.position
+        : 'middle';
+    const preset = THERMAL_SENSOR_POSITIONS[posKey];
+    const xRaw = Number(raw.xNorm);
+    const zRaw = Number(raw.zNorm);
+    const xNorm = Number.isFinite(xRaw) ? Math.max(0.05, Math.min(0.95, Math.round(xRaw * 100) / 100)) : preset.xNorm;
+    const zNorm = Number.isFinite(zRaw) ? Math.max(0.08, Math.min(0.92, Math.round(zRaw * 100) / 100)) : preset.zNorm;
+    return {
+        id: trimStr(raw.id, 64) || `ts-${idx + 1}`,
+        label: trimStr(raw.label, 80),
+        position: posKey,
+        xNorm,
+        zNorm,
+        sourceHost: safeNormalizeHost(raw.sourceHost),
+        deviceId: trimStr(raw.deviceId, 64),
+        deviceName: trimStr(raw.deviceName, 160),
+        pointKey: trimStr(raw.pointKey, 160),
+    };
+};
+
 export const normalizeThermalOverlayConfig = (raw) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
         return {
@@ -160,13 +503,23 @@ export const normalizeThermalOverlayConfig = (raw) => {
     const maxTempC = Number.isFinite(rawMax)
         ? Math.max(minTempC + 2, Math.min(60, Math.round(rawMax * 10) / 10))
         : Math.max(minTempC + 4, DEFAULT_THERMAL_MAX_C);
-    return {
+    const cleanSensors = Array.isArray(raw.sensors)
+        ? raw.sensors
+            .slice(0, 12)
+            .map((s, idx) => normalizeThermalSensorBinding(s, idx))
+            .filter(Boolean)
+        : [];
+    const base = {
         enabled: Boolean(raw.enabled),
         showHeatmap: raw.showHeatmap !== false,
         showAirflow: raw.showAirflow !== false,
         minTempC,
         maxTempC,
     };
+    if (cleanSensors.length > 0) {
+        base.sensors = cleanSensors;
+    }
+    return base;
 };
 
 export const interpolateThermalColorRgb = (tempC, minTempC = DEFAULT_THERMAL_MIN_C, maxTempC = DEFAULT_THERMAL_MAX_C) => {
@@ -619,6 +972,12 @@ export const fetchTelemetryDeviceCatalog = async (rawSourceHost = '', requester 
             linkMode: trimStr(row.LinkMode, 16),
             protocolCode: trimStr(row.ProtocolCode, 64),
             points: extractDeviceAvailablePoints(row),
+            commands: (Array.isArray(row.CommandData) ? row.CommandData : [])
+                .filter((c) => c && c.value !== undefined && c.value !== null && String(c.value).trim() !== '')
+                .map((c) => ({
+                    label: trimStr(c.label !== undefined ? c.label : c.CommandDesc, 120) || trimStr(c.value, 120),
+                    value: trimStr(c.value, 4096),
+                })),
         }));
 };
 
@@ -875,6 +1234,55 @@ const buildAlarmsByDeviceId = (alarmRows) => {
     return byDevId;
 };
 
+export const classifyTelemetryMetricCategory = ({
+    cmdType = '',
+    pointKey = '',
+    label = '',
+    valueText = '',
+    unit = '',
+} = {}) => {
+    const text = `${pointKey || ''} ${label || ''}`;
+    if (/\u544a\u8b66|\u62a5\u8b66|\u6545\u969c|\u8fc7\u8f7d|\u5f02\u5e38|\u8d85\u9650|\u4fdd\u62a4|\u6389\u7535|\u6f0f\u6c34|\u62a5\u9519|\u65ad\u7535|\u5931\u6548|\u635f\u574f|alarm|fault|error|warn|overload|trip|fail/i.test(text)) {
+        return 'alarm';
+    }
+    if (/\u72b6\u6001|\u5f00\u5173|\u662f\u5426|\u8fd0\u884c|\u542f\u505c|\u6a21\u5f0f|\u624b\u81ea\u52a8|\u5728\u7ebf|\u79bb\u7ebf|status|state|switch|mode|enable|run/i.test(text)) {
+        return 'status';
+    }
+    const typeUpper = trimStr(cmdType, 32).toUpperCase();
+    const prefix = typeUpper.charAt(0);
+    // DCIM convention: A=parameter (analog), B=status (state), C=alarm
+    if (prefix === 'C') return 'alarm';
+    if (prefix === 'B') return 'status';
+    if (prefix === 'A') return 'param';
+
+    const cleanVal = trimStr(valueText, 64);
+    const hasNumericVal = cleanVal !== '' && cleanVal !== '--' && Number.isFinite(Number(cleanVal.replace(/,/g, '')));
+    if (
+        !hasNumericVal
+        && !unit
+        && /^(\u662f|\u5426|\u5f00|\u5173|\u5f00\u673a|\u5173\u673a|\u6b63\u5e38|\u5f02\u5e38|\u8fd0\u884c|\u505c\u6b62|\u5408\u95f8|\u5206\u95f8|\u5728\u7ebf|\u79bb\u7ebf|\u6709|\u65e0|on|off|true|false|yes|no|normal|open|close|running|stopped)$/i.test(cleanVal)
+    ) {
+        return 'status';
+    }
+    return 'param';
+};
+
+export const isTelemetryAlarmPointTriggered = (metric) => {
+    if (!metric || typeof metric !== 'object') return false;
+    if (metric.isAlarm) return true;
+    const cat = metric.category || classifyTelemetryMetricCategory(metric);
+    if (cat !== 'alarm') return false;
+    const cleanVal = trimStr(metric.valueText, 64);
+    if (
+        !cleanVal
+        || cleanVal === '--'
+        || /^(0|0\.0+|false|no|off|normal|ok|\u5426|\u6b63\u5e38|\u5173|\u65e0|\u672a\u89e6\u53d1|\u672a\u544a\u8b66|\u65e0\u544a\u8b66|\u65e0\u6545\u969c)$/i.test(cleanVal)
+    ) {
+        return false;
+    }
+    return /^(1|true|yes|alarm|fault|error|warn|triggered|active|\u662f|\u544a\u8b66|\u62a5\u8b66|\u6545\u969c|\u5f02\u5e38|\u89e6\u53d1|\u8d85\u9650|\u8fc7\u8f7d|\u6709)$/i.test(cleanVal);
+};
+
 const resolveMetricsForBinding = (binding, pointMap, alarms = [], targetType = 'cooling') => {
     const alarmMetrics = new Set(alarms.map((a) => a.metricName).filter(Boolean));
     const isPointInAlarm = (pointKey) => (
@@ -890,13 +1298,24 @@ const resolveMetricsForBinding = (binding, pointMap, alarms = [], targetType = '
             const hit = pointMap ? pointMap.get(m.pointKey) : null;
             const valueText = hit && hit.valueText !== '' ? hit.valueText : '--';
             const unit = m.unit || (hit && hit.unit) || '';
+            const cmdType = (hit && hit.cmdType) || m.cmdType || '';
+            const isAlarm = isPointInAlarm(m.pointKey);
             return {
                 pointKey: m.pointKey,
                 label: m.label || m.pointKey,
                 valueText,
                 unit,
+                cmdType,
+                category: classifyTelemetryMetricCategory({
+                    cmdType,
+                    pointKey: m.pointKey,
+                    label: m.label || m.pointKey,
+                    valueText,
+                    unit,
+                    isAlarm,
+                }),
                 formatted: valueText === '--' ? '--' : (unit ? `${valueText} ${unit}` : valueText),
-                isAlarm: isPointInAlarm(m.pointKey),
+                isAlarm,
             };
         });
     }
@@ -910,13 +1329,24 @@ const resolveMetricsForBinding = (binding, pointMap, alarms = [], targetType = '
         const hit = pointMap.get(m.pointKey);
         const valueText = hit && hit.valueText !== '' ? hit.valueText : '--';
         const unit = m.unit || (hit && hit.unit) || '';
+        const cmdType = (hit && hit.cmdType) || m.cmdType || '';
+        const isAlarm = isPointInAlarm(m.pointKey);
         return {
             pointKey: m.pointKey,
             label: m.label || m.pointKey,
             valueText,
             unit,
+            cmdType,
+            category: classifyTelemetryMetricCategory({
+                cmdType,
+                pointKey: m.pointKey,
+                label: m.label || m.pointKey,
+                valueText,
+                unit,
+                isAlarm,
+            }),
             formatted: valueText === '--' ? '--' : (unit ? `${valueText} ${unit}` : valueText),
-            isAlarm: isPointInAlarm(m.pointKey),
+            isAlarm,
         };
     });
 };
@@ -1048,6 +1478,36 @@ const resolveLightStripSnapshot = (stripConfig, alarmRows, areaCatalog, deviceBi
  * Collects all active asset, telemetry, and area-bound light-strip bindings in a MicroModule3D config
  * and fetches one unified live snapshot.
  */
+const collectCockpitManualBindings = (config) => {
+    const ao = config && config.assetOverlay && typeof config.assetOverlay === 'object'
+        ? config.assetOverlay
+        : null;
+    if (!ao) return [];
+    const list = [];
+    const seen = new Set();
+    const pushOne = (b) => {
+        if (!b || typeof b !== 'object') return;
+        const devId = String(b.deviceId || '').trim();
+        const ptKey = String(b.pointKey || '').trim();
+        if (!devId || !ptKey) return;
+        const composite = `${devId}::${ptKey}`;
+        if (seen.has(composite)) return;
+        seen.add(composite);
+        list.push({ composite, deviceId: devId, pointKey: ptKey, unit: String(b.unit || '').trim() });
+    };
+    if (Array.isArray(ao.topBindings)) {
+        ao.topBindings.forEach(pushOne);
+    }
+    if (ao.slotConfigs && typeof ao.slotConfigs === 'object') {
+        Object.values(ao.slotConfigs).forEach((sc) => {
+            if (sc && Array.isArray(sc.bindings)) {
+                sc.bindings.forEach(pushOne);
+            }
+        });
+    }
+    return list;
+};
+
 export const pollMicroModuleTelemetrySnapshot = async (
     config,
     {
@@ -1099,7 +1559,20 @@ export const pollMicroModuleTelemetrySnapshot = async (
         });
     }
 
-    if (rackTasks.length === 0 && deviceBindings.length === 0 && screenBindings.length === 0 && !hasLightStrip) {
+    const cockpitManualBindings = collectCockpitManualBindings(config);
+    const thermalCfgNormalized = normalizeThermalOverlayConfig(config.thermalOverlay);
+    const thermalSensorBindings = Array.isArray(thermalCfgNormalized.sensors)
+        ? thermalCfgNormalized.sensors.filter((s) => s && s.deviceId && s.pointKey)
+        : [];
+
+    if (
+        rackTasks.length === 0
+        && deviceBindings.length === 0
+        && screenBindings.length === 0
+        && !hasLightStrip
+        && cockpitManualBindings.length === 0
+        && thermalSensorBindings.length === 0
+    ) {
         return EMPTY_TELEMETRY_SNAPSHOT;
     }
 
@@ -1115,6 +1588,8 @@ export const pollMicroModuleTelemetrySnapshot = async (
     };
 
     deviceBindings.forEach(({ binding }) => registerHostDev(binding.sourceHost, binding.deviceId));
+    cockpitManualBindings.forEach(({ deviceId }) => registerHostDev('', deviceId));
+    thermalSensorBindings.forEach((s) => registerHostDev(s.sourceHost, s.deviceId));
     screenBindings.forEach(({ binding }) => {
         if (binding.mode === 'device' && binding.deviceId) {
             registerHostDev(binding.sourceHost, binding.deviceId);
@@ -1201,6 +1676,69 @@ export const pollMicroModuleTelemetrySnapshot = async (
         const pointMap = hostData ? hostData.pointsByDevId.get(String(binding.deviceId)) : null;
         const alarms = (hostData && hostData.alarmsByDevId.get(String(binding.deviceId))) || [];
         const metrics = resolveMetricsForBinding(binding, pointMap, alarms, item.type);
+        const allMetrics = (() => {
+            if (!pointMap || pointMap.size === 0) return metrics;
+            const seen = new Set();
+            const merged = [];
+            const pushMetric = (m) => {
+                if (!m || !m.pointKey || seen.has(m.pointKey)) return;
+                seen.add(m.pointKey);
+                merged.push(m);
+            };
+            metrics.forEach(pushMetric);
+            const alarmMetrics = new Set(alarms.map((a) => a.metricName).filter(Boolean));
+            const discovered = Array.from(pointMap.values());
+            const prioritized = autoMatchTelemetryMetrics(discovered, item.type, Math.min(12, discovered.length));
+            prioritized.forEach((m) => {
+                const hit = pointMap.get(m.pointKey);
+                const valueText = hit && hit.valueText !== '' ? hit.valueText : '--';
+                const unit = m.unit || (hit && hit.unit) || '';
+                const cmdType = (hit && hit.cmdType) || m.cmdType || '';
+                const isAlarm = alarmMetrics.has(m.pointKey) || alarms.some((a) => a.message && a.message.indexOf(m.pointKey) !== -1);
+                pushMetric({
+                    pointKey: m.pointKey,
+                    label: m.label || m.pointKey,
+                    valueText,
+                    unit,
+                    cmdType,
+                    category: classifyTelemetryMetricCategory({
+                        cmdType,
+                        pointKey: m.pointKey,
+                        label: m.label || m.pointKey,
+                        valueText,
+                        unit,
+                        isAlarm,
+                    }),
+                    formatted: valueText === '--' ? '--' : (unit ? `${valueText} ${unit}` : valueText),
+                    isAlarm,
+                });
+            });
+            discovered.forEach((pt) => {
+                if (!pt || !pt.pointKey || seen.has(pt.pointKey)) return;
+                const valueText = pt.valueText !== undefined && pt.valueText !== '' ? pt.valueText : '--';
+                const unit = pt.unit || '';
+                const cmdType = pt.cmdType || '';
+                const isAlarm = alarmMetrics.has(pt.pointKey) || alarms.some((a) => a.message && a.message.indexOf(pt.pointKey) !== -1);
+                pushMetric({
+                    pointKey: pt.pointKey,
+                    label: pt.label || pt.pointKey,
+                    valueText,
+                    unit,
+                    cmdType,
+                    category: classifyTelemetryMetricCategory({
+                        cmdType,
+                        pointKey: pt.pointKey,
+                        label: pt.label || pt.pointKey,
+                        valueText,
+                        unit,
+                        isAlarm,
+                    }),
+                    formatted: valueText === '--' ? '--' : (unit ? `${valueText} ${unit}` : valueText),
+                    isAlarm,
+                });
+            });
+            return merged;
+        })();
 
         let maxAlarmLevel = 0;
         let alarmLevelName = '';
@@ -1225,19 +1763,28 @@ export const pollMicroModuleTelemetrySnapshot = async (
             };
         }
 
-        metrics.forEach((m) => {
+        const summarySourceMetrics = (Array.isArray(allMetrics) && allMetrics.length > 0) ? allMetrics : metrics;
+        let deviceTempPicked = false;
+        let deviceHumPicked = false;
+        let devicePowerPicked = false;
+        summarySourceMetrics.forEach((m) => {
             const num = tryParseFiniteNumber(m.valueText);
             if (num === null) return;
+            const keyText = `${m.pointKey || ''} ${m.label || ''}`;
+            if (TELEMETRY_LIMIT_SETPOINT_RE.test(keyText)) return;
             if (item.type === 'cooling') {
-                if (/\u6e29\u5ea6|\u56de\u98ce\u6e29|\u9001\u98ce\u6e29|temp/i.test(m.pointKey)) {
+                if (!deviceTempPicked && /\u56de\u98ce\u6e29|\u9001\u98ce\u6e29|\u6e29\u5ea6|temp/i.test(keyText) && num >= -10 && num <= 70) {
                     tempSamples.push(num);
-                } else if (/\u6e7f\u5ea6|\u56de\u98ce\u6e7f|\u9001\u98ce\u6e7f|hum/i.test(m.pointKey)) {
+                    deviceTempPicked = true;
+                } else if (!deviceHumPicked && /\u56de\u98ce\u6e7f|\u9001\u98ce\u6e7f|\u6e7f\u5ea6|hum/i.test(keyText) && num >= 0 && num <= 100) {
                     humSamples.push(num);
+                    deviceHumPicked = true;
                 }
             } else if (item.type === 'power') {
-                if (/\u6709\u529f\u529f\u7387|\u603b\u529f\u7387|\u529f\u7387|power|\bkw\b/i.test(m.pointKey) || /^kw$/i.test(m.unit)) {
+                if (!devicePowerPicked && (/\u6709\u529f\u529f\u7387|\u603b\u529f\u7387|\u529f\u7387|power|\bkw\b/i.test(keyText) || /^kw$/i.test(m.unit))) {
                     powerSumKw += num;
                     powerSampleCount += 1;
+                    devicePowerPicked = true;
                 }
             }
         });
@@ -1256,6 +1803,7 @@ export const pollMicroModuleTelemetrySnapshot = async (
             alarmPulseHz,
             alarms,
             metrics,
+            allMetrics,
         };
     });
 
@@ -1451,7 +1999,67 @@ export const pollMicroModuleTelemetrySnapshot = async (
         }
     });
 
-    const thermal = buildThermalFieldFromSnapshot(config, byUid);
+    const cockpitPointsByKey = {};
+    const defaultHost = resolveEffectiveSourceHost('');
+    const defaultHostData = hostResults.get(defaultHost);
+    cockpitManualBindings.forEach(({ composite, deviceId, pointKey, unit }) => {
+        const pointMap = defaultHostData ? defaultHostData.pointsByDevId.get(String(deviceId)) : null;
+        const alarms = (defaultHostData && defaultHostData.alarmsByDevId.get(String(deviceId))) || [];
+        let matched = null;
+        if (pointMap) {
+            matched = pointMap.get(pointKey) || pointMap.get(pointKey.toLowerCase()) || null;
+            if (!matched) {
+                for (const [, pt] of pointMap.entries()) {
+                    if (pt && (pt.pointKey === pointKey || pt.label === pointKey)) {
+                        matched = pt;
+                        break;
+                    }
+                }
+            }
+        }
+        const rawVal = matched ? (matched.valueText !== undefined ? matched.valueText : matched.value) : '';
+        const split = splitEmbeddedUnit(rawVal);
+        cockpitPointsByKey[composite] = {
+            valueText: split.valueText || (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '' ? String(rawVal).trim() : ''),
+            unit: unit || (matched && matched.unit) || split.unit || '',
+            online: Boolean(pointMap && pointMap.size > 0),
+            hasAlarm: alarms.length > 0,
+        };
+    });
+
+    const thermalSensorReadings = {};
+    thermalSensorBindings.forEach((sensor) => {
+        const host = resolveEffectiveSourceHost(sensor.sourceHost);
+        const hostData = hostResults.get(host);
+        const pointMap = hostData ? hostData.pointsByDevId.get(String(sensor.deviceId)) : null;
+        let matched = null;
+        if (pointMap) {
+            matched = pointMap.get(sensor.pointKey) || pointMap.get(sensor.pointKey.toLowerCase()) || null;
+            if (!matched) {
+                for (const [, pt] of pointMap.entries()) {
+                    if (pt && (pt.pointKey === sensor.pointKey || pt.label === sensor.pointKey)) {
+                        matched = pt;
+                        break;
+                    }
+                }
+            }
+        }
+        const rawVal = matched ? (matched.valueText !== undefined ? matched.valueText : matched.value) : '';
+        const split = splitEmbeddedUnit(rawVal);
+        const valueText = split.valueText || (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '' ? String(rawVal).trim() : '');
+        const num = tryParseFiniteNumber(valueText);
+        if (num !== null && num >= -10 && num <= 70) {
+            tempSamples.push(num);
+        }
+        thermalSensorReadings[sensor.id] = {
+            valueText,
+            tempC: (num !== null && num >= -10 && num <= 70) ? num : null,
+            unit: (matched && matched.unit) || split.unit || '\u00b0C',
+            online: Boolean(pointMap && pointMap.size > 0),
+        };
+    });
+
+    const thermal = buildThermalFieldFromSnapshot(config, byUid, thermalSensorReadings);
 
     return {
         hasAnyBinding: true,
@@ -1463,16 +2071,18 @@ export const pollMicroModuleTelemetrySnapshot = async (
         rackColorByUid,
         lightStrip,
         thermal,
+        thermalSensorReadings,
         screens,
+        cockpitPointsByKey,
     };
 };
 
 /**
  * Computes a normalized cold-aisle temperature thermal field from live bound DCIM telemetry
- * (precision AC supply/return temperatures + IT rack capacity load), falling back to a realistic
- * baseline profile when no live temperature sensors are bound yet.
+ * (manual cold-aisle temp sensors + precision AC supply/return temperatures + IT rack capacity load),
+ * falling back to a realistic baseline profile when no live temperature sensors are bound yet.
  */
-export const buildThermalFieldFromSnapshot = (config, byUid = {}) => {
+export const buildThermalFieldFromSnapshot = (config, byUid = {}, thermalSensorReadings = {}) => {
     const safeCfg = config && typeof config === 'object' ? config : {};
     const thermalCfg = normalizeThermalOverlayConfig(safeCfg.thermalOverlay);
     const activeRows = safeCfg.rowMode === 'single' ? ['A'] : ['A', 'B'];
@@ -1480,12 +2090,36 @@ export const buildThermalFieldFromSnapshot = (config, byUid = {}) => {
     const liveTempValues = [];
     const supplyTemps = [];
     const returnTemps = [];
+    const liveSensorPoints = [];
 
     const rowTotalLen = (rowKey) => {
         const list = safeCfg.rows && Array.isArray(safeCfg.rows[rowKey]) ? safeCfg.rows[rowKey] : [];
         return list.reduce((acc, it) => acc + Math.max(100, Number(it && it.widthMm) || 600), 0);
     };
     const maxLenMm = Math.max(600, ...activeRows.map((rk) => rowTotalLen(rk)));
+
+    // Priority 1: Manual cold-aisle temperature sensor bindings
+    const configuredSensors = Array.isArray(thermalCfg.sensors) ? thermalCfg.sensors : [];
+    configuredSensors.forEach((sensor) => {
+        if (!sensor || !sensor.id || !sensor.deviceId || !sensor.pointKey) return;
+        const reading = thermalSensorReadings && thermalSensorReadings[sensor.id];
+        const tempC = reading && Number.isFinite(Number(reading.tempC)) ? Number(reading.tempC) : null;
+        if (tempC === null) return;
+        const rounded = Math.round(tempC * 10) / 10;
+        const pt = {
+            uid: `sensor:${sensor.id}`,
+            code: sensor.label || sensor.deviceName || sensor.pointKey || sensor.id,
+            rowKey: sensor.position === 'rowB' ? 'B' : 'A',
+            xNorm: sensor.xNorm,
+            zNorm: sensor.zNorm,
+            tempC: rounded,
+            role: 'sensor',
+            isLive: true,
+        };
+        points.push(pt);
+        liveSensorPoints.push(pt);
+        liveTempValues.push(rounded);
+    });
 
     activeRows.forEach((rk) => {
         const list = safeCfg.rows && Array.isArray(safeCfg.rows[rk]) ? safeCfg.rows[rk] : [];
@@ -1505,16 +2139,26 @@ export const buildThermalFieldFromSnapshot = (config, byUid = {}) => {
                 let supplyC = null;
                 let returnC = null;
                 let genericC = null;
-                if (entry && entry.kind === 'telemetry' && Array.isArray(entry.metrics)) {
-                    entry.metrics.forEach((m) => {
+                const candidateMetrics = entry && entry.kind === 'telemetry'
+                    ? ((Array.isArray(entry.allMetrics) && entry.allMetrics.length > 0)
+                        ? entry.allMetrics
+                        : (Array.isArray(entry.metrics) ? entry.metrics : []))
+                    : [];
+                if (candidateMetrics.length > 0) {
+                    candidateMetrics.forEach((m) => {
                         const num = tryParseFiniteNumber(m.valueText);
-                        if (num === null) return;
+                        if (num === null || num < -10 || num > 70) return;
                         const k = `${m.pointKey || ''} ${m.label || ''}`;
-                        if (/\u9001\u98ce\u6e29|\u51fa\u98ce\u6e29|supply/i.test(k)) {
+                        if (TELEMETRY_LIMIT_SETPOINT_RE.test(k)) return;
+                        if (supplyC === null && /\u9001\u98ce\u6e29|\u51fa\u98ce\u6e29|\u9001\u98ce.*\u6e29|supply.*temp/i.test(k)) {
                             supplyC = num;
-                        } else if (/\u56de\u98ce\u6e29|\u8fdb\u98ce\u6e29|return/i.test(k)) {
+                        } else if (returnC === null && /\u56de\u98ce\u6e29|\u8fdb\u98ce\u6e29|\u56de\u98ce.*\u6e29|return.*temp/i.test(k)) {
                             returnC = num;
-                        } else if (/\u6e29\u5ea6|temp/i.test(k)) {
+                        } else if (
+                            genericC === null
+                            && /\u6e29\u5ea6|temp/i.test(k)
+                            && !/\u51b7\u51bb\u6c34|\u51b7\u5374\u6c34|\u76d8\u7ba1|\u51b7\u51dd|\u84b8\u53d1|\u6392\u6c14|\u5438\u6c14|water|coil|pipe/i.test(k)
+                        ) {
                             genericC = num;
                         }
                     });
@@ -1574,7 +2218,9 @@ export const buildThermalFieldFromSnapshot = (config, byUid = {}) => {
     });
 
     const sourceMode = liveTempValues.length > 0 ? 'live' : 'estimated';
-    const evalPoints = points.filter((p) => p.role !== 'coolingSupply');
+    const evalPoints = liveSensorPoints.length > 0
+        ? liveSensorPoints
+        : points.filter((p) => p.role !== 'coolingSupply');
     const allTemps = (evalPoints.length > 0 ? evalPoints : points).map((p) => p.tempC);
     const avgTempC = allTemps.length > 0
         ? Math.round((allTemps.reduce((a, b) => a + b, 0) / allTemps.length) * 10) / 10
@@ -1596,6 +2242,7 @@ export const buildThermalFieldFromSnapshot = (config, byUid = {}) => {
 
     return {
         sourceMode,
+        liveSensorCount: liveSensorPoints.length,
         minTempC: thermalCfg.minTempC,
         maxTempC: thermalCfg.maxTempC,
         avgTempC,
@@ -1637,6 +2284,17 @@ export const computeBindingSignature = (config) => {
     const strip = normalizeAlarmLightStripConfig(config.alarmLightStrip);
     if (strip && strip.enabled) {
         parts.push(`L:${strip.sourceHost}:${strip.areaIds.join(',')}:${strip.minLevel}:${strip.normalColor}:${strip.pulseAnimation ? 1 : 0}`);
+    }
+    const manualPts = collectCockpitManualBindings(config);
+    if (manualPts.length > 0) {
+        parts.push(`C:${manualPts.map((p) => p.composite).sort().join(',')}`);
+    }
+    const thermCfg = normalizeThermalOverlayConfig(config.thermalOverlay);
+    if (Array.isArray(thermCfg.sensors) && thermCfg.sensors.length > 0) {
+        const boundSensors = thermCfg.sensors.filter((s) => s && s.deviceId && s.pointKey);
+        if (boundSensors.length > 0) {
+            parts.push(`TS:${boundSensors.map((s) => `${s.id}:${s.sourceHost || ''}:${s.deviceId}:${s.pointKey}:${s.position}`).join(',')}`);
+        }
     }
     return parts.join('|');
 };
