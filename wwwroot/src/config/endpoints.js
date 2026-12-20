@@ -80,3 +80,35 @@ export function buildMainApiUrl(path, host = HOSTNAME) {
   return joinUrl(buildOrigin(host, MAIN_API_PORT), path);
 }
 
+export function resolveExportDownloadUrl(
+  fileUrl,
+  baseUriInput = (typeof document !== 'undefined' ? document.baseURI : '')
+) {
+  const raw = String(fileUrl || '').trim();
+  if (!raw) return '';
+  if (/^https?:\/\//i.test(raw)) {
+    return raw;
+  }
+  const baseStr = String(baseUriInput || '').trim();
+  if (!baseStr) {
+    return raw.startsWith('/') ? raw : `./${raw}`;
+  }
+  try {
+    const baseUrl = new URL(baseStr);
+    const baseDirPath = baseUrl.pathname.replace(/[^/]*$/, '');
+    const cleanNoLeadingSlash = raw.replace(/^\/+/, '');
+    const cleanBasePrefix = baseDirPath.replace(/^\/+/, '');
+
+    // Avoid duplicating subpath (e.g. "/VIBuilder/VIBuilder/Images/exports/...")
+    if (cleanBasePrefix && cleanNoLeadingSlash.toLowerCase().startsWith(cleanBasePrefix.toLowerCase())) {
+      return new URL(`/${cleanNoLeadingSlash}`, baseUrl.origin).href;
+    }
+    if (/^images\//i.test(cleanNoLeadingSlash)) {
+      return new URL(cleanNoLeadingSlash, baseUrl).href;
+    }
+    return new URL(raw, baseUrl).href;
+  } catch (err) {
+    return raw;
+  }
+}
+

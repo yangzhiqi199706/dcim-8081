@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { resolveAppBase } from './endpoints';
+import { resolveAppBase, resolveExportDownloadUrl } from './endpoints';
 
 describe('VIBuilder runtime endpoints', () => {
     test('routes local page files through the 8086 API service', () => {
@@ -28,5 +28,19 @@ describe('VIBuilder runtime endpoints', () => {
             pathname: '/index.html',
             publicUrl: '',
         })).toBe('http://localhost:8081');
+    });
+
+    test('resolves exported zip download URL without duplicating /VIBuilder/ subpath', () => {
+        const subBase = 'http://192.168.1.100:8086/VIBuilder/index.html';
+        expect(resolveExportDownloadUrl('/VIBuilder/Images/exports/3d_123.zip', subBase))
+            .toBe('http://192.168.1.100:8086/VIBuilder/Images/exports/3d_123.zip');
+        expect(resolveExportDownloadUrl('VIBuilder/Images/exports/3d_123.zip', subBase))
+            .toBe('http://192.168.1.100:8086/VIBuilder/Images/exports/3d_123.zip');
+        expect(resolveExportDownloadUrl('/Images/exports/3d_123.zip', subBase))
+            .toBe('http://192.168.1.100:8086/VIBuilder/Images/exports/3d_123.zip');
+        expect(resolveExportDownloadUrl('Images/exports/3d_123.zip', subBase))
+            .toBe('http://192.168.1.100:8086/VIBuilder/Images/exports/3d_123.zip');
+        expect(resolveExportDownloadUrl('/Images/exports/3d_123.zip', 'http://localhost:8081/index.html'))
+            .toBe('http://localhost:8081/Images/exports/3d_123.zip');
     });
 });
