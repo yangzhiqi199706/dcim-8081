@@ -1,4 +1,5 @@
 import httpsend from '../Assets/httpsend';
+import { filterDoorEvents } from './doorAttendance';
 
 export const attendanceSession = () => localStorage.getItem('token') || localStorage.getItem('wl') || '';
 
@@ -280,6 +281,9 @@ const normalizeFallbackAttRow = (row, device, userDir) => {
     };
 };
 
+const MAX_FILTERED_SCAN_PAGES = 5;
+const FILTERED_SCAN_PAGE_SIZE = 200;
+
 async function readFallbackRecords(payload, token, signal) {
     const deviceIds = Array.isArray(payload.deviceIds) ? payload.deviceIds.map(String).filter(Boolean) : [];
     if (!deviceIds.length) return { rows: [], hasNext: false };
@@ -294,32 +298,71 @@ async function readFallbackRecords(payload, token, signal) {
     const { startDateTime, endDateTime } = resolveDateWindow(payload.range, payload.start, payload.end);
     const page = Math.max(1, Number(payload.page) || 1);
     const size = Math.max(1, Number(payload.size) || 15);
-    const fetchSize = payload.fetchAll ? 300 : Math.min(200, page * size + 1);
+    const eventFilter = payload.eventFilter || 'all';
+    const needsFilterScan = !payload.fetchAll && eventFilter !== 'all';
+    const targetFilteredCount = page * size + 1;
+    const rawFetchSize = payload.fetchAll ? 500 : Math.min(200, targetFilteredCount);
 
     const results = await Promise.all(deviceIds.map(async (devId) => {
         const device = deviceMap.get(devId) || { id: devId, protocol: '14001', brand: 'hik', name: `#${devId}` };
-        const [attRes, userDir] = await Promise.all([
-            httpsend.getData('GetDoorZktAttListKey', {
+        const userDir = await readDoorDeviceUsers(devId, token, signal, device.protocol);
+
+        if (!needsFilterScan) {
+            const attRes = await httpsend.getData('GetDoorZktAttListKey', {
                 token,
                 DevId: devId,
                 startDateTime,
                 endDateTime,
                 search: payload.search || '',
                 pageNo: 1,
-                pageSize: fetchSize,
-            }, { signal, silentErrors: true, timeout: 15000 }),
-            readDoorDeviceUsers(devId, token, signal, device.protocol),
-        ]);
-        if (!attRes || attRes.code !== 100) {
-            if (attRes && (attRes.code === 401 || attRes.code === 403)) throw new Error('denied');
-            return { rows: [], total: 0, hasMore: false };
+                pageSize: rawFetchSize,
+            }, { signal, silentErrors: true, timeout: 15000 });
+            if (!attRes || attRes.code !== 100) {
+                if (attRes && (attRes.code === 401 || attRes.code === 403)) throw new Error('denied');
+                return { rows: [], total: 0, hasMore: false };
+            }
+            const list = extractList(attRes);
+            const pageInfo = attRes.data && attRes.data.page ? attRes.data.page : null;
+            const total = pageInfo ? Number(pageInfo.total || 0) : list.length;
+            const hasMore = pageInfo ? (rawFetchSize < total) : (list.length >= rawFetchSize);
+            const normalized = list.map(row => normalizeFallbackAttRow(row, device, userDir));
+            return { rows: normalized, total, hasMore };
         }
-        const list = extractList(attRes);
-        const pageInfo = attRes.data && attRes.data.page ? attRes.data.page : null;
-        const total = pageInfo ? Number(pageInfo.total || 0) : list.length;
-        const hasMore = pageInfo ? (fetchSize < total) : (list.length >= fetchSize);
-        const normalized = list.map(row => normalizeFallbackAttRow(row, device, userDir));
-        return { rows: normalized, total, hasMore };
+
+        // Scan raw pages before slicing so Hikvision system/lock noise events never hide real person access records.
+        const matchedRows = [];
+        let hasMore = false;
+        let total = 0;
+        for (let scanPage = 1; scanPage <= MAX_FILTERED_SCAN_PAGES; scanPage += 1) {
+            // eslint-disable-next-line no-await-in-loop
+            const attRes = await httpsend.getData('GetDoorZktAttListKey', {
+                token,
+                DevId: devId,
+                startDateTime,
+                endDateTime,
+                search: payload.search || '',
+                pageNo: scanPage,
+                pageSize: FILTERED_SCAN_PAGE_SIZE,
+            }, { signal, silentErrors: true, timeout: 15000 });
+            if (!attRes || attRes.code !== 100) {
+                if (attRes && (attRes.code === 401 || attRes.code === 403)) throw new Error('denied');
+                break;
+            }
+            const list = extractList(attRes);
+            const pageInfo = attRes.data && attRes.data.page ? attRes.data.page : null;
+            total = pageInfo ? Number(pageInfo.total || 0) : ((scanPage - 1) * FILTERED_SCAN_PAGE_SIZE + list.length);
+            const normalized = list.map(row => normalizeFallbackAttRow(row, device, userDir));
+            const filteredBatch = filterDoorEvents(normalized, eventFilter);
+            matchedRows.push(...filteredBatch);
+            const moreRawAvailable = pageInfo
+                ? (scanPage * FILTERED_SCAN_PAGE_SIZE < total)
+                : (list.length >= FILTERED_SCAN_PAGE_SIZE);
+            hasMore = moreRawAvailable;
+            if (!moreRawAvailable || list.length === 0 || matchedRows.length >= targetFilteredCount) {
+                break;
+            }
+        }
+        return { rows: matchedRows, total, hasMore };
     }));
 
     const merged = [];

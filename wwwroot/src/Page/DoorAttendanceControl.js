@@ -155,6 +155,7 @@ export function AttendanceDetails({ config, token, onClose, initialDeviceId = ''
     const query = !invalid && {
         deviceIds: deviceId ? [deviceId] : devices.map(device => device.id),
         brand, range, start, end, search, page, size: ATTENDANCE_PAGE_SIZE,
+        eventFilter,
     };
     const [state, reload] = useRecords(query, token);
     const choose = (update, value) => { update(value); setPage(1); };
@@ -182,7 +183,7 @@ export function AttendanceDetails({ config, token, onClose, initialDeviceId = ''
                 </div>}
                 <span className="door-filter-divider" aria-hidden="true" />
                 {DOOR_EVENT_FILTERS.map(mode => <button type="button" key={mode}
-                    aria-pressed={eventFilter === mode} onClick={() => setEventFilter(mode)}>
+                    aria-pressed={eventFilter === mode} onClick={() => choose(setEventFilter, mode)}>
                     {attendanceText('filter_' + mode)}
                 </button>)}
             </div>
@@ -255,7 +256,8 @@ function RuntimeCard({ config, width, height }) {
         deviceIds: config.devices.map(device => device.id),
         range: config.range,
         page: 1,
-        size: Math.max(config.rows * 4, 24),
+        size: config.rows,
+        eventFilter: config.eventFilter,
         autoSyncHik: config.autoSyncHik,
         syncGapSec: config.refresh || 5,
     } : null;
