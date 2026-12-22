@@ -59,11 +59,11 @@ export default {
       data,
     });
   },
-  getDataFrom(sourceHost, url, data) {
+  getDataFrom(sourceHost, url, data, options = {}) {
     const normalizedHost = normalizeDataSourceHost(sourceHost);
-    if (!normalizedHost) return this.getData(url, data).then(res => tagDataSourceResponse(res, ''));
+    if (!normalizedHost) return this.getData(url, data, options).then(res => tagDataSourceResponse(res, ''));
     return axios.post(buildDataSourceApiUrl(normalizedHost, url), data, {
-      timeout: 300000,
+      timeout: options.timeout || 300000,
       headers: {
         'Content-Type': 'multipart/form-data;application/json;charset=UTF-8;',
       },

@@ -1,3 +1,5 @@
+import { metricBindings } from './liveMetrics';
+
 export const PREVIEW_REALTIME_INTERVAL_MS = 5000;
 
 const ALARM_DEPENDENCIES = ['alarm'];
@@ -22,6 +24,15 @@ const getDependencies = (shape) => {
     const dataKey = attrs && Array.isArray(attrs.dataKey) ? attrs.dataKey : [];
     const firstChild = getFirstChild(shape);
     const childAttrs = firstChild && firstChild.attrs ? firstChild.attrs : {};
+    const metrics = metricBindings(shape.moduleJson);
+    if (metrics.length) {
+        const params = metrics.some(b => b.parkey || b.paramskey);
+        const live = metrics.some(b => !b.parkey && !b.paramskey);
+        if (params && live) return ['param', 'realtime', 'alarm'];
+        return params ? PARAM_DEPENDENCIES : LIVE_DEPENDENCIES;
+    }
+    if (firstChild && firstChild.className === 'thermalMap') return ['realtime'];
+    if (firstChild && firstChild.className === 'paoHtml') return LIVE_DEPENDENCIES;
     const bindingType = getBindingType(shape);
     if (firstChild && firstChild.className === 'wetHtml' && childAttrs.hoverOnly && Array.isArray(childAttrs.rows)) {
         return ['realtime', 'alarm', 'param'];
@@ -113,3 +124,9 @@ export const createInitialPreviewRenderState = (model) => {
         chartIds: getPreviewChartRenderIds(safeModel, ['initial'], [])
     };
 };
+
+export const getPendingLiveIds = model => model.entries.filter(({ source, dependencies }) => {
+    const attrs = source.moduleJson && source.moduleJson.attrs;
+    return attrs && ((Array.isArray(attrs.dataKey) && attrs.dataKey.length > 0) || metricBindings(source.moduleJson).length > 0) &&
+        dependencies.some(key => ['realtime', 'param', 'alarm', 'all'].includes(key));
+}).map(entry => entry.id);

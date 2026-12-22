@@ -1,0 +1,65 @@
+import { createCopies, gridPlan, paint, searchFields } from './designerAssist';
+import { applyBatchDeviceBinding } from './dataEnhancements';
+import { monitorRequests } from './PreviewDiagnostics';
+
+const shape = (id, fill = 'red') => ({
+    id, x: 12, y: 30, groupId: 'g',
+    moduleJson: { attrs: { dataKey: [{key:'55',name:'temp',sourceHost:'10.0.0.8'}] },
+        children: [{className:'Rect',attrs:{fill,text:'A09',width:60}}] }
+});
+
+test('array bounds, numbering, unique copies and unchanged original', () => {
+    const src = shape('a');
+    const box = {x:12,y:30,width:60,height:20};
+    expect(gridPlan(box,140,74,2,2,9,4).error).toBe('bounds');
+    expect(gridPlan(box,140,74,101,1,0,0).error).toBe('limits');
+    const plan = gridPlan(box,140,74,2,2,8,4);
+    const copies = createCopies(src, plan.cells, ['b','c','d'], [{key:1},{key:3},{key:10}], true);
+    expect(copies[2]).toMatchObject({id:'d',x:80,y:54,groupId:null});
+    expect(copies[2].moduleJson.children[0].attrs.text).toBe('A12');
+    expect(copies[2].moduleJson.attrs.dataKey).toEqual([{key:10}]);
+    expect(src).toEqual(shape('a'));
+});
+test('paint preserves bindings, positions and locks', () => {
+    const target = shape('b','blue');
+    const locked = {...target,draggable:false};
+    const result = paint(shape('a'),[target,locked]);
+    expect(result[0]).toEqual(shape('b'));
+    expect(result[1]).toBe(locked);
+    expect(target).toEqual(shape('b','blue'));
+    expect(searchFields(target)).toEqual(expect.arrayContaining(['55','temp','10.0.0.8','A09']));
+});
+test('duplicates require a choice and partial matches preserve previous series', () => {
+    const src = shape('a');
+    src.moduleJson.attrs.bindTemplatePoints = ['temp','power'];
+    const points = [{name:'temp',cmdtype:'A'},{name:'temp',cmdtype:'B'},{name:'power'}];
+    const match = overrides => applyBatchDeviceBinding([src],{id:88},points,{overrides});
+    const partial = match();
+    expect(partial.shapes[0]).toEqual(src);
+    expect(partial.details[0].status).toBe('ambiguous');
+    expect(partial.matchedCount).toBe(0);
+    const fixed = match({[partial.details[0].token]:1});
+    expect(fixed.matchedCount).toBe(2);
+    expect(fixed.shapes[0].moduleJson.attrs.dataKey[0].cmdtype).toBe('B');
+});
+test('diagnostics preserve request outcomes and store no response or error body', async () => {
+    const meter = monitorRequests();
+    const response = {code:100,data:'secret'};
+    expect(await meter.measure('a','cmd',() => response)).toBe(response);
+    await expect(meter.measure('a','cmd',() => Promise.reject(new Error('secret')))).rejects.toThrow('secret');
+    await meter.measure('b','cmd',() => ({code:400}));
+    const report = meter.snapshot();
+    expect(report.rows).toHaveLength(2);
+    expect(report.rows[0]).toMatchObject({calls:2,failures:1,status:'failed'});
+    expect(JSON.stringify(report)).not.toContain('secret');
+});
+
+test('repeated template names support independent manual command selection', () => {
+    const src = shape('same');
+    src.moduleJson.attrs.bindTemplatePoints = ['temp', 'temp'];
+    const points = [{ name: 'temp', cmdtype: 'A' }, { name: 'temp', cmdtype: 'B' }];
+    const match = overrides => applyBatchDeviceBinding([src], {id:27}, points, {overrides});
+    const rows = match().details;
+    const result = match({[rows[0].token]: 1, [rows[1].token]: 0});
+    expect(result.shapes[0].moduleJson.attrs.dataKey.map(p => p.cmdtype)).toEqual(['B', 'A']);
+});

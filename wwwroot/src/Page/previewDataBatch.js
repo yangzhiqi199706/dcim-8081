@@ -99,7 +99,63 @@ export const createNonOverlappingRunner = () => {
     };
 };
 
+// Periodic live polling skips busy ticks. Rare history refreshes must survive a collision.
+export const createQueuedRefresh = () => {
+    let running = null;
+    let queued = null;
+    return run => {
+        if (running) {
+            queued = run;
+            return running;
+        }
+        const drain = async () => {
+            let task = run;
+            let result;
+            try {
+                do {
+                    try {
+                        result = await task();
+                    } catch (error) {
+                        if (!queued) throw error;
+                    }
+                    task = queued;
+                    queued = null;
+                } while (task);
+                return { started: true, value: result };
+            } finally {
+                running = null;
+            }
+        };
+        running = Promise.resolve().then(drain);
+        return running;
+    };
+};
+
 export const createPreviewRefreshChannels = () => ({
     realtime: createNonOverlappingRunner(),
-    background: createNonOverlappingRunner()
+    alarm: createNonOverlappingRunner(),
+    param: createNonOverlappingRunner(),
+    snmp: createNonOverlappingRunner(),
+    background: createQueuedRefresh(),
+    historyParam: createQueuedRefresh()
+});
+
+export function updateSourceBatch(state, result, host) {
+    const failedKeys = new Set(result.failedKeys);
+    Object.keys(result.values).forEach(key => {
+        const response = result.values[key];
+        if (response && (response.failedSourceHosts || []).includes(host)) failedKeys.add(key);
+    });
+    const batch = { values: result.values, failedKeys: Array.from(failedKeys) };
+    state.data = mergeSuccessfulPreviewData(state.data, batch);
+    Object.keys(result.values).forEach(key => {
+        state.ready.add(key);
+        if (failedKeys.has(key)) state.failed.add(key);
+        else state.failed.delete(key);
+    });
+    return { values: state.data, failedKeys: Array.from(state.failed) };
+}
+
+export const createSourceState = () => ({
+    channels: createPreviewRefreshChannels(), ready: new Set(), failed: new Set(), data: {}
 });

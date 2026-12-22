@@ -30,7 +30,7 @@ export const normalizeDataSourceHost = (value) => {
   return `${host}:${port}`;
 };
 
-const safeNormalizeDataSourceHost = (value) => {
+export const safeNormalizeDataSourceHost = (value) => {
   try {
     return normalizeDataSourceHost(value);
   } catch (error) {
@@ -253,6 +253,11 @@ export const mergePreviewShapesByDataSource = (shapes) => {
     const target = mergedById.get(shapeId);
     const targetChild = getShapeModuleJson(target).children[0];
     const sourceChild = getShapeModuleJson(shape).children[0];
+    if (targetChild && sourceChild && targetChild.className === 'paoHtml' && sourceChild.className === 'paoHtml') {
+      targetChild.attrs.bubbleAlarm = Boolean(targetChild.attrs.bubbleAlarm || sourceChild.attrs.bubbleAlarm);
+      const incoming = sourceChild.attrs.connection;
+      if (incoming && (!targetChild.attrs.connection || incoming.reason === 'offline')) targetChild.attrs.connection = incoming;
+    }
     if (targetChild && sourceChild && targetChild.className === 'wetHtml' && Array.isArray(targetChild.attrs.rows)) {
       const rowIds = new Set(getShapeModuleJson(shape).attrs.dataKey.map(binding => binding.rowId));
       targetChild.attrs.rows = targetChild.attrs.rows.map(row => rowIds.has(row.id)

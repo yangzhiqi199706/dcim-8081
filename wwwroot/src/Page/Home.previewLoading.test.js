@@ -6,13 +6,13 @@ describe('preview data loading integration', () => {
 
     test('uses a gated concurrent batch after the static preview render', () => {
         expect(source).toContain("from './previewDataBatch'");
-        expect(source).toContain('const previewRefreshChannels = createPreviewRefreshChannels();');
+        expect(source).toContain('states.set(host, createSourceState())');
         expect(source).toContain('const loadPreviewData = (runner, options) => runner(async () => {');
         expect(source).toContain('runPreviewDataBatchWithStatus([');
-        expect(source).toContain('mergeSuccessfulPreviewData(');
+        expect(source).toContain('updateSourceBatch(');
 
         const staticRenderIndex = source.indexOf('handlepredata(effectivePreviewJson);');
-        const initialBatchIndex = source.indexOf('void loadPreviewData(previewRefreshChannels.realtime, {', staticRenderIndex);
+        const initialBatchIndex = source.indexOf('triggerRealtimeRefresh(true);', staticRenderIndex);
 
         expect(staticRenderIndex).toBeGreaterThan(-1);
         expect(initialBatchIndex).toBeGreaterThan(staticRenderIndex);
@@ -33,8 +33,9 @@ describe('preview data loading integration', () => {
         expect(source).not.toContain('setImagesdata(JSON.parse(JSON.stringify(newtplimages)))');
         expect(source).toContain('}, 600000);');
         expect(source).toContain('}, 3600000);');
-        expect(source).toContain('}, 100)');
-        expect(source).toContain('void loadPreviewData(previewRefreshChannels.realtime, {');
-        expect(source).toContain('void loadPreviewData(previewRefreshChannels.background, {');
+        expect(source).toContain('chartCommit.current(imagesdata)');
+        expect(source).not.toContain('previewChartTimer');
+        expect(source).toContain('void loadPreviewData(state.channels.realtime, {');
+        expect(source).toContain('void loadPreviewData(state.channels.background, {');
     });
 });

@@ -55,7 +55,9 @@ export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, on
     const [devices, setDevices] = useState([]);
     const [loadingDevices, setLoadingDevices] = useState(false);
     const [targetDeviceId, setTargetDeviceId] = useState('');
-    const [devicePoints, setDevicePoints] = useState([]);
+    const [pointResult, setPointResult] = useState(null);
+    const [displayCount, setDisplayCount] = useState(30);
+    const [overrides, setOverrides] = useState({});
     const [loadingPoints, setLoadingPoints] = useState(false);
     const [bindAlarmScope, setBindAlarmScope] = useState(true);
     const [replacePairs, setReplacePairs] = useState({});
@@ -75,6 +77,7 @@ export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, on
         setTargetDeviceId('');
         setReplacePairs({});
         let active = true;
+        setDevices([]);
         setLoadingDevices(true);
         loadPickerDevices(sourceHost || '')
             .then((list) => {
@@ -94,18 +97,21 @@ export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, on
     ), [devices, targetDeviceId]);
 
     useEffect(() => {
+        setPointResult(null);
+        setDisplayCount(30);
+        setOverrides({});
+        setLoadingPoints(false);
         if (!open || !selectedDevice) {
-            setDevicePoints([]);
             return;
         }
         let active = true;
         setLoadingPoints(true);
         loadPickerDevicePoints(selectedDevice, sourceHost || '')
             .then((list) => {
-                if (active) setDevicePoints(list);
+                if (active) setPointResult({ device: selectedDevice, sourceHost, list });
             })
             .catch(() => {
-                if (active) setDevicePoints([]);
+                if (active) setPointResult(null);
             })
             .finally(() => {
                 if (active) setLoadingPoints(false);
@@ -118,14 +124,19 @@ export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, on
         label: `${d.DeviceName || d.id} (#${d.id})`,
     })), [devices]);
 
+    const devicePoints = pointResult && pointResult.device === selectedDevice && pointResult.sourceHost === sourceHost
+        ? pointResult.list : null;
     const previewMatch = useMemo(() => {
-        if (!selectedDevice || devicePoints.length === 0) return null;
+        if (!open || loadingDevices || loadingPoints || !selectedDevice || !devicePoints || devicePoints.length === 0) return null;
         return applyBatchDeviceBinding(shapes, { ...selectedDevice, sourceHost: sourceHost || '' }, devicePoints, {
             scopeIds,
-            bindAlarmScope,
+            bindAlarmScope, overrides,
         });
-    }, [selectedDevice, devicePoints, shapes, scopeIds, sourceHost, bindAlarmScope]);
+    }, [open, loadingDevices, loadingPoints, selectedDevice, devicePoints, shapes, scopeIds, sourceHost, bindAlarmScope, overrides]);
 
+    const pointOptions = useMemo(() => (devicePoints || []).map((pt, index) => ({
+        label: pt.name + (pt.cmdtype ? ' [' + pt.cmdtype + ']' : ''), value: index,
+    })), [devicePoints]);
     if (!open) return null;
 
     const handleApplyTemplateBind = () => {
@@ -225,7 +236,7 @@ export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, on
                                 <div>{t('batchBind.detectedTargets').replace('{count}', String(templateTargets.length))}</div>
                                 {loadingPoints && <div>{t('batchBind.loadingPoints')}</div>}
                                 {!loadingPoints && selectedDevice && (
-                                    <div>{t('batchBind.devicePointsCount').replace('{count}', String(devicePoints.length))}</div>
+                                    <div>{t('batchBind.devicePointsCount').replace('{count}', String(devicePoints ? devicePoints.length : 0))}</div>
                                 )}
                                 {previewMatch && (
                                     <>
@@ -233,6 +244,22 @@ export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, on
                                             {t('batchBind.matchPreview')
                                                 .replace('{matched}', String(previewMatch.matchedCount))
                                                 .replace('{unmatched}', String(previewMatch.unmatchedCount))}
+                                        </div>
+                                        <div className="vi-match-list">
+                                            {previewMatch.details.slice(0, displayCount).map((row, i) => (
+                                                <div key={i} className="vi-match-row">
+                                                    <span title={String(row.id)}>{row.name}<small> #{row.id}</small></span>
+                                                    <span style={{color: row.hit && !row.retained ? '#5eead4' : '#ffbf69'}}>
+                                                        {t('assist.' + row.status)}{row.retained ? ' / ' + t('assist.retained') : ''}
+                                                    </span>
+                                                    <Select popupClassName="iw-batch-select-dropdown" showSearch allowClear size="small" optionFilterProp="label"
+                                                        placeholder={t('assist.choose')} value={row.hit ? devicePoints.indexOf(row.hit) : undefined}
+                                                        options={pointOptions}
+                                                        onChange={value => setOverrides(old => ({ ...old, [row.token]: value }))} />
+                                                </div>
+                                            ))}
+                                            {previewMatch.details.length > displayCount && <Button size="small"
+                                                onClick={() => setDisplayCount(n => n + 30)}>{t('assist.more')}</Button>}
                                         </div>
                                         {previewMatch.unmatchedNames.length > 0 && (
                                             <div style={{ color: '#F7B955', marginTop: 4 }}>

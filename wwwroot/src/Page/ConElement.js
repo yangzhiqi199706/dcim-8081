@@ -6,12 +6,16 @@ import DoorAttendanceControl from './DoorAttendanceControl';
 import DoorStatusCardControl from './DoorStatusCardControl';
 import DoorRemoteControlWidget from './DoorRemoteControlWidget';
 import DoorStatsChartControl from './DoorStatsChartControl';
+import BubbleWidget from './BubbleWidget';
+import ThermalMap from './thermal/ThermalMap';
 import PageCarouselControl from './PageCarouselControl';
 import AssetCapacityChart from './AssetCapacityChart';
 import AssetCapacityOverview from './AssetCapacityOverview';
 import IndustrialWidgetView, { EnhancedRectView, FormattedDataTextView, StatusBadgeView } from './IndustrialWidgetRenderer';
 import { hasEnhancedRectStyle, isIndustrialWidgetClass } from './industrialWidgets';
 import { hasCustomUnitStyle } from './dataEnhancements';
+import AlarmListName, { AlarmNameCells, AlarmNameHeaders, separateDeviceColumn } from './AlarmListName';
+import { alarmDeviceName } from './alarmDetails';
 import { normalizeAlarmListTools } from './alarmListQuery';
 import { resizeCabinetAssetsShape } from './cabinetAssets';
 import useTextQuickEditGestures from './useTextQuickEditGestures';
@@ -518,6 +522,8 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
+                    } else if (Ele === 'thermalMap') {
+                        return <ThermalMap key={i} shape={shapeProps} editing active={isSelected} />;
                     } else if (Ele === 'pageCarousel') {
                         return <Fragment key={i}>
                             <Html divProps={htmlOverlayDivProps}>
@@ -552,7 +558,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                     } else if (Ele === 'paoHtml') {
                         return <Fragment key={i}>
                             <Html divProps={htmlOverlayDivProps}>
-                                <div className="tipstxt" style={{ width: img.attrs.width, height: img.attrs.height }}>{img.attrs.text}</div>
+                                <BubbleWidget attrs={img.attrs} id={shapeProps.id} editing />
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
@@ -638,6 +644,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                         </Fragment>
                     } else if (Ele === 'alarmList') {
                         const alarmTools = normalizeAlarmListTools(shapeProps.moduleJson.attrs && shapeProps.moduleJson.attrs.alarmListTools);
+                        const separate = separateDeviceColumn(img.attrs.width);
                         const sampleRows = Array.isArray(img.attrs.data) ? img.attrs.data : [];
                         return <Fragment key={i}>
                             <Html divProps={htmlOverlayDivProps}>
@@ -653,7 +660,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                                         <div className="alarm-list-compact-list" style={{ fontSize: img.attrs.tbodySize || 12 }}>
                                             {sampleRows.length > 0 ? sampleRows.slice(0, 4).map((val, n) => (
                                                 <div key={i + n} className={'alarm-list-compact-item ' + (val.colorName || '')}>
-                                                    <span className="alarm-list-compact-name">{val.AlarmName}</span>
+                                                    <span className="alarm-list-compact-name"><AlarmListName device={alarmDeviceName(val)} event={val.AlarmName} /></span>
                                                     <span className="alarm-list-compact-meta">
                                                         {val.LevelName && <span className="alarm-list-compact-level">{val.LevelName}</span>}
                                                         {val.AlarmTime && <span>{String(val.AlarmTime).slice(-8)}</span>}
@@ -670,7 +677,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                                         <table>
                                             <thead style={{ fontSize: img.attrs.theadSize, color: img.attrs.theadColor, lineHeight: img.attrs.theadlineHeight ,backgroundColor: img.attrs.theadbgColor}}>
                                                 <tr style={{ backgroundImage: img.attrs.theadbgColor ? 'none' : undefined }}>
-                                                    <th>{t('preview.alarmEvent')}</th>
+                                                    <AlarmNameHeaders separate={separate} />
                                                     <th>{t('preview.alarmLevel')}</th>
                                                     <th>{t('preview.alarmTime')}</th>
                                                 </tr>
@@ -678,7 +685,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                                             <tbody style={{ fontSize: img.attrs.tbodySize, lineHeight: img.attrs.lineHeight }}>
                                                 {sampleRows.map((val, n) => {
                                                     return <tr key={i + n + 0} className={val.colorName}>
-                                                        <td>{val.AlarmName}</td>
+                                                        <AlarmNameCells separate={separate} device={alarmDeviceName(val)} event={val.AlarmName} />
                                                         <td>{val.LevelName}</td>
                                                         <td>{val.AlarmTime}</td>
                                                     </tr>

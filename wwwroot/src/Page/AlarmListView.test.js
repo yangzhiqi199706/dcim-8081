@@ -11,7 +11,7 @@ jest.mock('./alarmListCatalog', () => ({ loadAlarmCatalog: jest.fn() }));
 jest.mock('../Assets/httpsend', () => ({ getDataFrom: jest.fn() }));
 jest.mock('./dataDetailsExport', () => ({ ...jest.requireActual('./dataDetailsExport'), downloadCsv: jest.fn() }));
 jest.mock('antd', () => ({ Modal: ({ children, title, onCancel, className, style }) => <section role="dialog" className={className} data-background={style && style['--popup-background']}><h2>{title}</h2><button className="test-close" onClick={onCancel}>Close</button>{children}</section> }));
-const rows = [{ DevId: '11', AlarmName: 'UPS alarm', LevelName: 'Critical', AlarmTime: '2026-10-15 12:00:00' }, { DevId: '21', AlarmName: 'Room B alarm', LevelName: 'Minor' }];
+const rows = [{ DeviceName: 'UPS-A', DevId: '11', AlarmName: 'UPS alarm', LevelName: 'Critical', AlarmTime: '2026-10-15 12:00:00' }, { DevName: 'AC-B', DevId: '21', AlarmName: 'Room B alarm', LevelName: 'Minor' }];
 const catalog = { devices: [{ id: '11', areaId: '2' }, { id: '21', areaId: '3' }], areas: [{ id: '1', parentId: '0' }, { id: '2', parentId: '1' }, { id: '3', parentId: '0' }], partial: false };
 let root, container;
 beforeEach(() => {
@@ -27,6 +27,37 @@ test('keeps default global behavior, filters device ids without metadata request
     expect(lists[0].querySelectorAll('tbody tr').length).toBe(2);
     expect(lists[1].textContent).toContain('Room B alarm');
     expect(lists[1].textContent).not.toContain('UPS alarm');
+    expect(loadAlarmCatalog).not.toHaveBeenCalled();
+});
+
+test('shows devices alongside events in both layouts and looks up missing names by source', async () => {
+    const data = [...rows, { TextMessage: 'Room, TH-01 ,High,4,time' }, { DevID: '42', AlarmName: 'Fault' }];
+    loadAlarmCatalog.mockResolvedValue({ devices: [{ id: '42', name: 'UPS-C' }] });
+    for (const compactCard of [false, true]) {
+        await act(async () => root.render(<AlarmListView attrs={{ data }} tools={{ compactCard }} scope={{ sourceHost: 'host:8086' }} />));
+        expect(Array.from(container.querySelectorAll('.alarm-list-device'), el => el.textContent)).toEqual(['UPS-A', 'AC-B', 'TH-01', 'UPS-C']);
+        expect(container.querySelectorAll('.alarm-list-event')[2].textContent).toBe('High');
+    }
+    expect(loadAlarmCatalog).toHaveBeenCalledWith('host:8086', { force: false });
+});
+
+test('keeps device, event, level and time on the same row in wide filtered lists', async () => {
+    await act(async () => root.render(<AlarmListView attrs={{ data: rows, width: 893 }} tools={{ quickFilter: true }} />));
+    expect(container.querySelectorAll('thead th')).toHaveLength(4);
+    expect(Array.from(container.querySelectorAll('tbody tr:first-child td'), cell => cell.textContent))
+        .toEqual(['UPS-A', 'UPS alarm', 'Critical', '2026-10-15 12:00:00']);
+});
+
+test('preserves both names when resizing across the device column breakpoint', async () => {
+    const data = [{ DevId: '75', DeviceName: 'Panel A', TextMessage: 'Room,Old label,Phase C low,3,time' }];
+    for (const width of [778, 559, 560]) {
+        await act(async () => root.render(<AlarmListView attrs={{ data, width }} />));
+        const cells = container.querySelectorAll('.alarm-list-row td');
+        expect(cells.length).toBe(width >= 560 ? 4 : 3);
+        expect(container.querySelectorAll('thead th').length).toBe(cells.length);
+        expect(cells[0].querySelector('.alarm-list-device').textContent).toBe('Panel A');
+        expect(cells[width >= 560 ? 1 : 0].querySelector('.alarm-list-event').textContent).toBe('Phase C low');
+    }
     expect(loadAlarmCatalog).not.toHaveBeenCalled();
 });
 

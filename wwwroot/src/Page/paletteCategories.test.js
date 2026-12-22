@@ -27,7 +27,7 @@ const getSignature = (item) => {
     if (child.className === 'assetCapacityChart') return `assetCapacityChart:${attrs.kind}`;
     if (child.className === 'setpointRegulator') return `setpointRegulator:${attrs.kind}`;
     if (child.className === 'wetHtml') return attrs.hoverOnly ? 'wetHtml:hoverOnly' : 'wetHtml:standard';
-    if (['Text', 'Image', 'Rect'].includes(child.className)) return `${child.className}:${attrs.name}`;
+    if (['Text', 'Image', 'Rect', 'thermalMap'].includes(child.className)) return `${child.className}:${attrs.name}`;
     return child.className;
 };
 
@@ -55,6 +55,8 @@ describe('paletteCategories 6-category scheme', () => {
             'Text:description',
             'Text:description',
             'Text:complexTextValue',
+            'thermalMap:thermalMap',
+            'thermalMap:thermalFree',
             'Image:myImage',
             'Image:statusImage',
             'Image:myImage',

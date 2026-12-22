@@ -6,6 +6,11 @@ import OpenInFull from '@mui/icons-material/OpenInFull';
 import CloseFullscreen from '@mui/icons-material/CloseFullscreen';
 import httpsend from '../Assets/httpsend';
 import PreviewElement from './PreviewElement';
+import { prepareThermalField } from './thermal/ThermalMap';
+import PreviewDiagnostics, { monitorRequests } from './PreviewDiagnostics';
+import { previewAlarmScope } from './previewAlarmScope';
+import { isLiveMetric, metricBindings } from './liveMetrics';
+import { monitorsDevice, deviceId, updateConnections, compactDeviceStates } from './deviceConnection';
 import { PageCarouselPlayer } from './PageCarouselControl';
 import {
     CAROUSEL_ACTIVITY_MESSAGE_TYPE,
@@ -35,14 +40,15 @@ import {
 } from './pageNavigation';
 import {
     createEmptyPreviewResponse,
-    createPreviewRefreshChannels,
+    createSourceState,
     isAssetOnlyPreview,
-    mergeSuccessfulPreviewData,
+    updateSourceBatch,
     runPreviewDataBatchWithStatus
 } from './previewDataBatch';
 import {
     PREVIEW_REALTIME_INTERVAL_MS,
     createInitialPreviewRenderState,
+    getPendingLiveIds,
     createPreparedPreviewModel,
     getPreviewChartRenderIds,
     mergePreviewChartRenderIds,
@@ -56,10 +62,8 @@ import {
     collectPreviewDataSourceGroups,
     groupPreviewSourcesByDataSource,
     mergePreviewShapesByDataSource,
-    mergeDataSourceResponse,
-    mergeFailedDataSourceHosts,
     requestDataSourceGroups,
-    selectDataSourceResponse,
+    safeNormalizeDataSourceHost,
     splitPreviewShapeByDataSource,
     tagDataSourceResponse
 } from '../Assets/dataSource';
@@ -85,6 +89,7 @@ const disposeChartsInContainer = (container) => {
 };
 
 function PreviewApp() {
+    const monitor = useRef(null);
     const stageRef = useRef();
     const containerRef = useRef();
     const previewDataRef = useRef(null);
@@ -93,6 +98,13 @@ function PreviewApp() {
     const alarmCatchRef = useRef(alarmCatch);
     const [imagesstatic, setImagesstatic] = useState([]);
     const [imagesdata, setImagesdata] = useState([]);
+    const [sourceFailures, setSourceFailures] = useState(0);
+    const [loadingLive, setLoadingLive] = useState(false);
+    const thermalJob = useRef(null);
+    const chartCommit = useRef(null);
+    useEffect(() => {
+        if (chartCommit.current) chartCommit.current(imagesdata);
+    }, [imagesdata]);
     const imagesRef = useRef(imagesdata);
     const [stageWidth, setstageWidth] = useState(1920);
     const stageWidthRef = useRef(stageWidth);
@@ -145,6 +157,8 @@ function PreviewApp() {
         imagesRef.current = [];
         alarmCatchRef.current = '1';
         setalarmCatch('1');
+        setLoadingLive(false);
+        setSourceFailures(0);
         setLoadError('');
         setBackgroundImage(undefined);
         setImagesstatic([]);
@@ -403,7 +417,8 @@ function PreviewApp() {
     }
 
     async function gettxtdata(pageTitle) {
-        const conres = await httpsend.getDataLocal('imgData', { action: 'page', name: pageTitle });
+        const conres = await monitor.current.measure('', 'imgData', () =>
+            httpsend.getDataLocal('imgData', { action: 'page', name: pageTitle }));
         const hasPageData = conres
             && conres.code === 100
             && conres.data
@@ -423,9 +438,16 @@ function PreviewApp() {
 
     useEffect(() => {
         let isDisposed = false;
+        const stats = monitorRequests();
+        monitor.current = stats;
         const intervalTimers = [];
         const timeoutTimers = new Set();
-        let previewChartTimer = null;
+        const pendingLive = new Set();
+        let thermalOnly = false;
+        const cancelThermal = () => {
+            if (thermalJob.current) thermalJob.current.stop();
+            thermalJob.current = null;
+        };
         let pendingPreviewChartIds = [];
         const registerInterval = (callback, delay) => {
             const id = setInterval(() => {
@@ -467,19 +489,8 @@ function PreviewApp() {
                 return y + "-" + m + "-" + d;
             }
 
-            let procotol;// Comment translated to English.
-            let allDevcom;// Comment translated to English.
-            let paramData;// Comment translated to English.
-            let historyData;// Comment translated to English.
-            let alarmData = {
-                data: []
-            };// Comment translated to English.
-            // Comment translated to English.
-            let historyparamData;// Comment translated to English.
-            let allsnmplist;// Comment translated to English.
-
-            // var reportStart = getDateTime(new Date(new Date() - 1000 * 60 * 60 * 24 * 8)) + ' 00:00:00';
-            // var reportEnd = getDateTime(new Date(new Date())) + ' 23:59:59';
+            const states = new Map();
+            let alarmData = createEmptyPreviewResponse();
             let allDev = [];// Comment translated to English.
             let DevID = [];// Comment translated to English.
             let DevIDParam = [];// Comment translated to English.
@@ -488,21 +499,37 @@ function PreviewApp() {
             let DevSnmp = [];// Comment translated to English.
             let DevPar = [];// Comment translated to English.
             let dataSourceGroups = collectPreviewDataSourceGroups([]);
-            let failedProtocolSourceHosts = new Set();
-            const requestFromDataSource = (sourceHost, path, payload) => httpsend.getDataFrom(sourceHost, path, payload);
+            const connections = new Map();
+            const monitoredHosts = new Map();
+            const requestFromDataSource = (host, path, payload) => {
+                const history = path === 'GetHistoryAlarmsKey' || path === 'GetParamDayListKey';
+                const config = { timeout: history ? 60000 : 10000, silentErrors: true };
+                return stats.measure(host, path, async () => {
+                    // Keep a rejected session distinct from a successful empty list.
+                    // requestDataSourceGroups attaches source tags after validation.
+                    const response = host
+                        ? await httpsend.getDataFrom(host, path, payload, config)
+                        : await httpsend.getData(path, payload, config);
+                    if (!response || Number(response.code) !== 100 || !Array.isArray(response.data)) {
+                        throw new Error('Invalid preview response');
+                    }
+                    if (path === 'GetDeviceListKey' && response.data.length) {
+                        const selected = compactDeviceStates(response.data, monitoredHosts.get(host));
+                        // Preserve the existing unknown-device vs empty-response distinction.
+                        if (selected.length) return { code:100, data:selected };
+                    }
+                    return response;
+                });
+            };
+            const getConnections = groups => requestDataSourceGroups(
+                groups, 'GetDeviceListKey',
+                group => monitoredHosts.has(group.sourceHost) ? { ComboBox: 'all' } : null,
+                requestFromDataSource
+            );
             const hasGroupValues = (field) => Object.keys(dataSourceGroups).some((sourceHost) => (
                 Array.isArray(dataSourceGroups[sourceHost][field]) && dataSourceGroups[sourceHost][field].length > 0
             ));
 
-            let pageparamHistoryDate = '';// Comment translated to English.
-            if (localStorage.getItem('pageparamHistoryDate')) {
-                pageparamHistoryDate = localStorage.getItem('pageparamHistoryDate')
-            } else {
-                pageparamHistoryDate = getDateTime(new Date(new Date()));
-                localStorage.setItem('pageparamHistoryDate', pageparamHistoryDate);
-            }
-            // let pageparamHistoryDate ='2024-12-10';
-            // Comment translated to English.
             const getHisDevId = async (imagesdata) => {
                 imagesdata.forEach((shapeProps) => {
                     // Comment translated to English.
@@ -599,20 +626,32 @@ function PreviewApp() {
                     spare.devTodev = [...new Set(spare.devTodev)];
                 });
                 dataSourceGroups = collectPreviewDataSourceGroups(imagesdata);
+                imagesdata.forEach(item => {
+                    const m = item.attrs && item.attrs.moduleJson;
+                    if (!monitorsDevice(m) || !m.attrs) return;
+                    const bindings = isLiveMetric(m.children[0]) ? metricBindings(m) : m.attrs.dataKey;
+                    if (!Array.isArray(bindings)) return;
+                    bindings.forEach(binding => {
+                        if (!deviceId(binding)) return;
+                        const host = safeNormalizeDataSourceHost(binding.sourceHost);
+                        if (!monitoredHosts.has(host)) monitoredHosts.set(host, new Set());
+                        monitoredHosts.get(host).add(deviceId(binding));
+                    });
+                });
             }
             // Comment translated to English.
-            const getpro = async () => {
+            const getpro = async groups => {
                 return requestDataSourceGroups(
-                    dataSourceGroups,
+                    groups,
                     'GetDeviceProtocolListKey',
                     () => ({ ComboBox: 'all' }),
                     requestFromDataSource
                 );
             }
             // Comment translated to English.
-            const getAllcom = async () => {
+            const getAllcom = async groups => {
                 return requestDataSourceGroups(
-                    dataSourceGroups,
+                    groups,
                     'GetDevCommandListKey',
                     group => group.realtimeDeviceIds.length > 0 ? {
                         ComboBox: 'all',
@@ -622,18 +661,18 @@ function PreviewApp() {
                 );
             }
             // Comment translated to English.
-            const getParamData = async () => {
+            const getParamData = async groups => {
                 return requestDataSourceGroups(
-                    dataSourceGroups,
+                    groups,
                     'GetParamListKey',
                     group => group.customParameterIds.length > 0 ? { ComboBox: 'calc' } : null,
                     requestFromDataSource
                 );
             }
             // Comment translated to English.
-            const getSnmpParamData = async () => {
+            const getSnmpParamData = async groups => {
                 return requestDataSourceGroups(
-                    dataSourceGroups,
+                    groups,
                     'GetSnmpParamListKey',
                     group => group.snmpDeviceIds.length > 0 ? {
                         DevIDs: group.snmpDeviceIds.join(','),
@@ -644,9 +683,9 @@ function PreviewApp() {
                 );
             }
             // Comment translated to English.
-            const getHistoryData = async () => {
+            const getHistoryData = async groups => {
                 let waitHistoryData = await requestDataSourceGroups(
-                    dataSourceGroups,
+                    groups,
                     'GetHistoryAlarmsKey',
                     group => group.historyDeviceIds.length > 0 ? {
                         startDateTime: getDateTime(new Date(new Date() - 1000 * 60 * 60 * 24 * 8)) + ' 00:00:00',
@@ -660,7 +699,7 @@ function PreviewApp() {
                 // Comment translated to English.
                 // console.log(DevSpareID)
                 // console.log(DevSpareID.length)
-                if (DevSpareID) {
+                if (groups[''] && DevSpareID) {
                     // Comment translated to English.
                     for (var kes in DevSpareID) {
                         // DevSpareID[serverIP] = {
@@ -712,9 +751,9 @@ function PreviewApp() {
                     : createEmptyPreviewResponse();
             }
             // Comment translated to English.
-            const getHistoryParamData = async () => {
+            const getHistoryParamData = async groups => {
                 return requestDataSourceGroups(
-                    dataSourceGroups,
+                    groups,
                     'GetParamDayListKey',
                     group => group.historyParameterIds.length > 0 ? {
                         startDateTime: getDateTime(new Date(new Date() - 1000 * 60 * 60 * 24 * 8)) + ' 00:00:00',
@@ -727,115 +766,80 @@ function PreviewApp() {
             }
 
             // Comment translated to English.
-            const getAlarmData = async () => {
+            const getAlarmData = async groups => {
                 return requestDataSourceGroups(
-                    dataSourceGroups,
+                    groups,
                     'GetAlarmListKey',
-                    () => ({ type: '1', ComboBox: 'all' }),
+                    group => ({ type: '1', ComboBox: 'all', ...states.get(group.sourceHost).alarmScope }),
                     requestFromDataSource
                 );
             }
 
-            const previewRefreshChannels = createPreviewRefreshChannels();
             let preparedPreviewModel = createPreparedPreviewModel([]);
-            const getNormalizedProtocol = PreviewDeal.createProtocolNormalizer();
-            const applyPreviewBatch = (batchResult) => {
-                const batch = mergeSuccessfulPreviewData({
-                    protocol: procotol,
-                    realtime: allDevcom,
-                    snmp: allsnmplist,
-                    history: historyData,
-                    historyParam: historyparamData,
-                    param: paramData,
-                    alarm: alarmData
-                }, batchResult);
-                if (batch.protocol && batch.protocol !== procotol) {
-                    procotol = mergeDataSourceResponse(procotol, batch.protocol);
-                    failedProtocolSourceHosts = mergeFailedDataSourceHosts(
-                        failedProtocolSourceHosts,
-                        batch.protocol,
-                        Object.keys(dataSourceGroups)
-                    );
-                }
-                if (batch.realtime && batch.realtime !== allDevcom) allDevcom = mergeDataSourceResponse(allDevcom, batch.realtime);
-                if (batch.snmp && batch.snmp !== allsnmplist) allsnmplist = mergeDataSourceResponse(allsnmplist, batch.snmp);
-                if (batch.history && batch.history !== historyData) historyData = mergeDataSourceResponse(historyData, batch.history);
-                if (batch.historyParam && batch.historyParam !== historyparamData) historyparamData = mergeDataSourceResponse(historyparamData, batch.historyParam);
-                if (batch.param && batch.param !== paramData) paramData = mergeDataSourceResponse(paramData, batch.param);
-                if (batch.alarm && batch.alarm !== alarmData) alarmData = mergeDataSourceResponse(alarmData, batch.alarm);
+            const entries = new Map();
+            const dirtyHosts = new Set();
+            const dirtyCategories = new Set();
+            let renderQueued = false;
+            const queueView = (host, categories) => {
+                dirtyHosts.add(host);
+                categories.forEach(key => dirtyCategories.add(key));
+                if (renderQueued) return;
+                renderQueued = true;
+                registerTimeout(() => {
+                    renderQueued = false;
+                    const categories = Array.from(dirtyCategories);
+                    dirtyCategories.clear();
+                    setNewView(categories);
+                    dirtyHosts.clear();
+                }, 16);
             };
             const schedulePreviewChartRender = (changedChartIds) => {
                 if (!changedChartIds.length) return;
                 pendingPreviewChartIds = mergePreviewChartRenderIds(pendingPreviewChartIds, changedChartIds);
-                if (previewChartTimer !== null) {
-                    clearTimeout(previewChartTimer);
-                    timeoutTimers.delete(previewChartTimer);
-                }
-                previewChartTimer = registerTimeout(() => {
-                    previewChartTimer = null;
-                    const renderIds = pendingPreviewChartIds;
-                    pendingPreviewChartIds = [];
-                    setChart(imagesRef.current, null, alarmData, { changedChartIds: renderIds, delay: 0 });
-                }, 100);
+            };
+            // Render after React has mounted the chart containers, without a fixed debounce.
+            chartCommit.current = elements => {
+                if (isDisposed || !pendingPreviewChartIds.length) return;
+                const renderIds = pendingPreviewChartIds;
+                pendingPreviewChartIds = [];
+                setChart(elements, null, alarmData, { changedChartIds: renderIds, delay: 0 });
             };
             const loadPreviewData = (runner, options) => runner(async () => {
+                if (isDisposed) return;
+                const { host } = options;
+                const state = states.get(host);
+                const groups = { [host]: dataSourceGroups[host] };
+                const task = (key, fetch) => ({ key, run: () => fetch(groups), fallback: createEmptyPreviewResponse });
                 const batchResult = await runPreviewDataBatchWithStatus([
-                    options.protocol && {
-                        key: 'protocol',
-                        run: getpro,
-                        fallback: createEmptyPreviewResponse
-                    },
-                    options.realtime && {
-                        key: 'realtime',
-                        run: () => hasGroupValues('realtimeDeviceIds')
-                            ? getAllcom()
-                            : createEmptyPreviewResponse(),
-                        fallback: createEmptyPreviewResponse
-                    },
-                    options.snmp && {
-                        key: 'snmp',
-                        run: () => hasGroupValues('snmpDeviceIds')
-                            ? getSnmpParamData()
-                            : createEmptyPreviewResponse(),
-                        fallback: createEmptyPreviewResponse
-                    },
-                    options.history && {
-                        key: 'history',
-                        run: () => hasGroupValues('historyDeviceIds') || Object.keys(DevSpareID).length
-                            ? getHistoryData()
-                            : createEmptyPreviewResponse(),
-                        fallback: createEmptyPreviewResponse
-                    },
-                    options.historyParam && {
-                        key: 'historyParam',
-                        run: () => hasGroupValues('historyParameterIds')
-                            ? getHistoryParamData()
-                            : createEmptyPreviewResponse(),
-                        fallback: createEmptyPreviewResponse
-                    },
-                    options.param && {
-                        key: 'param',
-                        run: () => hasGroupValues('customParameterIds') ? getParamData() : createEmptyPreviewResponse(),
-                        fallback: createEmptyPreviewResponse
-                    },
-                    options.alarm && {
-                        key: 'alarm',
-                        run: getAlarmData,
-                        fallback: createEmptyPreviewResponse
-                    }
+                    options.protocol && !thermalOnly && task('protocol', getpro),
+                    options.realtime && monitoredHosts.has(host) && task('connection', getConnections),
+                    options.realtime && task('realtime', getAllcom),
+                    options.snmp && task('snmp', getSnmpParamData),
+                    options.history && task('history', getHistoryData),
+                    options.historyParam && task('historyParam', getHistoryParamData),
+                    options.param && task('param', getParamData),
+                    options.alarm && task('alarm', getAlarmData)
                 ]);
-
-                if (isDisposed) return batchResult;
-                applyPreviewBatch(batchResult);
-                const refreshCategories = Object.keys(options || {}).filter(key => options[key]);
-                if (options.snmp) refreshCategories.push('realtime');
-                setNewView(refreshCategories);
+                if (isDisposed) return;
+                const snapshot = updateSourceBatch(state, batchResult, host);
+                if (options.historyParam && !state.failed.has('historyParam')) state.day = options.day;
+                if (options.alarm) {
+                    alarmData = { data: Array.from(states.values()).reduce((rows, item) =>
+                        rows.concat((item.data.alarm && item.data.alarm.data) || []), []) };
+                }
+                if ((options.realtime || options.alarm) && monitoredHosts.has(host) && state.ready.has('realtime')) {
+                    connections.set(host, updateConnections(connections.get(host), snapshot, host));
+                }
+                const categories = Object.keys(batchResult.values);
+                if (options.snmp || options.alarm) categories.push('realtime');
+                if (options.initial) categories.push('initial');
+                queueView(host, categories);
                 return batchResult;
             });
 
-            // Comment translated to English.
             const syncSlaveIdConfig = async () => {
                 let res = await httpsend.getData('GetLogoKey', {})
+                if (isDisposed) return;
                 const logoData = getLogoConfig(res);
                 if (!logoData) return;
                 const enabled = persistLogoRuntimeConfig(logoData);
@@ -852,53 +856,104 @@ function PreviewApp() {
             //     if (res) eventData = res;
             // }
 
-            syncSlaveIdConfig();
+            syncSlaveIdConfig().catch(() => {
+                // The locally saved ID mode remains valid if the logo endpoint is unavailable.
+            });
 
             // Comment translated to English.
             const setNewView = (refreshCategories) => {
-                const sources = selectPreviewSources(preparedPreviewModel, refreshCategories);
+                const released = [];
+                let failureCount = 0;
+                states.forEach(state => { failureCount += state.failed.size; });
+                setSourceFailures(failureCount);
+                const sources = selectPreviewSources(preparedPreviewModel, refreshCategories).filter(shape => {
+                    const entry = entries.get(shape.id);
+                    if (!entry.hosts.some(host => dirtyHosts.has(host))) return false;
+                    if (!pendingLive.has(shape.id)) return true;
+                    if (!entry.hosts.every(host => {
+                        const state = states.get(host);
+                        if (entry.needsAlarm && alarmCatchRef.current === '1' && !state.ready.has('alarm')) return false;
+                        if (entry.needsParam && dataSourceGroups[host].customParameterIds.length && !state.ready.has('param')) return false;
+                        return (entry.alarmOnly && !monitorsDevice(shape.moduleJson)) || state.ready.has('realtime');
+                    })) return false;
+                    pendingLive.delete(shape.id);
+                    if (entry.isChart) released.push(shape.id);
+                    return true;
+                });
+                if (!pendingLive.size) setLoadingLive(false);
+                if (!sources.length) return;
                 const sourceClones = sources.reduce((items, shape) => (
-                    items.concat(splitPreviewShapeByDataSource(shape))
+                    items.concat(isLiveMetric(shape.moduleJson.children[0]) ? [shape] : splitPreviewShapeByDataSource(shape))
                 ), []);
                 const groupedSources = groupPreviewSourcesByDataSource(sourceClones);
-                const sourceCandidates = Object.keys(groupedSources).reduce((items, sourceHost) => {
-                    const sourceProtocol = selectDataSourceResponse(procotol, sourceHost);
-                    const sourceCandidates = PreviewDeal.PreviewDeal(
-                        groupedSources[sourceHost],
+                const readers = new Map();
+                const readerFor = host => {
+                    if (!states.has(host)) return null;
+                    if (!readers.has(host)) readers.set(host, renderSource(host, true));
+                    return readers.get(host);
+                };
+                const renderSource = (sourceHost, readerOnly) => {
+                    const state = states.get(sourceHost);
+                    const read = key => state.data[key] || createEmptyPreviewResponse();
+                    const sourceProtocol = read('protocol');
+                    return PreviewDeal.PreviewDeal(
+                        readerOnly ? [] : groupedSources[sourceHost],
                         sourceProtocol,
-                        selectDataSourceResponse(allDevcom, sourceHost),
-                        selectDataSourceResponse(historyData, sourceHost),
-                        selectDataSourceResponse(paramData, sourceHost),
-                        selectDataSourceResponse(allsnmplist, sourceHost),
-                        selectDataSourceResponse(historyparamData, sourceHost),
-                        selectDataSourceResponse(alarmData, sourceHost),
-                        getNormalizedProtocol(sourceProtocol)
-                    ) || [];
-                    return items.concat(sourceCandidates);
-                }, []);
+                        state.failed.has('realtime') ? createEmptyPreviewResponse() : read('realtime'),
+                        read('history'),
+                        state.failed.has('param') ? createEmptyPreviewResponse() : read('param'),
+                        read('snmp'),
+                        read('historyParam'),
+                        read('alarm'),
+                        state.normalizeProtocol(sourceProtocol),
+                        { connection: connections.get(sourceHost), sourceHost, readerOnly, readerFor,
+                            paramFailed: state.failed.has('param') }
+                    );
+                };
+                const sourceCandidates = Object.keys(groupedSources).reduce((items, sourceHost) =>
+                    items.concat(renderSource(sourceHost, false) || []), []);
                 const candidates = mergePreviewShapesByDataSource(sourceCandidates);
                 const result = reconcilePreviewElements(preparedPreviewModel, imagesRef.current, candidates);
                 imagesRef.current = result.elements;
-                setImagesdata(result.elements);
+                setImagesdata(pendingLive.size ? result.elements.filter(shape => !pendingLive.has(shape.id)) : result.elements);
                 schedulePreviewChartRender(getPreviewChartRenderIds(
                     preparedPreviewModel,
                     refreshCategories,
-                    result.changedChartIds
-                ));
+                    mergePreviewChartRenderIds(result.changedChartIds, released)
+                ).filter(id => !pendingLive.has(id) && entries.get(id).hosts.some(host => dirtyHosts.has(host))));
             };
 
             let refreshTimersStarted = false;
-            const triggerRealtimeRefresh = () => {
-                void loadPreviewData(previewRefreshChannels.realtime, {
-                    protocol: !procotol || failedProtocolSourceHosts.size > 0,
-                    realtime: true,
-                    param: true,
-                    alarm: alarmCatchRef.current === '1'
+            const triggerRealtimeRefresh = (initial = false) => {
+                states.forEach((state, host) => {
+                    const group = dataSourceGroups[host];
+                    void loadPreviewData(state.channels.realtime, {
+                        host, initial, realtime: true, protocol: !state.data.protocol
+                    });
+                    if (alarmCatchRef.current === '1') void loadPreviewData(state.channels.alarm, { host, alarm: true });
+                    if (group.customParameterIds.length) void loadPreviewData(state.channels.param, { host, param: true });
+                    if (group.snmpDeviceIds.length && !state.data.snmp) {
+                        void loadPreviewData(state.channels.snmp, { host, snmp: true });
+                    }
+                });
+            };
+            const refreshHistory = () => states.forEach((state, host) => {
+                if (dataSourceGroups[host].historyDeviceIds.length || (!host && Object.keys(DevSpareID).length)) {
+                    void loadPreviewData(state.channels.background, { host, history: true });
+                }
+            });
+            const refreshDaily = () => {
+                const day = getDateTime(new Date());
+                states.forEach((state, host) => {
+                    if (dataSourceGroups[host].historyParameterIds.length && state.day !== day) {
+                        void loadPreviewData(state.channels.historyParam, { host, day, historyParam: true });
+                    }
                 });
             };
             wakeUpRefreshRef.current = () => {
                 if (isDisposed || carouselOverlayRef.current) return;
                 triggerRealtimeRefresh();
+                refreshDaily();
             };
             const startPreviewRefreshTimers = () => {
                 if (refreshTimersStarted) return;
@@ -916,7 +971,7 @@ function PreviewApp() {
                         if (!displayActiveRef.current || carouselOverlayRef.current || (typeof document !== 'undefined' && document.hidden)) {
                             return;
                         }
-                        void loadPreviewData(previewRefreshChannels.background, { history: true });
+                        refreshHistory();
                     }, 600000);
                 }
 
@@ -925,12 +980,7 @@ function PreviewApp() {
                         if (!displayActiveRef.current || carouselOverlayRef.current || (typeof document !== 'undefined' && document.hidden)) {
                             return;
                         }
-                        const todayDate = getDateTime(new Date());
-                        if (pageparamHistoryDate !== todayDate) {
-                            pageparamHistoryDate = todayDate;
-                            localStorage.setItem('pageparamHistoryDate', todayDate);
-                            void loadPreviewData(previewRefreshChannels.background, { historyParam: true });
-                        }
+                        refreshDaily();
                     }, 3600000);
                 }
             };
@@ -944,7 +994,9 @@ function PreviewApp() {
                     }
                 }
                 if (currentTitle) {
-                    previewDataRef.current = await gettxtdata(currentTitle);
+                    const page = await gettxtdata(currentTitle).catch(() => null);
+                    if (isDisposed) return;
+                    previewDataRef.current = page;
                 } else {
                     const cachedStage = localStorage.getItem('stageJson');
                     if (cachedStage) {
@@ -960,7 +1012,8 @@ function PreviewApp() {
                 }
                 if (isDisposed) return;
                 const previewjson = previewDataRef.current;
-                if (previewjson) {
+                if (previewjson && previewjson.attrs && previewjson.children && previewjson.children[0]
+                    && Array.isArray(previewjson.children[0].children)) {
                     const layer = previewjson.children[0];
                     const globalDataSource = readGlobalDataSource();
                     const effectiveChildren = applyGlobalDataSourceToShapes(
@@ -980,22 +1033,52 @@ function PreviewApp() {
                     preparedPreviewModel = createPreparedPreviewModel(dynamicSources);
                     const initialPreviewState = createInitialPreviewRenderState(preparedPreviewModel);
                     imagesRef.current = initialPreviewState.elements;
-                    setImagesdata(initialPreviewState.elements);
+                    // Background batches can finish first. Keep bound values and charts
+                    // out of the visible tree until the initial live batch settles.
+                    getPendingLiveIds(preparedPreviewModel).forEach(id => pendingLive.add(id));
+                    setLoadingLive(pendingLive.size > 0);
+                    setImagesdata(initialPreviewState.elements.filter(shape => !pendingLive.has(shape.id)));
+                    initialPreviewState.chartIds = initialPreviewState.chartIds.filter(id => !pendingLive.has(id));
                     schedulePreviewChartRender(initialPreviewState.chartIds);
                     if (isAssetOnlyPreview(effectiveChildren)) return;
+                    const maps = dynamicSources.filter(shape => shape.moduleJson.children[0].className === 'thermalMap');
+                    // Thermal bindings use raw command data, never protocol display mappings.
+                    thermalOnly = maps.length > 0 && maps.length === dynamicSources.length;
+                    if (maps.length) thermalJob.current = prepareThermalField(maps[0]);
+                    preparedPreviewModel.entries.forEach(entry => {
+                        const hosts = Object.keys(groupPreviewSourcesByDataSource(splitPreviewShapeByDataSource(entry.source)));
+                        metricBindings(entry.source.moduleJson).forEach(binding => {
+                            const host = safeNormalizeDataSourceHost(binding.sourceHost);
+                            if (!hosts.includes(host)) hosts.push(host);
+                        });
+                        entries.set(entry.id, {
+                            hosts, isChart: entry.isChart,
+                            needsAlarm: entry.source.moduleJson.children[0].className === 'paoHtml'
+                                || (entry.dependencies.length === 1 && entry.dependencies[0] === 'alarm'),
+                            alarmOnly: entry.dependencies.length === 1 && entry.dependencies[0] === 'alarm',
+                            needsParam: entry.dependencies.includes('param') || entry.dependencies.includes('all')
+                        });
+                        hosts.forEach(host => {
+                            if (!dataSourceGroups[host]) {
+                                dataSourceGroups[host] = { ...collectPreviewDataSourceGroups([])[''], sourceHost: host };
+                            }
+                        });
+                    });
+                    // The collector always seeds a local group. Remote-only pages do not
+                    // need the main site's protocol catalog or its unfiltered alarms.
+                    const localRequired = Array.from(entries.values()).some(entry => entry.hosts.includes(''))
+                        || monitoredHosts.has('') || Object.keys(DevSpareID).length > 0
+                        || Object.values(dataSourceGroups['']).some(field => Array.isArray(field) && field.length);
+                    Object.keys(dataSourceGroups).forEach(host => {
+                        if (!host && !localRequired) return;
+                        states.set(host, createSourceState());
+                        states.get(host).alarmScope = previewAlarmScope(dynamicSources, dataSourceGroups[host]);
+                        states.get(host).normalizeProtocol = PreviewDeal.createProtocolNormalizer();
+                    });
                     startPreviewRefreshTimers();
-                    void loadPreviewData(previewRefreshChannels.realtime, {
-                        initial: true,
-                        protocol: true,
-                        realtime: true,
-                        param: true,
-                        alarm: alarmCatchRef.current === '1'
-                    });
-                    void loadPreviewData(previewRefreshChannels.background, {
-                        snmp: true,
-                        history: true,
-                        historyParam: true
-                    });
+                    triggerRealtimeRefresh(true);
+                    refreshHistory();
+                    refreshDaily();
                 } else {
                     setLoadError(currentTitle + t('auto.k0339'));
                 }
@@ -1015,11 +1098,8 @@ function PreviewApp() {
             };
             const onPageHide = () => {
                 isDisposed = true;
-                if (previewChartTimer !== null) {
-                    clearTimeout(previewChartTimer);
-                    timeoutTimers.delete(previewChartTimer);
-                    previewChartTimer = null;
-                }
+                cancelThermal();
+                chartCommit.current = null;
                 pendingPreviewChartIds = [];
                 clearAllTimers();
                 disposeChartsInContainer(containerRef.current);
@@ -1032,15 +1112,13 @@ function PreviewApp() {
 
         return () => {
             isDisposed = true;
+            cancelThermal();
             window.removeEventListener('resize', onWindowResize);
             window.removeEventListener('pagehide', onPageHide);
             if (typeof document !== 'undefined') {
                 document.removeEventListener('fullscreenchange', onWindowResize);
             }
-            if (previewChartTimer !== null) {
-                clearTimeout(previewChartTimer);
-                timeoutTimers.delete(previewChartTimer);
-            }
+            chartCommit.current = null;
             pendingPreviewChartIds = [];
             clearAllTimers();
             disposeChartsInContainer(containerRef.current);
@@ -1049,6 +1127,12 @@ function PreviewApp() {
 
     return (
         <>
+            <PreviewDiagnostics monitor={monitor} />
+            {sourceFailures > 0 && <div className="previewLiveLoading" role="status"
+                style={{ top: loadingLive ? 42 : 8, color: '#ffc678', zIndex: 10000 }}>
+                {t('assist.sourceFailures').replace('{count}', String(sourceFailures))}
+            </div>}
+            {loadingLive && <div className="previewLiveLoading" role="status">{t('connection.loading')}</div>}
             {loadError && <div className="previewLoadError">{loadError}</div>}
             <div
                 className="canvasBody"
@@ -1098,6 +1182,7 @@ function PreviewApp() {
                         ))}
                         {imagesdata.map((shape) => (
                             <PreviewElement
+                                prepared={thermalJob.current && thermalJob.current.id === shape.id ? thermalJob.current : null}
                                 id={shape.id}
                                 key={`${currentTitle}:${shape.id}`}
                                 layerIndex={shape.__layerIndex}

@@ -18,6 +18,8 @@ import { t } from '../i18n';
 import { shouldRequireDesignerLogin } from '../designerLoginAccess';
 import { getLogoConfig, persistLogoRuntimeConfig } from '../config/logoConfig';
 import KeyboardShortcutsModal from './KeyboardShortcutsModal';
+import DesignerAssistDialog from './DesignerAssistDialog';
+import { createCopies, paint } from './designerAssist';
 import PreflightModal from './PreflightModal';
 import DataSimulationModal from './DataSimulationModal';
 import DataSourceHealthModal from './DataSourceHealthModal';
@@ -83,7 +85,7 @@ let stagejson = '';// Comment translated to English.
 const loginState = localStorage.getItem('wl') || null;
 if (!loginState && !isPreview && shouldRequireDesignerLogin(window.location.hostname)) {
     message.error(t('auto.k0333'), 2, function () {
-        window.location.href = httpsend.mainURL() + 'login.html';
+        window.location.href = './login.html';
     });
 } else if (loginState && !isPreview) {
     // checkToken();
@@ -106,6 +108,9 @@ function DesignerApp() {
     const [dragAttrs, setDragAttrs] = useState(null);
     const [dragShape, setDragShape] = useState(null);
     // Comment translated to English.
+    const [assist, setAssist] = useState(null);
+    const [brush, setBrush] = useState(null);
+    const [continuous, setContinuous] = useState(false);
     const [images, setImages] = useState([]);
     const [copiedTextStyle, setCopiedTextStyle] = useState(() => readTextStyleClipboard());
     const imagesRef = useRef(images);
@@ -1887,7 +1892,15 @@ function DesignerApp() {
         const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
         const isEditing = tag === 'input' || tag === 'textarea' || tag === 'select'
             || (e.target && e.target.isContentEditable);
+        if (assist && assist.kind === 'search' && e.key === 'Escape') { setAssist(null); return; }
+        if (assist || batchBindOpen) return;
         if (isEditing) return;
+        if (brush && e.key === 'Escape') { setBrush(null); return; }
+        if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'f' && !simulationEnabledRef.current && savePageId !== '0' && savePageType === '1') {
+            e.preventDefault();
+            setAssist({kind:'search'});
+            return;
+        }
         if (simulationEnabledRef.current) return;
         const modifierPressed = e.ctrlKey || e.metaKey;
         if (modifierPressed && (e.key === 'A' || e.key === 'a')) {
@@ -2553,6 +2566,68 @@ function DesignerApp() {
         const primaryShape = nextImages.find((shape) => shape.id === selectedIdRef.current) || nextImages.find((shape) => selectionIds.includes(shape.id));
         if (primaryShape) setDragShape(primaryShape);
     };
+    useEffect(() => { setAssist(null); setBrush(null); }, [savePageId, simulationEnabled]);
+    const startTool = kind => {
+        if (simulationEnabledRef.current) return;
+        setBrush(null);
+        if (kind === 'search') { setAssist({kind}); return; }
+        syncKonvaPositionsToImagesRef();
+        const selected = getClipboardSelectionShapes();
+        const source = selected[0];
+        if (selected.length !== 1 || !source.moduleJson || !Array.isArray(source.moduleJson.children)
+            || !source.moduleJson.children[0] || !source.moduleJson.children[0].attrs) {
+            message.info(t('assist.single'));
+            return;
+        }
+        if (kind === 'brush') {
+            setContinuous(false);
+            setBrush(source);
+            return;
+        }
+        const stage = stageRef.current;
+        const node = stage && stage.findOne('#' + source.id);
+        if (!node || source.draggable === false || source.moduleJson.children[0].className === 'cabinetAssets') {
+            message.info(t('assist.single'));
+            return;
+        }
+        setAssist({kind, source, box: getShapeRenderMetrics(source, node)});
+    };
+    const applyCopies = (cells, bindings, increment) => {
+        if (!assist || simulationEnabledRef.current) return;
+        const current = imagesRef.current;
+        if (!current.includes(assist.source)) { setAssist(null); message.warning(t('assist.changed')); return; }
+        const prefix = Date.now() + '_' + Math.random().toString(36).slice(2) + '_';
+        const ids = cells.slice(1).map((cell, i) => prefix + i);
+        const copies = createCopies(assist.source, cells, ids, bindings, increment);
+        const next = current.concat(copies);
+        imagesRef.current = next;
+        setImages(next);
+        history.push(JSON.parse(JSON.stringify(next)));
+        selectedIdsRef.current = ids.length > 1 ? ids : [];
+        selectShapes(selectedIdsRef.current);
+        setSelectedId(ids[0]);
+        selectedIdRef.current = ids[0];
+        setDragShape(copies[0]);
+        setAssist(null);
+        setTimeout(() => setChart(imagesRef.current, ids[0], null));
+    };
+    const paintTargets = ids => {
+        if (!brush || simulationEnabledRef.current) return;
+        syncKonvaPositionsToImagesRef();
+        const current = imagesRef.current;
+        const targets = current.filter(item => ids.includes(item.id));
+        const painted = paint(brush, targets);
+        const updated = new Map(painted.filter((item,i) => item !== targets[i]).map(item => [item.id, item]));
+        if (!updated.size) { message.info(t('assist.unchanged')); return; }
+        const next = current.map(item => updated.get(item.id) || item);
+        imagesRef.current = next;
+        setImages(next);
+        history.push(JSON.parse(JSON.stringify(next)));
+        if (updated.has(selectedIdRef.current)) setDragShape(updated.get(selectedIdRef.current));
+        if (!continuous) setBrush(null);
+        else message.success(t('textStyle.pasted').replace('{count}', String(updated.size)), 0.7);
+        setTimeout(() => setChart(imagesRef.current, selectedIdRef.current, null));
+    };
     const handleCopyTextStyle = () => {
         if (simulationEnabledRef.current) return;
         const ids = getParameterReplacementSelectionIds();
@@ -3013,7 +3088,7 @@ function DesignerApp() {
     // Comment translated to English.
     const loginOut = () => {
         localStorage.clear();
-        window.location.href = httpsend.mainURL() + 'login.html';
+        window.location.href = './login.html';
     }
     // Comment translated to English.
     const handleCanvasChange = (val) => {
@@ -3209,6 +3284,9 @@ function DesignerApp() {
                             hasPersistedPage: savePageId !== '0' && savePageType === '1',
                             undo: () => handleToolChange('undo'),
                             copy: () => handleToolChange('copy'),
+                            findShape: () => startTool('search'),
+                            paintStyle: () => startTool('brush'),
+                            arrayCopy: () => startTool('grid'),
                             copyTextStyle: handleCopyTextStyle,
                             pasteTextStyle: handlePasteTextStyle,
                             lock: lockSelectedShapes,
@@ -3421,6 +3499,11 @@ function DesignerApp() {
                                         onDragStart={(e, currentShape) => handleShapeDragStart(e, currentShape)}
                                         onDragMove={(e, currentShape) => handleShapeDragMove(e, currentShape)}
                                         onSelect={(evt) => {
+                                            if (brush && evt && evt.evt && !evt.evt.__draggingSelection && !evt.evt.ctrlKey && !evt.evt.metaKey) {
+                                                evt.cancelBubble = true;
+                                                paintTargets([shape.id]);
+                                                return;
+                                            }
                                             // Ctrl / Cmd：\u4ea4\u7ed9 onClickTap \u8d70\u591a\u9009\u903b\u8f91
                                             if (evt && evt.evt && (evt.evt.ctrlKey || evt.evt.metaKey)) {
                                                 return;
@@ -3835,6 +3918,16 @@ function DesignerApp() {
                             }}>{t('auto.k0202')}</Button>
                         </div>
                     </div>
+                    {brush && <div className="vi-brush">
+                        <strong>{t('assist.brush')}</strong>{t('assist.brushHint')}
+                        <label><input type="checkbox" checked={continuous} onChange={e => setContinuous(e.target.checked)} /> {t('assist.repeat')}</label>
+                        {selectedIds.length > 1 && <button onClick={() => paintTargets(selectedIds)}>{t('assist.selection')}</button>}
+                        <button onClick={() => setBrush(null)}>Esc</button>
+                    </div>}
+                    {assist && <DesignerAssistDialog context={assist} images={images} label={getStructureItemLabel}
+                        host={globalDataSource.enabled ? globalDataSource.host : ''}
+                        width={safeStageWidth} height={safeStageHeight} apply={applyCopies}
+                        close={() => setAssist(null)} locate={id => { setAssist(null); handleStructureItemClick(id, false); }} />}
                     <BatchBindDialog
                         open={batchBindOpen}
                         shapes={images}

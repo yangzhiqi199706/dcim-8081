@@ -695,10 +695,13 @@ function ItemBox(props) {
     const downloadExportFile = (fileUrl, fileName) => {
         const a = document.createElement('a');
         a.style.display = 'none';
-        const cleanPath = String(fileUrl || '').replace(/^\/+/, '');
-        a.href = typeof document !== 'undefined' && document.baseURI
-            ? new URL(cleanPath, document.baseURI).href
-            : `./${cleanPath}`;
+        const path = String(fileUrl || '').trim();
+        const href = /^(?:https?:)?\/\//i.test(path) || path.charAt(0) === '/'
+            ? path
+            : typeof document !== 'undefined' && document.baseURI
+                ? new URL(path, document.baseURI).href
+                : `./${path}`;
+        a.href = href;
         a.download = fileName;
         document.body.appendChild(a);
         a.click();
