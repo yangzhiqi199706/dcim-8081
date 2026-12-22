@@ -8,7 +8,7 @@ describe('preview application runtime', () => {
     test('keeps static rendering ahead of the gated incremental data batch', () => {
         expect(source).toContain("from './previewDataBatch'");
         expect(source).toContain("from './previewIncrementalRender'");
-        expect(source).toContain('const previewRefreshChannels = createPreviewRefreshChannels();');
+        expect(source).toContain('states.set(host, createSourceState())');
         expect(source).toContain('const loadPreviewData = (runner, options) => runner(async () => {');
         expect(source).toContain('handlepredata(effectivePreviewJson);');
         expect(source).toContain('}, PREVIEW_REALTIME_INTERVAL_MS);');

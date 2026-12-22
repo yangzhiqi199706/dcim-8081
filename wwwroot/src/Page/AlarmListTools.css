@@ -20,7 +20,12 @@
 .alarm-list-compact-item.alarmColor1, .alarm-list-compact-item.alarmColor2 { border-left-color: #47DCFF; }
 .alarm-list-compact-item.alarmColor3 { border-left-color: #F7B955; }
 .alarm-list-compact-item.alarmColor4, .alarm-list-compact-item.alarmColor5 { border-left-color: #FF5C72; }
+.alarm-list-name { display: block; overflow-wrap: anywhere; }
+.alarm-list-device, .alarm-list-event { display: block; }
+.alarm-list-device { font-weight: 600; }
+.alarm-list-compact-name .alarm-list-device, .alarm-list-compact-name .alarm-list-event { overflow: hidden; text-overflow: ellipsis; }
 .alarm-list-compact-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.alarm-list-compact-device { flex: 0 1 25%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .alarm-list-compact-meta { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 11px; color: #9DBCE8; }
 .alarm-list-compact-level { padding: 1px 6px; border-radius: 999px; background: rgba(255, 92, 114, 0.18); border: 1px solid rgba(255, 92, 114, 0.45); color: #FF8DA1; font-weight: 600; }
 .alarm-list-normal-empty { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 54px; padding: 12px 14px; border-radius: 6px; background: rgba(14, 52, 50, 0.45); border: 1px solid rgba(52, 229, 184, 0.35); color: #34E5B8; font-size: 13px; font-weight: 500; box-sizing: border-box; }

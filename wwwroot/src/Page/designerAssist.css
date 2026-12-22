@@ -1,0 +1,24 @@
+.vi-results,.vi-match-list,.vi-array {max-height:42vh;overflow:auto;margin:12px 0}
+.vi-results button,.vi-diagnostics button,.vi-brush button {cursor:pointer;color:#dbedef;background:#223342;border:1px solid #395368;border-radius:6px;padding:5px 10px}
+.vi-results button {display:block;width:100%;text-align:left;margin-bottom:5px;padding:8px 12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vi-results button:hover,.vi-results button:focus,.vi-diagnostics button:hover,.vi-brush button:hover {background:#184744;border-color:#26b8a6}
+.vi-results small,.vi-array small,.vi-diagnostics small {color:#a6bdcf;display:block;overflow:hidden;text-overflow:ellipsis}
+.vi-grid-settings,.vi-array,.vi-match-row {display:grid;gap:8px}
+.vi-grid-settings {grid-template-columns:repeat(4,minmax(0,1fr))}
+.vi-grid-settings .ant-input-number {display:block;width:100%;margin-top:5px}
+.vi-array span {background:#163c40;color:#83eddb;border:1px solid #247a75;border-radius:5px;text-align:center;padding:7px}
+.vi-array span.bad {background:#471e26;color:#ffb7bb}
+.vi-match-row {grid-template-columns:1fr 1fr 1.4fr;align-items:center;border-bottom:1px solid #324350;padding:5px 0;overflow-wrap:anywhere}
+.vi-match-row small {display:block;color:#8da4bf}
+.vi-match-row .ant-select {min-width:0}
+.vi-brush,.vi-diagnostics {position:fixed;z-index:11000;background:#101f2e;color:#ebf5ff;border:1px solid #376776;border-radius:10px;box-shadow:0 8px 28px #0006;font:14px/1.5 Arial,sans-serif}
+.vi-brush,.vi-diagnostics header {display:flex;align-items:center;gap:14px}
+.vi-brush {bottom:36px;left:50%;transform:translateX(-50%);padding:9px 14px;white-space:nowrap}
+.vi-brush strong {color:#5eead4}
+.vi-brush input {vertical-align:middle}
+.vi-diagnostics {top:16px;right:16px;max-height:85vh;max-width:94vw;overflow:auto;padding:18px;text-align:left}
+.vi-diagnostics strong {margin-right:auto;font-size:17px}
+.vi-diagnostics p {color:#abc3d5;margin:10px 0}
+.vi-diagnostics table {border-collapse:collapse;color:inherit;font-size:13px;white-space:nowrap}
+.vi-diagnostics td,.vi-diagnostics th {padding:8px 11px;text-align:left;border-bottom:1px solid #304254}
+.vi-diagnostics th {background:#1f3346}

@@ -42,6 +42,8 @@ export const KEYBOARD_SHORTCUT_GROUPS = [
     {
         titleKey: 'designer.shortcuts.groups.page',
         items: [
+            { keys: 'Ctrl/Cmd + F', actionKey: 'designer.shortcuts.actions.findShape' },
+            { keys: 'Ctrl + Alt + D', actionKey: 'designer.shortcuts.actions.diagnostics' },
             { keys: 'Ctrl + S', actionKey: 'designer.shortcuts.actions.save' },
         ],
     },

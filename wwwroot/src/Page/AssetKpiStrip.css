@@ -1,0 +1,122 @@
+.asset-kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    box-sizing: border-box;
+    padding: 2px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+    user-select: none;
+}
+
+.asset-kpi-card {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: linear-gradient(180deg, rgba(10, 26, 84, 0.82) 0%, rgba(5, 14, 52, 0.9) 100%);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    box-shadow: inset 0 1px 0 rgba(125, 211, 252, 0.16), 0 8px 22px rgba(2, 6, 35, 0.42);
+    overflow: hidden;
+    box-sizing: border-box;
+}
+
+.asset-kpi-card::before {
+    content: "";
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    top: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent 0%, var(--kpi-accent, #38bdf8) 50%, transparent 100%);
+    opacity: 0.9;
+}
+
+.asset-kpi-icon {
+    flex: 0 0 42px;
+    width: 42px;
+    height: 42px;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--kpi-accent, #38bdf8);
+    background: rgba(15, 36, 102, 0.72);
+    border: 1px solid rgba(56, 189, 248, 0.26);
+    box-shadow: 0 0 16px rgba(56, 189, 248, 0.14);
+}
+
+.asset-kpi-icon svg {
+    width: 22px;
+    height: 22px;
+}
+
+.asset-kpi-body {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.asset-kpi-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: #93c5fd;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.asset-kpi-value-row {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    line-height: 1.1;
+}
+
+.asset-kpi-value {
+    font-size: 24px;
+    font-weight: 700;
+    color: #f8fafc;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+}
+
+.asset-kpi-unit {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--kpi-accent, #38bdf8);
+}
+
+.asset-kpi-sub {
+    font-size: 11px;
+    color: #94a3b8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.asset-kpi-progress-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.asset-kpi-progress-track {
+    flex: 1;
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.22);
+    overflow: hidden;
+}
+
+.asset-kpi-progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: var(--kpi-accent, #38bdf8);
+    transition: width 0.25s ease;
+}

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Button, Dropdown, Tooltip } from 'antd';
 import {
+    SearchOutlined, AppstoreOutlined,
     AimOutlined,
     AlignCenterOutlined,
     AlignLeftOutlined,
@@ -37,6 +38,9 @@ import { t } from '../i18n';
 import { getRibbonToolbarGroups, RIBBON_TOOLBAR_TABS } from './RibbonToolbarModel';
 
 const COMMANDS = {
+    findShape: { icon: SearchOutlined, labelKey: 'assist.search' },
+    paintStyle: { icon: FormatPainterOutlined, labelKey: 'assist.brush' },
+    arrayCopy: { icon: AppstoreOutlined, labelKey: 'assist.grid' },
     undo: { icon: UndoOutlined, labelKey: 'ribbonToolbar.commands.undo' },
     copy: { icon: CopyOutlined, labelKey: 'ribbonToolbar.commands.copy' },
     copyTextStyle: { icon: CopyOutlined, labelKey: 'textStyle.copy' },
@@ -119,6 +123,8 @@ function DesignerRibbonToolbar({
     ]), [commandHandlers.openShortcuts, commandHandlers.exit]);
 
     const isCommandDisabled = (command) => {
+        if (command === 'findShape') return simulationEnabled || !isPageAvailable;
+        if (command === 'paintStyle' || command === 'arrayCopy') return simulationEnabled || selectedCount !== 1;
         if (command === 'copyTextStyle') return simulationEnabled || !canCopyTextStyle;
         if (command === 'pasteTextStyle') return simulationEnabled || !canPasteTextStyle;
         if (SELECTION_COMMANDS.has(command)) return selectedCount < 1;

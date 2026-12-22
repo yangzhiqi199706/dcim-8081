@@ -3,7 +3,7 @@ import { Modal } from 'antd';
 import { t } from '../i18n';
 import httpsend from '../Assets/httpsend';
 import { filterAlarmListRows } from './alarmListScope';
-import { normalizeAlarmDetails, filterAlarmDetails, createAlarmDetailsCsv } from './alarmDetails';
+import { normalizeAlarmDetails, filterAlarmDetails, createAlarmDetailsCsv, alarmDetailsTableColumns } from './alarmDetails';
 import { downloadCsv, exportFilename } from './dataDetailsExport';
 import './AlarmDetails.css';
 import { prioritizeSevereAlarms } from './alarmListQuery';
@@ -76,12 +76,14 @@ export default function AlarmDetailsDialog({ rawRows, scope, catalog, metadataLo
             {error && <p role="alert">{label(error)}</p>}
             {exportState && <p role={exportState === 'exportFailed' ? 'alert' : 'status'}>{label(exportState)}</p>}
             <div className="alarm-details-scroll">
-                <table className="alarm-details-table"><thead><tr>{['name', 'levelName', 'deviceName', 'areaName', 'time'].map(key => <th key={key} scope="col">{label(key)}</th>)}</tr></thead>
+                <table className="alarm-details-table"><thead><tr>{alarmDetailsTableColumns.map(key =>
+                    <th key={key} scope="col">{label(key === 'deviceName' ? 'alarmDevice' : key)}</th>)}</tr></thead>
                     <tbody>{pageRows.length ? pageRows.map((row, index) => <tr key={row.key + ':' + index} aria-selected={selectedRow && row.key === selectedRow.key} onClick={() => setSelected(row.key)}>
+                        <td title={row.deviceName}>{display(row.deviceName)}</td>
                         <td><button type="button" onClick={() => setSelected(row.key)} title={row.name}>{display(row.name)}</button></td>
                         <td><span className={'alarm-details-badge alarm-details-level-' + row.level}>{display(row.levelName)}</span></td>
-                        <td>{display(row.deviceName)}</td><td>{display(row.areaName)}</td><td>{display(row.time)}</td>
-                    </tr>) : <tr><td colSpan={5} className="alarm-details-empty">{t('chart.noData')}</td></tr>}</tbody>
+                        <td>{display(row.areaName)}</td><td>{display(row.time)}</td>
+                    </tr>) : <tr><td colSpan={alarmDetailsTableColumns.length} className="alarm-details-empty">{t('chart.noData')}</td></tr>}</tbody>
                 </table>
             </div>
             <div className="alarm-details-pagination"><span>{label('matching').replace('{count}', String(filtered.length))}</span>

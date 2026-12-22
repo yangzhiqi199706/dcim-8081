@@ -3,6 +3,7 @@ import { nav } from './ItemNav';
 import BasicComponents from './Data/BasicComponents';
 import ScreenTemplate from './Data/ScreenTemplate';
 import httpsend from '../Assets/httpsend';
+import { resolveExportDownloadUrl } from '../config/endpoints';
 import { localizeDeep, t } from '../i18n';
 import { CloseCircleOutlined, FileExclamationOutlined, FileOutlined, FileProtectOutlined } from '@ant-design/icons';
 import { StarFilled, StarOutlined } from '@ant-design/icons';
@@ -695,10 +696,9 @@ function ItemBox(props) {
     const downloadExportFile = (fileUrl, fileName) => {
         const a = document.createElement('a');
         a.style.display = 'none';
-        const cleanPath = String(fileUrl || '').replace(/^\/+/, '');
-        a.href = typeof document !== 'undefined' && document.baseURI
-            ? new URL(cleanPath, document.baseURI).href
-            : `./${cleanPath}`;
+        const resolvedUrl = resolveExportDownloadUrl(fileUrl);
+        if (!resolvedUrl) return;
+        a.href = resolvedUrl;
         a.download = fileName;
         document.body.appendChild(a);
         a.click();

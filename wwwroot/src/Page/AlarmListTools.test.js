@@ -28,7 +28,7 @@ afterEach(() => { act(() => root.unmount()); container.remove(); jest.useRealTim
 const render = async (tools, extra = {}) => {
     await act(async () => root.render(<AlarmListView attrs={{ data }} tools={tools} {...extra} />));
 };
-const names = () => Array.from(container.querySelectorAll('.alarm-list-row td:first-child')).map(cell => cell.textContent);
+const names = () => Array.from(container.querySelectorAll('.alarm-list-row .alarm-list-event')).map(cell => cell.textContent);
 const search = query => act(() => Simulate.change(container.querySelector('.alarm-list-tools input'), { target: { value: query } }));
 const level = value => act(() => Simulate.change(container.querySelector('.alarm-list-tools select'), { target: { value } }));
 

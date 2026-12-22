@@ -31,8 +31,10 @@ export const getPaletteIcon = item => {
     else if (child.className === 'doorStatusCard') icon = 'door-status-card';
     else if (child.className === 'doorRemoteControl') icon = 'door-remote-control';
     else if (child.className === 'doorStatsChart') icon = 'door-stats-chart';
+    else if (child.className === 'thermalMap') icon = attrs.name === 'thermalFree' ? 'thermal-free' : 'thermal-map';
     else if (child.className === 'pageCarousel') icon = 'page-carousel';
     else if (child.className === 'cabinetAssets') icon = 'cabinet-assets';
+    else if (child.className === 'microModule3D') icon = 'micro-module-3d';
     else if (child.className === 'flowLine') icon = 'flow-line';
     else if (child.className === 'dataMatrix') icon = 'data-matrix';
     else if (child.className === 'signalGrid') icon = 'signal-grid';

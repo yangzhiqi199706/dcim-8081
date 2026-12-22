@@ -6,14 +6,21 @@ import DoorAttendanceControl from './DoorAttendanceControl';
 import DoorStatusCardControl from './DoorStatusCardControl';
 import DoorRemoteControlWidget from './DoorRemoteControlWidget';
 import DoorStatsChartControl from './DoorStatsChartControl';
+import BubbleWidget from './BubbleWidget';
+import ThermalMap from './thermal/ThermalMap';
 import PageCarouselControl from './PageCarouselControl';
 import AssetCapacityChart from './AssetCapacityChart';
 import AssetCapacityOverview from './AssetCapacityOverview';
+import AssetKpiStrip from './AssetKpiStrip';
 import IndustrialWidgetView, { EnhancedRectView, FormattedDataTextView, StatusBadgeView } from './IndustrialWidgetRenderer';
 import { hasEnhancedRectStyle, isIndustrialWidgetClass } from './industrialWidgets';
 import { hasCustomUnitStyle } from './dataEnhancements';
+import AlarmListName, { AlarmNameCells, AlarmNameHeaders, separateDeviceColumn } from './AlarmListName';
+import { alarmDeviceName } from './alarmDetails';
 import { normalizeAlarmListTools } from './alarmListQuery';
 import { resizeCabinetAssetsShape } from './cabinetAssets';
+import { MicroModule3DCanvasPreview } from './MicroModule3D/Viewport';
+import { isMicroModule3DShape, resizeMicroModule3DShape } from './MicroModule3D/model';
 import useTextQuickEditGestures from './useTextQuickEditGestures';
 import { isTextBoxShape, resizeTextBox } from './textBoxModel';
 import React, { useRef, useState, useEffect, Fragment } from 'react';
@@ -26,7 +33,7 @@ import { t } from '../i18n';
 import { normalizeImageAssetSrc } from '../Assets/imageSource';
 // import httpsend from '../Assets/httpsend';
 // import * as echarts from "echarts";
-const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, isSelected, showSelectionFrame, isAlignmentAnchor, isHoverHighlighted, isElementHover, onHoverEnter, onHoverLeave, onSelect, onChange, onDragStart: onDragStartProp, onDragMove, isSimulationMode = false, onTextQuickEdit, inlineEditor }) => {
+const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, isSelected, showSelectionFrame, isAlignmentAnchor, isHoverHighlighted, isElementHover, onHoverEnter, onHoverLeave, onSelect, onChange, onDragStart: onDragStartProp, onDragMove, isSimulationMode = false, onTextQuickEdit, inlineEditor, onOpenMicroModuleEditor }) => {
 
     const isFirefox = typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent || '');
     const htmlZIndex = 10 + Number(layerIndex || 0);
@@ -230,6 +237,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
         }
         newshapeProps = resizeTextBox(newshapeProps);
         newshapeProps = resizeCabinetAssetsShape(newshapeProps);
+        newshapeProps = resizeMicroModule3DShape(newshapeProps);
         group.scaleX(newshapeProps.scaleX);
         group.scaleY(newshapeProps.scaleY);
         onChange(newshapeProps);
@@ -274,6 +282,18 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                 onMouseLeave={() => { if (onHoverLeave) onHoverLeave(shapeProps); }}
                 onClick={event => { if (!quickEditGestures.consumeClick(event)) onSelect(event); }}
                 onTap={onSelect}
+                onDblClick={(event) => {
+                    if (canEdit && isMicroModule3DShape(shapeProps) && onOpenMicroModuleEditor) {
+                        event.cancelBubble = true;
+                        onOpenMicroModuleEditor(shapeProps.id);
+                    }
+                }}
+                onDblTap={(event) => {
+                    if (canEdit && isMicroModule3DShape(shapeProps) && onOpenMicroModuleEditor) {
+                        event.cancelBubble = true;
+                        onOpenMicroModuleEditor(shapeProps.id);
+                    }
+                }}
                 {...shapeProps}
                 draggable={canEdit && !inlineEditor}
                 ref={groupRef}
@@ -518,6 +538,8 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
+                    } else if (Ele === 'thermalMap') {
+                        return <ThermalMap key={i} shape={shapeProps} editing active={isSelected} />;
                     } else if (Ele === 'pageCarousel') {
                         return <Fragment key={i}>
                             <Html divProps={htmlOverlayDivProps}>
@@ -533,6 +555,22 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                                     width={img.attrs.width} height={img.attrs.height} />
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'assetKpiStrip') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <AssetKpiStrip designMode config={shapeProps.moduleJson.attrs.assetKpiStrip}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'microModule3D') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <MicroModule3DCanvasPreview config={shapeProps.moduleJson.attrs.microModule3D}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} fill="#000000" opacity={0} />
                         </Fragment>
                     } else if (isIndustrialWidgetClass(Ele)) {
                         return <Fragment key={i}>
@@ -552,7 +590,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                     } else if (Ele === 'paoHtml') {
                         return <Fragment key={i}>
                             <Html divProps={htmlOverlayDivProps}>
-                                <div className="tipstxt" style={{ width: img.attrs.width, height: img.attrs.height }}>{img.attrs.text}</div>
+                                <BubbleWidget attrs={img.attrs} id={shapeProps.id} editing />
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
@@ -638,6 +676,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                         </Fragment>
                     } else if (Ele === 'alarmList') {
                         const alarmTools = normalizeAlarmListTools(shapeProps.moduleJson.attrs && shapeProps.moduleJson.attrs.alarmListTools);
+                        const separate = separateDeviceColumn(img.attrs.width);
                         const sampleRows = Array.isArray(img.attrs.data) ? img.attrs.data : [];
                         return <Fragment key={i}>
                             <Html divProps={htmlOverlayDivProps}>
@@ -653,7 +692,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                                         <div className="alarm-list-compact-list" style={{ fontSize: img.attrs.tbodySize || 12 }}>
                                             {sampleRows.length > 0 ? sampleRows.slice(0, 4).map((val, n) => (
                                                 <div key={i + n} className={'alarm-list-compact-item ' + (val.colorName || '')}>
-                                                    <span className="alarm-list-compact-name">{val.AlarmName}</span>
+                                                    <span className="alarm-list-compact-name"><AlarmListName device={alarmDeviceName(val)} event={val.AlarmName} /></span>
                                                     <span className="alarm-list-compact-meta">
                                                         {val.LevelName && <span className="alarm-list-compact-level">{val.LevelName}</span>}
                                                         {val.AlarmTime && <span>{String(val.AlarmTime).slice(-8)}</span>}
@@ -670,7 +709,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                                         <table>
                                             <thead style={{ fontSize: img.attrs.theadSize, color: img.attrs.theadColor, lineHeight: img.attrs.theadlineHeight ,backgroundColor: img.attrs.theadbgColor}}>
                                                 <tr style={{ backgroundImage: img.attrs.theadbgColor ? 'none' : undefined }}>
-                                                    <th>{t('preview.alarmEvent')}</th>
+                                                    <AlarmNameHeaders separate={separate} />
                                                     <th>{t('preview.alarmLevel')}</th>
                                                     <th>{t('preview.alarmTime')}</th>
                                                 </tr>
@@ -678,9 +717,9 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                                             <tbody style={{ fontSize: img.attrs.tbodySize, lineHeight: img.attrs.lineHeight }}>
                                                 {sampleRows.map((val, n) => {
                                                     return <tr key={i + n + 0} className={val.colorName}>
-                                                        <td>{val.AlarmName}</td>
-                                                        <td>{val.LevelName}</td>
-                                                        <td>{val.AlarmTime}</td>
+                                                        <AlarmNameCells separate={separate} device={alarmDeviceName(val)} event={val.AlarmName} />
+                                                        <td title={val.LevelName}>{val.LevelName}</td>
+                                                        <td title={val.AlarmTime}>{val.AlarmTime}</td>
                                                     </tr>
                                                 })}
                                             </tbody>

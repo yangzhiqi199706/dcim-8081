@@ -1,0 +1,32 @@
+.vi-bubble {position:absolute;display:flex;align-items:center;justify-content:center;box-sizing:border-box;line-height:1.15;text-align:center;pointer-events:none}
+.vi-bubble svg {position:absolute;top:0;left:0}
+.vi-bubble span {position:relative;white-space:pre;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.vi-bubble-pulse {animation:vi-bubble-pulse ease-in-out infinite}
+@keyframes vi-bubble-pulse {0%,100% {opacity:1} 50% {opacity:.58}}
+@media (prefers-reduced-motion:reduce) {.vi-bubble-pulse {animation:none}}
+.vi-bubble-controls {display:grid;gap:9px;padding:10px 12px;color:inherit;min-width:0;font-size:13px}
+.vi-bubble-controls label {display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:13px}
+.vi-bubble-controls input,.vi-bubble-controls select,.vi-bubble-controls button {border:1px solid #485665;border-radius:5px;background:#1c242d;color:#ecf2f8;padding:4px 7px;height:30px;box-sizing:border-box}
+.vi-bubble-controls input[type=number],.vi-bubble-controls select {width:110px}
+.vi-bubble-controls input[type=color] {width:55px;padding:2px;cursor:pointer}
+.vi-bubble-controls input[type=checkbox] {width:16px;height:16px;accent-color:#18aea3}
+.vi-bubble-controls button {cursor:pointer;min-width:0;height:auto}
+.vi-bubble-controls button[aria-pressed=true] {background:#14685f;border-color:#2ac0af}
+.vi-bubble-controls strong {font-weight:600;padding-top:7px;border-top:1px solid #41505e}
+.vi-bubble-controls small {color:#a6b6c6;font-size:12px;overflow-wrap:anywhere}
+.vi-bubble-controls .vi-bubble-actions {display:flex;gap:6px;flex-wrap:wrap}
+.vi-bubble-controls .vi-bubble-bound {overflow-wrap:anywhere;max-height:120px;overflow:auto}
+.vi-bubble-controls [role=alert] {color:#ffb75e}
+.vi-event-picker {display:grid;grid-template-columns:minmax(0,1fr);gap:7px}
+.vi-event-picker input[type=search] {width:100%;min-width:0;height:34px}
+.vi-event-pages {display:flex;align-items:center;gap:6px}
+.vi-event-pages small:first-child {margin-right:auto}
+.vi-event-pages button {width:28px;font-size:17px;line-height:18px}
+.vi-bubble-controls button:disabled {opacity:.45;cursor:default}
+.vi-event-options,.vi-event-picked {max-height:224px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.vi-event-options button,.vi-event-picked button {display:flex;align-items:center;justify-content:space-between;text-align:left;gap:6px;width:100%;margin-bottom:4px;white-space:normal;overflow-wrap:anywhere;line-height:1.5;min-height:34px}
+.vi-event-options button:hover,.vi-event-picked button:hover {border-color:#42c6b5}
+.vi-event-options button:focus-visible,.vi-event-picker input:focus-visible {outline:2px solid #42c6b5;outline-offset:-2px}
+.vi-event-options small {flex:none}
+.vi-event-picked {max-height:110px}
+.vi-event-picked button {background:#203b42;color:#a1ede4}

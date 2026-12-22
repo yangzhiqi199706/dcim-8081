@@ -1,5 +1,5 @@
 import {
-    createPreviewRefreshChannels,
+    createPreviewRefreshChannels, createSourceState, updateSourceBatch,
     createEmptyPreviewResponse,
     createNonOverlappingRunner,
     mergeSuccessfulPreviewData,
@@ -156,4 +156,46 @@ test('skips general monitoring only when every page shape is known to be asset-o
     expect(isAssetOnlyPreview([...page, shape('alarmList')])).toBe(false);
     expect(isAssetOnlyPreview([...page, shape('Text', { name: 'description' }, [{ key: '12' }])])).toBe(false);
     expect(isAssetOnlyPreview([shape('Rect')])).toBe(false);
+});
+
+test('a slow alarm or remote live request does not block another live channel', async () => {
+    const local = createSourceState(), remote = createSourceState();
+    let finish;
+    const slow = new Promise(resolve => { finish = resolve; });
+    const pending = [local.channels.alarm(() => slow), remote.channels.realtime(() => slow)];
+    await expect(local.channels.realtime(() => 42)).resolves.toEqual({started:true,value:42});
+    await expect(remote.channels.realtime(() => 0)).resolves.toEqual({started:false});
+    finish();
+    await Promise.all(pending);
+});
+
+test('history and daily statistics run independently and retain one trailing refresh', async () => {
+    const channels = createPreviewRefreshChannels();
+    const calls = [];
+    let finish;
+    const first = channels.background(() => new Promise(resolve => { finish = resolve; }));
+    await Promise.resolve();
+    const second = channels.background(() => calls.push(2));
+    const third = channels.background(() => calls.push(3));
+    await channels.historyParam(() => calls.push(1));
+    expect(calls).toEqual([1]);
+    finish();
+    await Promise.all([first,second,third]);
+    expect(calls).toEqual([1,3]);
+});
+
+test('partial source failure is retained until that channel succeeds, without touching peers', () => {
+    const local = createSourceState(), remote = createSourceState();
+    const poll = (state,host,key,data,failed=false) => updateSourceBatch(state, {
+        values:{ [key]: {data,failedSourceHosts:failed ? [host] : []} }, failedKeys:[]
+    },host);
+    poll(local,'','realtime',[10]);
+    poll(remote,'other','realtime',[20]);
+    poll(remote,'other','realtime',[],true);
+    const alarm = poll(remote,'other','alarm',[]);
+    expect(alarm.failedKeys).toEqual(['realtime']);
+    expect(local.data.realtime.data).toEqual([10]);
+    expect(remote.data.realtime.data).toEqual([20]);
+    expect(poll(remote,'other','realtime',[30]).failedKeys).toEqual([]);
+    expect(remote.data.realtime.data).toEqual([30]);
 });

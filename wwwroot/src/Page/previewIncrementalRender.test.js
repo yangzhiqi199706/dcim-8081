@@ -111,3 +111,15 @@ describe('createInitialPreviewRenderState', () => {
         });
     });
 });
+
+test('holds live bindings until the first batch without hiding history or unbound charts', () => {
+    const model = createPreparedPreviewModel([
+        createShape({ id: 'value', bindingType: 'dataKey' }),
+        createShape({ id: 'current', bindingType: 'dataParamsKey', className: 'Echart', cat: 'bar' }),
+        createShape({ id: 'history', bindingType: 'dataParamsKey', className: 'Echart', cat: 'line' }),
+        createShape({ id: 'static', bindingType: 'dataKey', dataKey: [] }),
+        createShape({ id: 'bubble', className: 'paoHtml' })
+    ]);
+    expect(previewIncrementalRender.getPendingLiveIds(model)).toEqual(['value', 'current', 'bubble']);
+    expect(previewIncrementalRender.getPreviewChartRenderIds(model, ['initial'], [])).toContain('current');
+});

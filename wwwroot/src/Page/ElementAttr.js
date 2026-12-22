@@ -1,4 +1,4 @@
-﻿import React, { memo, useState, useEffect, useReducer, useRef, useCallback } from 'react';
+import React, { memo, useState, useEffect, useReducer, useRef, useCallback } from 'react';
 import Close from '@mui/icons-material/Close';
 import Lock from '@mui/icons-material/Lock';
 import PermMedia from '@mui/icons-material/PermMedia';
@@ -39,8 +39,14 @@ import {
 } from './IndustrialWidgetsV4Editors';
 import SetpointRegulatorEditor from './SetpointRegulatorEditor';
 import CabinetAssetsEditor from './CabinetAssetsEditor';
+import MicroModule3DInspectorSummary from './MicroModule3D/InspectorSummary';
 import DoorAttendanceEditor from './DoorAttendanceEditor';
 import { DoorRemoteControlEditor, DoorStatsChartEditor, DoorStatusCardEditor } from './DoorAccessEditors';
+import { BubbleBindings, BubbleStyle } from './BubbleEditor';
+import { ConnectionSettings } from './ConnectionNotice';
+import { monitorsDevice } from './deviceConnection';
+import { isBubble, updateBubble } from './bubble';
+import ThermalEditor from './thermal/ThermalEditor';
 import PageCarouselEditor from './PageCarouselEditor';
 import { resizeCarouselShape } from './pageCarousel';
 import AssetCapacityChartEditor from './AssetCapacityChartEditor';
@@ -248,6 +254,9 @@ const getBatchCommonAttributeState = (selectedShapes, attribute) => {
 export const applyCommonAttributeToSelection = (allShapes, selectedIds, attribute, value) => {
     const selectedIdSet = new Set(Array.isArray(selectedIds) ? selectedIds : []);
     if (!attribute || selectedIdSet.size === 0) return allShapes;
+    if (attribute.attrType === 'bubbleStyle') {
+        return allShapes.map(shape => selectedIdSet.has(shape.id) ? updateBubble(shape, value) : shape);
+    }
     const nextValue = attribute.attrType === 'number' ? Number(value) : value;
     if (attribute.attrType === 'number' && !Number.isFinite(nextValue)) return allShapes;
     return (Array.isArray(allShapes) ? allShapes : []).map((shape) => {
@@ -475,6 +484,13 @@ const BatchCommonAttributes = memo((props) => {
 
 const BatchAttributes = memo((props) => {
     const selectedShapes = Array.isArray(props.selectedShapes) ? props.selectedShapes : [];
+    if (selectedShapes.length && selectedShapes.every(isBubble)) {
+        return <>
+            <BubbleStyle shapes={selectedShapes} apply={patch =>
+                props.onBatchCommonAttributeChange({ attrType: 'bubbleStyle' }, patch)} />
+            <BatchCommonAttributes {...props} />
+        </>;
+    }
     const hasHostBinding = getBatchHostBindingState(selectedShapes).available;
     const hasCommonAttributes = getBatchCommonAttributeGroups(selectedShapes).length > 0;
     if (!hasHostBinding && !hasCommonAttributes) {
@@ -1503,6 +1519,11 @@ const ElementAttr = memo((props) => {
     if (firstChildNode && firstChildNode.className === 'tabPanel') {
         attrList.push(<TabPanelEditor key={`tab-panel:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
+    if (firstChildNode && firstChildNode.className === 'thermalMap') {
+        const map = shapeAttr.attrs.temperatureMap;
+        attrList.push(<div className="attrTitle" key="thermal-title">{t(map && map.freeform ? 'thermal.free' : 'thermal.title')}</div>);
+        attrList.push(<ThermalEditor key={`thermal:${shapeId}`} shape={dragShape} host={dataSourceHost} onChange={props.onChange} />);
+    }
     const popupActions = dragShape.clickEvnt || shapeAttr.clickEvnt || [];
     const assetChartChild = shapeAttr.children && shapeAttr.children.find(child => child.className === 'assetCapacityChart');
     if (assetChartChild) {
@@ -1562,6 +1583,19 @@ const ElementAttr = memo((props) => {
                 moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, cabinetAssets } },
             })} />);
     }
+    const microModuleChild = shapeAttr.children && shapeAttr.children.find(child => child.className === 'microModule3D');
+    if (microModuleChild) {
+        const canOpenMicroModule = dragShape.draggable !== false
+            && !props.isSimulationMode
+            && (!Array.isArray(props.selectedShapes) || props.selectedShapes.length <= 1);
+        attrList.push(<div className="attrTitle" key="micro-module-3d-title">{t('microModule3D.title')}</div>);
+        attrList.push(<MicroModule3DInspectorSummary
+            key={`micro-module-3d:${shapeId}`}
+            config={shapeAttr.attrs.microModule3D}
+            canOpenEditor={canOpenMicroModule}
+            onOpenEditor={() => props.onOpenMicroModuleEditor && props.onOpenMicroModuleEditor(shapeId)}
+        />);
+    }
     const regulatorChild = shapeAttr.children && shapeAttr.children.find(child => child.className === 'setpointRegulator');
     if (regulatorChild) {
         attrList.push(<div className="attrTitle" key="regulator-title">{t(regulatorChild.attrs.kind === 'humidity' ? 'regulator.humidityTitle' : 'regulator.temperatureTitle')}</div>);
@@ -1597,6 +1631,10 @@ const ElementAttr = memo((props) => {
         shapeAttr.attrs.moduleAttr.forEach((ats, y) => {
             let tleunikey = shapeId + '-' + y;// Comment translated to English.
             attrList.push(<div className="attrTitle" key={tleunikey}>{ats.attrGroupName}</div>)
+            if (isBubble(dragShape) && ats.attrGroupContent.some(item => item.attrCode === 'width')) {
+                attrList.push(<BubbleStyle key={shapeId + '-style'} shapes={[dragShape]}
+                    apply={patch => props.onChange(updateBubble(dragShape, patch))} />);
+            }
             ats.attrGroupContent.forEach((a, z) => {
                 const val = shapeAttr.children.find((v) => v.attrs.name === a.attrWhere);
                 let unikey = shapeId + '-' + y + '-' + z;
@@ -1865,7 +1903,12 @@ const ElementAttr = memo((props) => {
                             <button className="attrBtn" data-attrwhere={a.attrWhere} onClick={() => setshowPagesBox(1)}>{t('auto.k0451')}</button>
                         </div>)
                     }
-                    if (a.attrCode === 'eventKey') {// Comment translated to English.
+                    if (a.attrCode === 'eventKey' && isBubble(dragShape)) {
+                        attrList.push(<BubbleBindings key={unikey + dataSourceHost} value={shapeAttr.attrs.dataKey || []}
+                            host={dataSourceHost} useSlave={useSlaveId}
+                            save={dataKey => props.onChange({ ...dragShape, moduleJson: { ...shapeAttr,
+                                attrs: { ...shapeAttr.attrs, dataKey } } })} />);
+                    } else if (a.attrCode === 'eventKey') {// Comment translated to English.
                         attrList.push(<div className="attrBox" key={unikey}>
                             <label>{a.attrName}</label>
                             <textarea className="attrTextarea" autoComplete="off" id="defEventsKey" placeholder="" readOnly="readonly" value={paramData || ''}></textarea>
@@ -2482,6 +2525,10 @@ const ElementAttr = memo((props) => {
         </div>
     )
     // Comment translated to English.
+    if (monitorsDevice(shapeAttr) && firstChildNode.className !== 'thermalMap') {
+        attrList.push(<div className="attrTitle" key={shapeId + '-connection'}>{t('connection.title')}</div>);
+        attrList.push(<ConnectionSettings key={shapeId + '-connection-settings'} shape={dragShape} change={props.onChange} />);
+    }
     attrList.push(<div className="attrTitle" key={shapeId + '000'}>{t('auto.k0484')}</div>)
     attrList.push(<div className="attrBox" key={shapeId + '001'}>
         <label>{t('auto.k0485')}</label>

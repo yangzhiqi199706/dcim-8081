@@ -3889,5 +3889,171 @@
       "width": 960,
       "height": 540
     }
+  },
+  {
+    "moduleName": "__i18n__.microModule3D.title",
+    "iconBase64": "Images/icon/palette/micro-module-3d.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "microModule3D": {
+          "schemaVersion": 1,
+          "name": "__i18n__.microModule3D.defaultModuleName",
+          "rowMode": "double",
+          "aisleWidthMm": 1280,
+          "rows": {
+            "A": [
+              { "uid": "d-a-pdu", "code": "A-PDU", "type": "power", "widthMm": 600, "depthMm": 1100, "heightMm": 2100 },
+              { "uid": "d-a01", "code": "A01", "type": "it", "widthMm": 600, "depthMm": 1100, "heightMm": 2100, "uCapacity": 42 },
+              { "uid": "d-a02", "code": "A02", "type": "it", "widthMm": 600, "depthMm": 1100, "heightMm": 2100, "uCapacity": 42 },
+              { "uid": "d-a-ac", "code": "A-AC", "type": "cooling", "widthMm": 300, "depthMm": 1100, "heightMm": 2100 },
+              { "uid": "d-a03", "code": "A03", "type": "it", "widthMm": 600, "depthMm": 1100, "heightMm": 2100, "uCapacity": 42 },
+              { "uid": "d-a04", "code": "A04", "type": "it", "widthMm": 600, "depthMm": 1100, "heightMm": 2100, "uCapacity": 42 },
+              { "uid": "d-a05", "code": "A05", "type": "it", "widthMm": 600, "depthMm": 1100, "heightMm": 2100, "uCapacity": 42 },
+              { "uid": "d-a06", "code": "A06", "type": "it", "widthMm": 600, "depthMm": 1100, "heightMm": 2100, "uCapacity": 42 }
+            ],
+            "B": [
+              { "uid": "d-b01", "code": "B01", "type": "it", "widthMm": 600, "depthMm": 1100, "heightMm": 2100, "uCapacity": 42 },
+              { "uid": "d-b02", "code": "B02", "type": "it", "widthMm": 600, "depthMm": 1100, "heightMm": 2100, "uCapacity": 42 },
+              { "uid": "d-b03", "code": "B03", "type": "it", "widthMm": 600, "depthMm": 1100, "heightMm": 2100, "uCapacity": 42 },
+              { "uid": "d-b-ac", "code": "B-AC", "type": "cooling", "widthMm": 300, "depthMm": 1100, "heightMm": 2100 },
+              { "uid": "d-b04", "code": "B04", "type": "it", "widthMm": 600, "depthMm": 1100, "heightMm": 2100, "uCapacity": 42 },
+              { "uid": "d-b05", "code": "B05", "type": "it", "widthMm": 600, "depthMm": 1100, "heightMm": 2100, "uCapacity": 42 },
+              { "uid": "d-b06", "code": "B06", "type": "it", "widthMm": 600, "depthMm": 1100, "heightMm": 2100, "uCapacity": 42 },
+              { "uid": "d-b-pdu", "code": "B-PDU", "type": "power", "widthMm": 600, "depthMm": 1100, "heightMm": 2100 }
+            ]
+          },
+          "ends": {
+            "front": {
+              "left": { "kind": "smallLandscape", "widthMm": 640, "heightMm": 360, "offsetXMm": 0, "offsetYMm": 340 },
+              "right": { "kind": "largePortrait", "widthMm": 620, "heightMm": 1450, "offsetXMm": 0, "offsetYMm": 0 },
+              "header": { "kind": "strip", "widthMm": 1160, "heightMm": 180, "offsetXMm": 0, "offsetYMm": 0, "text": "__i18n__.microModule3D.defaultModuleName" }
+            },
+            "rear": {
+              "left": { "kind": "none" },
+              "right": { "kind": "none" },
+              "header": { "kind": "none" }
+            }
+          },
+          "appearance": { "roof": true, "trays": true, "labels": true, "background": "light" },
+          "view": {
+            "azimuthDeg": 40,
+            "elevationDeg": 20,
+            "zoom": 1,
+            "autoRotate": true,
+            "direction": "cw",
+            "speedDegPerSec": 6,
+            "resumeDelayMs": 5000
+          }
+        }
+      },
+      "children": [
+        {
+          "className": "microModule3D",
+          "attrs": {
+            "name": "microModule3D",
+            "width": 960,
+            "height": 540
+          }
+        }
+      ],
+      "width": 960,
+      "height": 540
+    }
+  },
+  {
+    "moduleName": "__i18n__.assetKpiStrip.widgetName",
+    "img": "Images/icon/palette/kpi-card.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.auto.k0324",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.auto.k0325",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "assetKpiStrip"
+              },
+              {
+                "attrName": "__i18n__.auto.k0326",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "assetKpiStrip"
+              }
+            ]
+          }
+        ],
+        "assetKpiStrip": {
+          "refreshSeconds": 30
+        }
+      },
+      "children": [
+        {
+          "className": "assetKpiStrip",
+          "attrs": {
+            "name": "assetKpiStrip",
+            "width": 968,
+            "height": 116
+          }
+        }
+      ],
+      "width": 968,
+      "height": 116
+    }
+  },
+  {
+    "moduleName": "__i18n__.thermal.title",
+    "iconBase64": "Images/icon/palette/thermal-map.svg",
+    "moduleJson": {
+      "attrs": {
+        "moduleAttr": [],
+        "dataKey": [],
+        "temperatureMap": {
+          "version": 1
+        }
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "thermalMap",
+            "width": 720,
+            "height": 386
+          },
+          "className": "thermalMap"
+        }
+      ],
+      "width": 720,
+      "height": 386
+    }
+  },
+  {
+    "moduleName": "__i18n__.thermal.free",
+    "iconBase64": "Images/icon/palette/thermal-free.svg",
+    "moduleJson": {
+      "attrs": {
+        "moduleAttr": [],
+        "dataKey": [],
+        "temperatureMap": {
+          "version": 1,
+          "freeform": true
+        }
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "thermalFree",
+            "width": 720,
+            "height": 386
+          },
+          "className": "thermalMap"
+        }
+      ],
+      "width": 720,
+      "height": 386
+    }
   }
 ]

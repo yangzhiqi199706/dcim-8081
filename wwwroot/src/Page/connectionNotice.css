@@ -1,0 +1,20 @@
+.vi-connection-notice {
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    box-sizing:border-box; background:#151e30; border:1px solid currentColor;
+    border-radius:4px; line-height:1.05; text-align:center; pointer-events:none;
+    font-family:"Microsoft YaHei",sans-serif; white-space:nowrap;
+}
+.vi-connection-notice span,.vi-connection-notice strong {
+    display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis;
+}
+.vi-connection-notice span {font-size:.92em}
+.vi-connection-notice b {font-size:14px;line-height:12px}
+.vi-connection-notice.is-bubble {border-bottom-width:2px}
+.vi-connection-notice.is-bubble:after {
+    position:absolute; top:100%; border:4px solid transparent; border-top-color:currentColor; content:"";
+}
+.vi-connection-notice.is-bubble {position:relative}
+.temperature-humidity-two .vi-sensor-connection {
+    position:absolute; bottom:0; left:50%; transform:translateX(-50%); border:1px solid currentColor;
+    white-space:nowrap; padding:1px 4px; font-size:12px; background:#151e30; border-radius:4px
+}

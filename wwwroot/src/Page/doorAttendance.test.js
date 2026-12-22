@@ -278,3 +278,66 @@ test('prefers Hikvision EventPersonName snapshot even when device user directory
     expect(recRes.rows[1]).toMatchObject({ devId: '47', pin: '9', personName: '' });
     expect(recRes.rows[2]).toMatchObject({ devId: '47', pin: '9', personName: 'DirectoryFallback' });
 });
+
+test('scans past Hikvision system/lock noise events before slicing when eventFilter=access', async () => {
+    const noiseRows = Array.from({ length: 29 }, (_, idx) => ({
+        id: String(5000 - idx),
+        DevId: '43',
+        Pin: '',
+        Time: `2026-12-21 12:${String(59 - idx).padStart(2, '0')}:00`,
+        Workcode: idx % 3 === 0 ? '3' : '5',
+        SiteCode: idx % 3 === 0 ? '312' : '22',
+    }));
+    const facePassRow = {
+        id: '4970',
+        DevId: '43',
+        Pin: '1',
+        Time: '2026-12-21 11:14:48',
+        Workcode: '5',
+        SiteCode: '75',
+        DoorCardNum: '2699460509',
+        EventPersonName: 'FaceUser',
+    };
+    const allRows = [...noiseRows, facePassRow];
+
+    httpsend.getData.mockImplementation(async (route, params) => {
+        if (route === 'GetDeviceListKey') {
+            return {
+                code: 100,
+                data: [{ id: '43', DeviceName: 'Rear Door', ProtocolCode: '14001', status: '1' }],
+            };
+        }
+        if (route === 'GetEmpListKey') {
+            return { code: 100, data: [] };
+        }
+        if (route === 'GetDoorZktAttListKey') {
+            const pNo = Number(params.pageNo) || 1;
+            const pSize = Number(params.pageSize) || 15;
+            const start = (pNo - 1) * pSize;
+            return {
+                code: 100,
+                data: {
+                    info: allRows.slice(start, start + pSize),
+                    page: { total: allRows.length, p_n: pNo, p: pNo },
+                },
+            };
+        }
+        return { code: 100, data: [] };
+    });
+
+    const res = await readAttendance(
+        'records',
+        { deviceIds: ['43'], range: 'today', page: 1, size: 6, eventFilter: 'access', autoSyncHik: false },
+        'test-token'
+    );
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0]).toMatchObject({
+        devId: '43',
+        personName: 'FaceUser',
+        cardNo: '2699460509',
+        major: '5',
+        minor: '75',
+        recordedAt: '2026-12-21 11:14:48',
+    });
+    expect(res.hasNext).toBe(false);
+});

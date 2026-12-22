@@ -132,11 +132,11 @@ const readStatusReport = force => readCached('status', null, force, async () => 
 });
 
 const readCabinetCapacity = (config, force, equipment = false) => {
-    const { serverId, areaId, column, cabinetIds } = config;
-    if (!cabinetIds.length && (!serverId || !areaId)) {
+    const { serverId, areaId, column, cabinetIds, includeAllCabinets } = config;
+    if (!includeAllCabinets && !cabinetIds.length && (!serverId || !areaId)) {
         return Promise.resolve({ rows: [], checkedAt: null, verifiedCount: 0, requestedCount: 0, unverifiedCabinets: [] });
     }
-    const scope = [serverId, areaId, column, cabinetIds.slice().sort()];
+    const scope = [serverId, areaId, column, cabinetIds.slice().sort(), Boolean(includeAllCabinets)];
     return readCached(equipment ? 'equipmentCapacity' : 'capacity', scope, force, async entry => {
         const catalog = await readCached('catalog', null, force, () => loadCabinetCatalog());
         const cabinets = selectChartCabinets(catalog, config);

@@ -18,6 +18,8 @@ import { t } from '../i18n';
 import { shouldRequireDesignerLogin } from '../designerLoginAccess';
 import { getLogoConfig, persistLogoRuntimeConfig } from '../config/logoConfig';
 import KeyboardShortcutsModal from './KeyboardShortcutsModal';
+import DesignerAssistDialog from './DesignerAssistDialog';
+import { createCopies, paint } from './designerAssist';
 import PreflightModal from './PreflightModal';
 import DataSimulationModal from './DataSimulationModal';
 import DataSourceHealthModal from './DataSourceHealthModal';
@@ -62,6 +64,13 @@ import { getSelectAllSelectionState } from './designerSelection';
 import { isTextBoxShape } from './textBoxModel';
 import {cabinetBatchBindings, createCabinetBatch} from './cabinetBatch';
 import { captureTextStyle, applyTextStyleToSelection, readTextStyleClipboard, writeTextStyleClipboard } from './textStyleClipboard';
+import MicroModule3DEditorModal from './MicroModule3D/Editor';
+import {
+    deepClone as cloneMicroModuleData,
+    isMicroModule3DModuleJson,
+    isMicroModule3DShape,
+    rekeyMicroModule3DShape,
+} from './MicroModule3D/model';
 import '../Assets/base.css';
 import '../Assets/designer.css';
 import '../Assets/inspector.css';
@@ -83,7 +92,7 @@ let stagejson = '';// Comment translated to English.
 const loginState = localStorage.getItem('wl') || null;
 if (!loginState && !isPreview && shouldRequireDesignerLogin(window.location.hostname)) {
     message.error(t('auto.k0333'), 2, function () {
-        window.location.href = httpsend.mainURL() + 'login.html';
+        window.location.href = './login.html';
     });
 } else if (loginState && !isPreview) {
     // checkToken();
@@ -97,6 +106,25 @@ const normalizeStageSize = (value, fallback) => {
     return Math.round(parsed);
 };
 
+const collectMicroModuleUids = (shapes) => {
+    const used = new Set();
+    (Array.isArray(shapes) ? shapes : []).forEach((shape) => {
+        if (!isMicroModule3DShape(shape)) return;
+        const cfg = shape.moduleJson && shape.moduleJson.attrs && shape.moduleJson.attrs.microModule3D;
+        if (!cfg || !cfg.rows || typeof cfg.rows !== 'object') return;
+        ['A', 'B'].forEach((rk) => {
+            if (Array.isArray(cfg.rows[rk])) {
+                cfg.rows[rk].forEach((item) => {
+                    if (item && typeof item.uid === 'string' && item.uid.trim()) {
+                        used.add(item.uid.trim());
+                    }
+                });
+            }
+        });
+    });
+    return used;
+};
+
 function DesignerApp() {
     const stageRef = useRef();
     const containerRef = useRef();
@@ -105,7 +133,13 @@ function DesignerApp() {
     const [dragUrl, setDragUrl] = useState();
     const [dragAttrs, setDragAttrs] = useState(null);
     const [dragShape, setDragShape] = useState(null);
+    const [microModuleEditorSession, setMicroModuleEditorSession] = useState(null);
+    const microModuleEditorOpenRef = useRef(false);
+    microModuleEditorOpenRef.current = Boolean(microModuleEditorSession);
     // Comment translated to English.
+    const [assist, setAssist] = useState(null);
+    const [brush, setBrush] = useState(null);
+    const [continuous, setContinuous] = useState(false);
     const [images, setImages] = useState([]);
     const [copiedTextStyle, setCopiedTextStyle] = useState(() => readTextStyleClipboard());
     const imagesRef = useRef(images);
@@ -1190,13 +1224,13 @@ function DesignerApp() {
                 }
                 nextGroupId = groupIdMap[shape.groupId];
             }
-            const nextShape = {
+            const nextShape = rekeyMicroModule3DShape({
                 ...shape,
                 id: newId,
                 x: Number(shape.x || 0) + offsetX,
                 y: Number(shape.y || 0) + offsetY,
                 groupId: nextGroupId,
-            };
+            });
             pastedIds.push(newId);
             nextImages.push(nextShape);
         });
@@ -1887,8 +1921,17 @@ function DesignerApp() {
         const tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : '';
         const isEditing = tag === 'input' || tag === 'textarea' || tag === 'select'
             || (e.target && e.target.isContentEditable);
+        if (assist && assist.kind === 'search' && e.key === 'Escape') { setAssist(null); return; }
+        if (assist || batchBindOpen) return;
         if (isEditing) return;
+        if (brush && e.key === 'Escape') { setBrush(null); return; }
+        if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'f' && !simulationEnabledRef.current && savePageId !== '0' && savePageType === '1') {
+            e.preventDefault();
+            setAssist({kind:'search'});
+            return;
+        }
         if (simulationEnabledRef.current) return;
+        if (microModuleEditorOpenRef.current) return;
         const modifierPressed = e.ctrlKey || e.metaKey;
         if (modifierPressed && (e.key === 'A' || e.key === 'a')) {
             e.preventDefault();
@@ -2285,9 +2328,10 @@ function DesignerApp() {
         }
     };
     // Comment translated to English.
-    const dealStringPage = (dragAttrs) => {
+    const dealStringPage = (dragAttrs, rekeyInstances = false) => {
         let tplimages = [];
         let dargJson = null;
+        setMicroModuleEditorSession(null);
         setBackgroundImage(null);
         setalarmCatch('1');
         alarmCatchRef.current = '1';
@@ -2320,7 +2364,8 @@ function DesignerApp() {
                 if (!element || !element.attrs) return;
                 if (element.attrs.id !== 'canvasBackground') {
                     if (element.attrs.moduleJson) {
-                        tplimages.push(element.attrs);
+                        const loadedAttr = JSON.parse(JSON.stringify(element.attrs));
+                        tplimages.push(rekeyInstances ? rekeyMicroModule3DShape(loadedAttr) : loadedAttr);
                     }
                 } else {
                     if (element.attrs.fillPatternImage) {
@@ -2394,11 +2439,12 @@ function DesignerApp() {
             }, createCanvasShapeId);
             if (instance.shapes.length === 0) return;
 
-            const nextImages = imagesRef.current.concat(instance.shapes);
+            const instantiatedShapes = instance.shapes.map(rekeyMicroModule3DShape);
+            const nextImages = imagesRef.current.concat(instantiatedShapes);
             setImages(nextImages);
             imagesRef.current = nextImages;
             history.push(JSON.parse(JSON.stringify(nextImages)));
-            const firstShape = instance.shapes[0];
+            const firstShape = instantiatedShapes[0];
             if (instance.ids.length === 1) {
                 selectShapes([]);
                 selectedIdsRef.current = [];
@@ -2414,7 +2460,7 @@ function DesignerApp() {
         }
         if (typeof dragAttrs === 'string' || (dragAttrs && typeof dragAttrs === 'object' && dragAttrs.className === 'Stage')) {
             setsavePageType('1');
-            dealStringPage(dragAttrs);
+            dealStringPage(dragAttrs, true);
             setcanvasScale(100);
         } else {
             const pointer = stageRef.current.getPointerPosition ? stageRef.current.getPointerPosition() : null;
@@ -2424,17 +2470,33 @@ function DesignerApp() {
             const scaleY = Number(stageDimensions.scaley) || scaleX;
             let newX = pointer.x / scaleX;
             let newY = pointer.y / scaleY;
+            const clonedModuleJson = JSON.parse(JSON.stringify(dragAttrs));
             let shape = {
                 x: newX,
                 y: newY,
                 src: dragUrl,
-                moduleJson: dragAttrs,
+                moduleJson: clonedModuleJson,
                 id: eleId,
                 draggable: true,
                 time: new Date().toLocaleString(),
-                width: dragAttrs.width,
-                height: dragAttrs.height,
+                width: clonedModuleJson.width,
+                height: clonedModuleJson.height,
             };
+            if (isMicroModule3DModuleJson(clonedModuleJson)) {
+                const usedUids = collectMicroModuleUids(imagesRef.current);
+                const cfg = clonedModuleJson.attrs && clonedModuleJson.attrs.microModule3D;
+                const hasCollision = Boolean(
+                    cfg
+                    && cfg.rows
+                    && ['A', 'B'].some((rk) => (
+                        Array.isArray(cfg.rows[rk])
+                        && cfg.rows[rk].some((item) => item && usedUids.has(String(item.uid || '').trim()))
+                    ))
+                );
+                if (hasCollision) {
+                    shape = rekeyMicroModule3DShape(shape);
+                }
+            }
             const nextImages = (imagesRef.current || []).concat([shape]);
             setImages(nextImages);
             imagesRef.current = nextImages;
@@ -2502,6 +2564,69 @@ function DesignerApp() {
             selectShapes(selectedIdsRef.current)
         }
     };
+    const openMicroModuleEditor = (shapeId) => {
+        if (simulationEnabledRef.current) return;
+        if (selectedIdsRef.current.length > 1) return;
+        syncKonvaPositionsToImagesRef();
+        const target = (imagesRef.current || []).find((s) => s && String(s.id) === String(shapeId));
+        if (!target || target.draggable === false || !isMicroModule3DShape(target)) return;
+        const rawCfg = target.moduleJson && target.moduleJson.attrs
+            ? target.moduleJson.attrs.microModule3D
+            : null;
+        setMicroModuleEditorSession({
+            shapeId: target.id,
+            pageToken: currentPageTokenRef.current,
+            initialConfig: cloneMicroModuleData(rawCfg),
+            initialSignature: JSON.stringify(rawCfg === undefined ? null : rawCfg),
+        });
+    };
+    const applyMicroModuleEditorCommit = (committedConfig, sessionMeta) => {
+        if (!sessionMeta || sessionMeta.pageToken !== currentPageTokenRef.current || simulationEnabledRef.current) {
+            return { conflict: true };
+        }
+        syncKonvaPositionsToImagesRef();
+        const latestShape = (imagesRef.current || []).find((s) => s && s.id === sessionMeta.shapeId);
+        if (!latestShape || latestShape.draggable === false || !isMicroModule3DShape(latestShape)) {
+            return { conflict: true };
+        }
+        const latestCfg = latestShape.moduleJson && latestShape.moduleJson.attrs
+            ? latestShape.moduleJson.attrs.microModule3D
+            : null;
+        const latestSig = JSON.stringify(latestCfg === undefined ? null : latestCfg);
+        if (latestSig !== sessionMeta.initialSignature) {
+            return { conflict: true };
+        }
+        const nextShape = {
+            ...cloneMicroModuleData(latestShape),
+            moduleJson: {
+                ...cloneMicroModuleData(latestShape.moduleJson),
+                attrs: {
+                    ...cloneMicroModuleData((latestShape.moduleJson && latestShape.moduleJson.attrs) || {}),
+                    microModule3D: cloneMicroModuleData(committedConfig),
+                },
+            },
+        };
+        handleShapeChange(nextShape);
+        return { conflict: false };
+    };
+    const reloadMicroModuleEditorFromCanvas = () => {
+        if (!microModuleEditorSession) return;
+        syncKonvaPositionsToImagesRef();
+        const latestShape = (imagesRef.current || []).find((s) => s && s.id === microModuleEditorSession.shapeId);
+        if (!latestShape || latestShape.draggable === false || !isMicroModule3DShape(latestShape)) {
+            setMicroModuleEditorSession(null);
+            return;
+        }
+        const rawCfg = latestShape.moduleJson && latestShape.moduleJson.attrs
+            ? latestShape.moduleJson.attrs.microModule3D
+            : null;
+        setMicroModuleEditorSession({
+            shapeId: latestShape.id,
+            pageToken: currentPageTokenRef.current,
+            initialConfig: cloneMicroModuleData(rawCfg),
+            initialSignature: JSON.stringify(rawCfg === undefined ? null : rawCfg),
+        });
+    };
     const handleCreateCabinets = request => {
         if (simulationEnabledRef.current || selectedIdRef.current !== request.sourceId
             || selectedIdsRef.current.some(id => id !== request.sourceId)) throw new Error('cabinetAssets.batchChanged');
@@ -2553,6 +2678,68 @@ function DesignerApp() {
         const primaryShape = nextImages.find((shape) => shape.id === selectedIdRef.current) || nextImages.find((shape) => selectionIds.includes(shape.id));
         if (primaryShape) setDragShape(primaryShape);
     };
+    useEffect(() => { setAssist(null); setBrush(null); }, [savePageId, simulationEnabled]);
+    const startTool = kind => {
+        if (simulationEnabledRef.current) return;
+        setBrush(null);
+        if (kind === 'search') { setAssist({kind}); return; }
+        syncKonvaPositionsToImagesRef();
+        const selected = getClipboardSelectionShapes();
+        const source = selected[0];
+        if (selected.length !== 1 || !source.moduleJson || !Array.isArray(source.moduleJson.children)
+            || !source.moduleJson.children[0] || !source.moduleJson.children[0].attrs) {
+            message.info(t('assist.single'));
+            return;
+        }
+        if (kind === 'brush') {
+            setContinuous(false);
+            setBrush(source);
+            return;
+        }
+        const stage = stageRef.current;
+        const node = stage && stage.findOne('#' + source.id);
+        if (!node || source.draggable === false || source.moduleJson.children[0].className === 'cabinetAssets') {
+            message.info(t('assist.single'));
+            return;
+        }
+        setAssist({kind, source, box: getShapeRenderMetrics(source, node)});
+    };
+    const applyCopies = (cells, bindings, increment) => {
+        if (!assist || simulationEnabledRef.current) return;
+        const current = imagesRef.current;
+        if (!current.includes(assist.source)) { setAssist(null); message.warning(t('assist.changed')); return; }
+        const prefix = Date.now() + '_' + Math.random().toString(36).slice(2) + '_';
+        const ids = cells.slice(1).map((cell, i) => prefix + i);
+        const copies = createCopies(assist.source, cells, ids, bindings, increment);
+        const next = current.concat(copies);
+        imagesRef.current = next;
+        setImages(next);
+        history.push(JSON.parse(JSON.stringify(next)));
+        selectedIdsRef.current = ids.length > 1 ? ids : [];
+        selectShapes(selectedIdsRef.current);
+        setSelectedId(ids[0]);
+        selectedIdRef.current = ids[0];
+        setDragShape(copies[0]);
+        setAssist(null);
+        setTimeout(() => setChart(imagesRef.current, ids[0], null));
+    };
+    const paintTargets = ids => {
+        if (!brush || simulationEnabledRef.current) return;
+        syncKonvaPositionsToImagesRef();
+        const current = imagesRef.current;
+        const targets = current.filter(item => ids.includes(item.id));
+        const painted = paint(brush, targets);
+        const updated = new Map(painted.filter((item,i) => item !== targets[i]).map(item => [item.id, item]));
+        if (!updated.size) { message.info(t('assist.unchanged')); return; }
+        const next = current.map(item => updated.get(item.id) || item);
+        imagesRef.current = next;
+        setImages(next);
+        history.push(JSON.parse(JSON.stringify(next)));
+        if (updated.has(selectedIdRef.current)) setDragShape(updated.get(selectedIdRef.current));
+        if (!continuous) setBrush(null);
+        else message.success(t('textStyle.pasted').replace('{count}', String(updated.size)), 0.7);
+        setTimeout(() => setChart(imagesRef.current, selectedIdRef.current, null));
+    };
     const handleCopyTextStyle = () => {
         if (simulationEnabledRef.current) return;
         const ids = getParameterReplacementSelectionIds();
@@ -2594,12 +2781,12 @@ function DesignerApp() {
         switch (type) {
             case 'copy': {
                 let eleId = parseInt(new Date().getTime()).toString();// Comment translated to English.
-                let shape = {
+                let shape = rekeyMicroModule3DShape({
                     ...JSON.parse(JSON.stringify(newShapeProps)),
                     x: (Number(newShapeProps.x) || 0) + 5,
                     y: (Number(newShapeProps.y) || 0) + 5,
                     id: eleId,
-                };
+                });
                 const nextImages = JSON.parse(JSON.stringify(imagesRef.current || []));
                 nextImages.push(shape);
                 setImages(JSON.parse(JSON.stringify(nextImages)));
@@ -2771,7 +2958,7 @@ function DesignerApp() {
                 switch (type) {
                     case 'copys': {
                         const eleId = parseInt(new Date().getTime()).toString() + copyids.length;
-                        singleImageToUpdate = {
+                        singleImageToUpdate = rekeyMicroModule3DShape({
                             ...singleImageToUpdate,
                             x: singleImageToUpdate.x + 5,
                             y: singleImageToUpdate.y + 5,
@@ -2779,7 +2966,7 @@ function DesignerApp() {
                             groupId: singleImageToUpdate.groupId
                                 ? (copyGroupIdMap[singleImageToUpdate.groupId] || null)
                                 : null,
-                        };
+                        });
                         copyids.push(eleId);
                         nextImages.push(singleImageToUpdate);
                         console.log(t('auto.k0373'));
@@ -3013,7 +3200,7 @@ function DesignerApp() {
     // Comment translated to English.
     const loginOut = () => {
         localStorage.clear();
-        window.location.href = httpsend.mainURL() + 'login.html';
+        window.location.href = './login.html';
     }
     // Comment translated to English.
     const handleCanvasChange = (val) => {
@@ -3209,6 +3396,9 @@ function DesignerApp() {
                             hasPersistedPage: savePageId !== '0' && savePageType === '1',
                             undo: () => handleToolChange('undo'),
                             copy: () => handleToolChange('copy'),
+                            findShape: () => startTool('search'),
+                            paintStyle: () => startTool('brush'),
+                            arrayCopy: () => startTool('grid'),
                             copyTextStyle: handleCopyTextStyle,
                             pasteTextStyle: handlePasteTextStyle,
                             lock: lockSelectedShapes,
@@ -3287,6 +3477,8 @@ function DesignerApp() {
                                 onBatchCommonAttributeChange={handleBatchCommonAttributeChange}
                                 cabinetBatchContext={{stageWidth: safeStageWidth, stageHeight: safeStageHeight, existingCabinetIds: cabinetBatchBindings(images)}}
                                 onCreateCabinets={handleCreateCabinets}
+                                isSimulationMode={simulationEnabled}
+                                onOpenMicroModuleEditor={openMicroModuleEditor}
                                 onChange={(dragShape, clickEvnt) => {
                                     handleShapeChange(dragShape, clickEvnt);
                                 }} />}
@@ -3389,6 +3581,7 @@ function DesignerApp() {
                                         shapeProps={renderShape}
                                         isSimulationMode={simulationEnabled}
                                         onTextQuickEdit={quickTextEdit.open}
+                                        onOpenMicroModuleEditor={openMicroModuleEditor}
                                         inlineEditor={quickTextEdit.editingId === shape.id ? quickTextEdit.editor : null}
                                         isSelected={isPrimarySelected}
                                         showSelectionFrame={hasSelectionFrame}
@@ -3421,6 +3614,11 @@ function DesignerApp() {
                                         onDragStart={(e, currentShape) => handleShapeDragStart(e, currentShape)}
                                         onDragMove={(e, currentShape) => handleShapeDragMove(e, currentShape)}
                                         onSelect={(evt) => {
+                                            if (brush && evt && evt.evt && !evt.evt.__draggingSelection && !evt.evt.ctrlKey && !evt.evt.metaKey) {
+                                                evt.cancelBubble = true;
+                                                paintTargets([shape.id]);
+                                                return;
+                                            }
                                             // Ctrl / Cmd：\u4ea4\u7ed9 onClickTap \u8d70\u591a\u9009\u903b\u8f91
                                             if (evt && evt.evt && (evt.evt.ctrlKey || evt.evt.metaKey)) {
                                                 return;
@@ -3576,6 +3774,13 @@ function DesignerApp() {
                         config={globalDataSource}
                         onChange={setGlobalDataSource}
                         onClose={() => setGlobalDataSourceOpen(false)}
+                    />
+                    <MicroModule3DEditorModal
+                        open={Boolean(microModuleEditorSession)}
+                        session={microModuleEditorSession}
+                        onClose={() => setMicroModuleEditorSession(null)}
+                        onApply={applyMicroModuleEditorCommit}
+                        onReloadLatest={reloadMicroModuleEditorFromCanvas}
                     />
                     <div className="layui-layer" id="saveTpl" style={showsaveTplBox === 1 ? { 'display': 'block' } : { 'display': 'none' }}>
                         <div className="layui-layer-title">{t('auto.k0396')}</div>
@@ -3741,7 +3946,7 @@ function DesignerApp() {
                                                         y: 0,
                                                         width: safeStageWidth,
                                                         height: safeStageHeight,
-                                                        fill: '#0b1420',
+                                                        fill: '#040B38',
                                                         id: 'canvasBackground',
                                                         draggable: false,
                                                         alarmCatch: '1',
@@ -3835,6 +4040,16 @@ function DesignerApp() {
                             }}>{t('auto.k0202')}</Button>
                         </div>
                     </div>
+                    {brush && <div className="vi-brush">
+                        <strong>{t('assist.brush')}</strong>{t('assist.brushHint')}
+                        <label><input type="checkbox" checked={continuous} onChange={e => setContinuous(e.target.checked)} /> {t('assist.repeat')}</label>
+                        {selectedIds.length > 1 && <button onClick={() => paintTargets(selectedIds)}>{t('assist.selection')}</button>}
+                        <button onClick={() => setBrush(null)}>Esc</button>
+                    </div>}
+                    {assist && <DesignerAssistDialog context={assist} images={images} label={getStructureItemLabel}
+                        host={globalDataSource.enabled ? globalDataSource.host : ''}
+                        width={safeStageWidth} height={safeStageHeight} apply={applyCopies}
+                        close={() => setAssist(null)} locate={id => { setAssist(null); handleStructureItemClick(id, false); }} />}
                     <BatchBindDialog
                         open={batchBindOpen}
                         shapes={images}

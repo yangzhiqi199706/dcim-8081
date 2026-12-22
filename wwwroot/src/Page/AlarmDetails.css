@@ -27,7 +27,8 @@
 .alarm-details-table th { position: sticky; top: 0; z-index: 1; background: #22364e; color: #bdd0e6; white-space: nowrap; font-weight: 500; }
 .alarm-details-table th, .alarm-details-table td { padding: 10px 14px; border-bottom: 1px solid #2c3e54; }
 .alarm-details-table td { min-width: 95px; max-width: 360px; overflow-wrap: anywhere; }
-.alarm-details-table th:first-child { width: 36%; }
+.alarm-details-table th:first-child { width: 20%; }
+.alarm-details-table th:nth-child(2) { width: 32%; }
 .alarm-details-table tr[aria-selected="true"] { background: #1c3c53; }
 .alarm-details-table tbody tr:hover { background: #1d344b; }
 .alarm-details-table td button { display: block; width: 100%; text-align: left; border: 0; padding: 0; background: transparent; color: #e4f1ff; }

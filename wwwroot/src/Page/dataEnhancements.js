@@ -280,6 +280,7 @@ export const applyBarThresholdColors = (seriesData, thresholds, fallbackColor) =
         return seriesData;
     }
     return seriesData.map((entry) => {
+        if (entry === null) return null;
         const isObj = entry && typeof entry === 'object' && !Array.isArray(entry);
         const val = isObj ? entry.value : entry;
         const hit = evaluateNumericThresholds(val, thresholds);
@@ -310,20 +311,11 @@ const buildPointLookup = (devicePoints) => {
     (Array.isArray(devicePoints) ? devicePoints : []).forEach((pt) => {
         if (!pt || !pt.name) return;
         const raw = String(pt.name).trim();
-        if (!exact.has(raw)) exact.set(raw, pt);
         const k = normalizePointKey(raw);
-        if (!norm.has(k)) norm.set(k, pt);
+        exact.set(raw, [...(exact.get(raw) || []), pt]);
+        norm.set(k, [...(norm.get(k) || []), pt]);
     });
-    return { exact, norm, list: Array.isArray(devicePoints) ? devicePoints : [] };
-};
-
-const findDevicePoint = (lookup, pointName) => {
-    const raw = String(pointName || '').trim();
-    if (!raw) return null;
-    if (lookup.exact.has(raw)) return lookup.exact.get(raw);
-    const k = normalizePointKey(raw);
-    if (lookup.norm.has(k)) return lookup.norm.get(k);
-    return null;
+    return { exact, norm };
 };
 
 const buildBindingRecord = (device, point, isMultiChart = false, alias = '', seriesName = '') => {
@@ -483,6 +475,7 @@ export const collectTemplateBindTargets = (shapes) => {
 export const applyBatchDeviceBinding = (shapes, targetDevice, devicePoints, options = {}) => {
     const scopeIds = Array.isArray(options.scopeIds) && options.scopeIds.length > 0 ? new Set(options.scopeIds) : null;
     const lookup = buildPointLookup(devicePoints);
+    const details = [];
     let matchedCount = 0;
     let unmatchedCount = 0;
     const unmatchedNames = [];
@@ -498,10 +491,23 @@ export const applyBatchDeviceBinding = (shapes, targetDevice, devicePoints, opti
         const className = firstChild ? firstChild.className : '';
         const isMultiChart = className === 'Echart' && firstChild && firstChild.attrs && ['bar', 'line', 'pie', 'huan', 'waterBall'].includes(firstChild.attrs.cat);
 
+        let pointIndex = 0;
+        const findDevicePoint = (index, name) => {
+            const raw = String(name || '').trim();
+            const exact = index.exact.get(raw);
+            const candidates = exact || index.norm.get(normalizePointKey(raw)) || [];
+            const token = JSON.stringify([shape.id, raw, pointIndex++]);
+            const manual = options.overrides && options.overrides[token];
+            const hit = manual !== undefined ? devicePoints[manual] : candidates.length === 1 ? candidates[0] : null;
+            details.push({ id: shape.id, token, name: raw, hit,
+                status: manual !== undefined ? 'manual' : hit ? (exact ? 'exact' : 'similar') : candidates.length ? 'ambiguous' : 'missing' });
+            return hit;
+        };
         const singlePoint = mAttrs.bindTemplatePoint || mAttrs.mr33PointName || shape.bindTemplatePoint || shape.mr33PointName;
         const multiPoints = mAttrs.bindTemplatePoints || mAttrs.mr33MultiBindings || shape.bindTemplatePoints || shape.mr33MultiBindings;
 
         if (Array.isArray(multiPoints) && multiPoints.length > 0) {
+            const before = details.length;
             const bound = [];
             multiPoints.forEach((entry) => {
                 const name = typeof entry === 'string' ? entry : (entry && entry.name) || '';
@@ -516,7 +522,10 @@ export const applyBatchDeviceBinding = (shapes, targetDevice, devicePoints, opti
                     unmatchedNames.push(name);
                 }
             });
-            if (bound.length > 0) {
+            if (bound.length && bound.length !== multiPoints.length && Array.isArray(mAttrs.dataKey) && mAttrs.dataKey.length) {
+                matchedCount -= bound.length;
+                details.slice(before).forEach(row => { row.retained = true; });
+            } else if (bound.length > 0) {
                 mAttrs.dataKey = bound;
             }
         } else if (typeof singlePoint === 'string' && singlePoint.trim()) {
@@ -632,6 +641,7 @@ export const applyBatchDeviceBinding = (shapes, targetDevice, devicePoints, opti
         }
 
         if (className === 'flowLine' && mAttrs.flowLine && Array.isArray(mAttrs.flowLine.templatePoints) && mAttrs.flowLine.templatePoints.length > 0) {
+            const before = details.length;
             const bound = [];
             mAttrs.flowLine.templatePoints.forEach((ptName) => {
                 const hit = findDevicePoint(lookup, ptName);
@@ -643,7 +653,10 @@ export const applyBatchDeviceBinding = (shapes, targetDevice, devicePoints, opti
                     unmatchedNames.push(ptName);
                 }
             });
-            if (bound.length > 0) {
+            if (bound.length && bound.length !== mAttrs.flowLine.templatePoints.length && Array.isArray(mAttrs.dataKey) && mAttrs.dataKey.length) {
+                matchedCount -= bound.length;
+                details.slice(before).forEach(row => { row.retained = true; });
+            } else if (bound.length > 0) {
                 mAttrs.dataKey = bound;
             }
         }
@@ -661,6 +674,7 @@ export const applyBatchDeviceBinding = (shapes, targetDevice, devicePoints, opti
     });
 
     return {
+        details,
         shapes: nextShapes,
         matchedCount,
         unmatchedCount,
