@@ -7,7 +7,7 @@ export const RIBBON_TOOLBAR_TABS = [
 
 const TAB_GROUPS = {
     edit: [
-        { id: 'history', labelKey: 'ribbonToolbar.groups.history', commands: ['undo'] },
+        { id: 'history', labelKey: 'ribbonToolbar.groups.history', commands: ['undo', 'findShape', 'paintStyle', 'arrayCopy'] },
         { id: 'selection', labelKey: 'ribbonToolbar.groups.selection', commands: ['copy', 'lock', 'unlock', 'delete'] },
         { id: 'textStyle', labelKey: 'textStyle.group', commands: ['copyTextStyle', 'pasteTextStyle'] },
         { id: 'composition', labelKey: 'ribbonToolbar.groups.composition', commands: ['group', 'ungroup', 'saveMasterControl'] },

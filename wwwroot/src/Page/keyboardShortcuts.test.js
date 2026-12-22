@@ -31,8 +31,8 @@ const expectedGroups = [
     },
     {
         name: 'page',
-        keys: ['Ctrl + S'],
-        actions: ['save'],
+        keys: ['Ctrl/Cmd + F', 'Ctrl + Alt + D', 'Ctrl + S'],
+        actions: ['findShape', 'diagnostics', 'save'],
     },
 ];
 

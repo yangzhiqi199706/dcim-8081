@@ -6,7 +6,13 @@ const field = (row, keys) => {
     const value = keys.map(key => row[key]).find(item => (typeof item === 'string' || typeof item === 'number') && String(item).trim() !== '');
     return value === undefined ? '' : String(value);
 };
-export const alarmDeviceName = (row, catalogName = '') => field(row, ['DeviceName', 'DevName']) || catalogName;
+export const alarmDeviceName = (row, catalogName = '') => {
+    const explicit = field(row, ['DeviceName', 'DevName', 'deviceName', 'devName']).trim();
+    if (explicit) return explicit;
+    const parts = field(row, ['TextMessage']).split(',');
+    if (parts[2] && parts[2].trim()) return parts[1].trim();
+    return catalogName || '';
+};
 export const alarmDetailsTableColumns = ['deviceName', 'name', 'levelName', 'areaName', 'time'];
 
 export const normalizeAlarmDetails = (rows, catalog = {}) => {

@@ -4004,5 +4004,56 @@
       "width": 968,
       "height": 116
     }
+  },
+  {
+    "moduleName": "__i18n__.thermal.title",
+    "iconBase64": "Images/icon/palette/thermal-map.svg",
+    "moduleJson": {
+      "attrs": {
+        "moduleAttr": [],
+        "dataKey": [],
+        "temperatureMap": {
+          "version": 1
+        }
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "thermalMap",
+            "width": 720,
+            "height": 386
+          },
+          "className": "thermalMap"
+        }
+      ],
+      "width": 720,
+      "height": 386
+    }
+  },
+  {
+    "moduleName": "__i18n__.thermal.free",
+    "iconBase64": "Images/icon/palette/thermal-free.svg",
+    "moduleJson": {
+      "attrs": {
+        "moduleAttr": [],
+        "dataKey": [],
+        "temperatureMap": {
+          "version": 1,
+          "freeform": true
+        }
+      },
+      "children": [
+        {
+          "attrs": {
+            "name": "thermalFree",
+            "width": 720,
+            "height": 386
+          },
+          "className": "thermalMap"
+        }
+      ],
+      "width": 720,
+      "height": 386
+    }
   }
 ]

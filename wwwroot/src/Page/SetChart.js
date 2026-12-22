@@ -1122,9 +1122,10 @@ const getBarShapeContext = (series, option, index, preset) => {
 
 const getBarSeriesData = (data, categoryData, isHorizontal) => data.map((item, dataIndex) => {
     const category = categoryData[dataIndex] === undefined ? dataIndex : categoryData[dataIndex];
+    if (item === null) return null;
     const value = getBarDataValue(item);
     return isHorizontal ? [value, category, dataIndex] : [category, value, dataIndex];
-});
+}).filter(item => item !== null);
 
 const getBarShapeFromApi = (api, params, isHorizontal, maxBarWidth) => {
     const value = Number(api.value(isHorizontal ? 0 : 1) || 0);
@@ -2413,6 +2414,11 @@ function echart(images, selectedId,alarmData, options = {}) {
                 const firstChild = moduleJson && Array.isArray(moduleJson.children) ? moduleJson.children[0] : null;
                 if (!firstChild || !firstChild.attrs) continue;
                 let chartInfo = firstChild.attrs;
+                if (chartInfo.connection) {
+                    const instance = echarts.getInstanceByDom(element);
+                    if (instance) instance.clear();
+                    continue;
+                }
                 if (chartInfo.cat === 'gauge') {// Comment translated to English.
                     var gaugeChart = initChart(element);
                     bindChartAutoResize(gaugeChart, element);
@@ -2618,9 +2624,11 @@ function echart(images, selectedId,alarmData, options = {}) {
                         const rows = xdata.map((name, index) => ({
                             name,
                             index,
+                            missing: Array.isArray(baseSeries.data) && baseSeries.data[index] === null,
                             sortValue: Number(baseSeries && Array.isArray(baseSeries.data) ? baseSeries.data[index] : 0) || 0
                         }));
                         rows.sort((a, b) => {
+                            if (a.missing !== b.missing) return a.missing ? 1 : -1;
                             if (b.sortValue === a.sortValue) {
                                 return a.index - b.index;
                             }

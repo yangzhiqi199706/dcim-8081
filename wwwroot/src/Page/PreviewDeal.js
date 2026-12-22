@@ -1,3 +1,7 @@
+import { createMetricReader, isLiveMetric, metricBindings, renderLiveMetric } from './liveMetrics';
+import { bubbleAlarm } from './bubble';
+import { applyConnection, connectionIssue } from './deviceConnection';
+import { readSamples } from './thermal/model.js';
 import { t } from '../i18n';
 import {
     buildGroupedBarSeriesData,
@@ -435,13 +439,7 @@ export default {
         const dealParam = (val, type = '') => {
             let jsonarr;
             if (val.LastReceiveData || val.Data) {
-                let LastReceiveData = val.LastReceiveData || val.Data;
-                LastReceiveData = LastReceiveData.replace(/'/g, '"');
-                try {
-                    jsonarr = JSON.parse(LastReceiveData);
-                } catch (e) {
-                    jsonarr = {};
-                }
+                jsonarr = parseRawParamObject(val);
             }
             jsonarr = toObjectRecord(jsonarr);
             if (String(type) === '3') {
@@ -551,6 +549,7 @@ export default {
             if (!val) return {};
             const rawStr = val.LastReceiveData || val.Data;
             if (!rawStr) return {};
+            if (typeof rawStr === 'object') return { ...rawStr };
             try {
                 return toObjectRecord(JSON.parse(String(rawStr).replace(/'/g, '"')));
             } catch (e) {
@@ -850,6 +849,12 @@ export default {
         // console.log(newCommandData)
         // console.log(newHistoryData)
 
+        let reader;
+        const getReader = () => {
+            if (!reader) reader = createMetricReader(newCommandData, paramdata && paramdata.data, previewContext);
+            return reader;
+        };
+        if (previewContext.readerOnly) return getReader();
         let newimages = [];
         iamges.forEach((shapeProps) => {
             if (shapeProps.moduleJson) {
@@ -861,6 +866,25 @@ export default {
                 }
                 const moduleAttrs = newshapeProps.moduleJson && newshapeProps.moduleJson.attrs ? newshapeProps.moduleJson.attrs : null;
                 if (!moduleAttrs) {
+                    newimages.push(newshapeProps);
+                    return;
+                }
+                if (isLiveMetric(firstChild) && metricBindings(newshapeProps.moduleJson).length) {
+                    newimages.push(renderLiveMetric(newshapeProps, getReader(), previewContext, resolveIndustrialWidgetPreview));
+                    return;
+                }
+                if (firstChild.className !== 'thermalMap' && applyConnection(newshapeProps.moduleJson, previewContext.connection)) {
+                    newimages.push(newshapeProps);
+                    return;
+                }
+                if (firstChild.className === 'paoHtml') {
+                    firstChild.attrs.bubbleAlarm = bubbleAlarm(moduleAttrs.dataKey, alarmdata && alarmdata.data, getAlarmMetricName);
+                    newimages.push(newshapeProps);
+                    return;
+                }
+                if (firstChild.className === 'thermalMap') {
+                    moduleAttrs.thermalSamples = readSamples(moduleAttrs.dataKey || [], newCommandData);
+                    applyConnection(newshapeProps.moduleJson, previewContext.connection);
                     newimages.push(newshapeProps);
                     return;
                 }
@@ -902,7 +926,7 @@ export default {
                 if (firstChild.className === 'wetHtml' && firstChild.attrs.hoverOnly && Array.isArray(firstChild.attrs.rows)) {
                     firstChild.attrs.rows = firstChild.attrs.rows.map(row => {
                         const binding = (dataKey || []).find(item => item.rowId === row.id);
-                        if (!binding) return row;
+                        if (!binding || row.connection) return row;
                         const proxy = { moduleJson: { children: [{ className: 'Text', attrs: { text: row.value, fill: row.color } }] } };
                         const resolved = binding.parkey ? fetchparData(binding, proxy) : fetchData(binding, proxy);
                         return { ...row, value: resolved.moduleJson.children[0].attrs.text, color: resolved.moduleJson.children[0].attrs.fill };
@@ -1090,81 +1114,40 @@ export default {
                             if (newshapeProps.moduleJson.children[0].className === 'Echart' && newshapeProps.moduleJson.children[0].attrs.cat === 'bar') {
                                 const chartAliases = newshapeProps.moduleJson.children[0].attrs.chartAliases;
                                 const barEntries = [];
+                                const issues = new Map();
+                                const ttl = Number((moduleAttrs.connectionStyle || {}).timeout) || 120;
                                 dataKey.forEach((element, pointIdx) => {
-                                    let val = 0;
-                                    let defaultLabel = '';
+                                    let val = null;
+                                    let defaultLabel = element.dev ? element.dev + '-' + element.name : element.name;
+                                    let issue = '';
                                     if (type === 'cusparam') {
-                                        if (paramdata && Array.isArray(paramdata.data)) {
-                                            const res = paramdata.data.find(v => v && sameId(v.id, element.paramskey));
-                                            if (res) {
-                                                val = parseFloat(res.Result);
-                                                defaultLabel = element.name;
-                                            }
-                                        }
+                                        const row = paramdata && Array.isArray(paramdata.data)
+                                            && paramdata.data.find(v => v && sameId(v.id, element.paramskey));
+                                        if (row) val = parseFloat(row.Result);
                                     } else {
-                                        const rows = newCommandData.filter(v => sameId(v.DevID, element.devkey));
-                                        const findthis = rows ? rows.findIndex(valRow => hasOwnValue(valRow.collectData, element.name)) : -1;
-                                        if (findthis > -1) {
-                                            const findData = rows[findthis]['collectData'][element.name];
-                                            val = parseFloat(stripUnitText(findData));
-                                            defaultLabel = rows[findthis].DeviceName + '-' + element.name;
-                                        }
+                                        issue = connectionIssue(previewContext.connection, element, 'bar', ttl);
+                                        const row = newCommandData.find(v => sameId(v.DevID, element.devkey || element.key)
+                                            && (!element.cmdtype || sameId(v.CommandType, element.cmdtype))
+                                            && (!element.commandId || sameId(v.id, element.commandId))
+                                            && hasOwnValue(v.collectData, element.name));
+                                        if (row && row.DeviceName) defaultLabel = row.DeviceName + '-' + element.name;
+                                        if (row && !issue) val = parseFloat(stripUnitText(row.collectData[element.name]));
                                     }
+                                    const category = resolveChartPointLabel(element, pointIdx, defaultLabel, chartAliases);
+                                    if (!Number.isFinite(val)) issues.set(category, t('connection.' + (issue || 'missing')));
                                     barEntries.push({
-                                        category: resolveChartPointLabel(element, pointIdx, defaultLabel, chartAliases),
-                                        value: Number.isFinite(val) ? val : 0,
+                                        category,
+                                        value: Number.isFinite(val) ? val : null,
                                         seriesName: element.seriesName || '',
                                     });
                                 });
                                 const grouped = buildGroupedBarSeriesData(barEntries, t('auto.k0601'));
-                                newshapeProps.moduleJson.children[0].attrs.data = grouped.series;
-                                newshapeProps.moduleJson.children[0].attrs.xdata = grouped.categories;
+                                firstChild.attrs.data = grouped.series;
+                                firstChild.attrs.xdata = grouped.categories.map(name =>
+                                    issues.has(name) ? name + ' [' + issues.get(name) + ']' : name);
                                 newimages.push(newshapeProps);
                             }
                             // Comment translated to English.
-                            if (newshapeProps.moduleJson.children[0].className === 'Echart' && (
-                                newshapeProps.moduleJson.children[0].attrs.cat === 'pie'
-                                || newshapeProps.moduleJson.children[0].attrs.cat === 'huan'
-                                || newshapeProps.moduleJson.children[0].attrs.cat === 'waterBall'
-                            )) {
-                                let pielinedata = [];
-                                dataKey.forEach(async (element, pointIdx) => {
-                                    const chartAliases = newshapeProps.moduleJson.children[0].attrs.chartAliases;
-                                    let piethis = { "value": 0, "name": resolveChartPointLabel(element, pointIdx, element.name, chartAliases) };
-                                    if (type === 'cusparam') {
-                                        let res;
-                                        if (paramdata && Array.isArray(paramdata.data)) res = paramdata.data.find(v => v && sameId(v.id, element.paramskey));
-                                        if (res) {
-                                            piethis.value = res.Result;
-                                            pielinedata.push(piethis);
-                                        } else {
-                                            pielinedata.push(piethis);
-                                        }
-                                    } else {
-                                        let res = {
-                                            data: []
-                                        };
-                                        res.data = newCommandData.filter(v => sameId(v.DevID, element.devkey));
-                                        if (res.data) {
-                                            let findthis = res.data.findIndex(val => hasOwnValue(val.collectData, element.name));
-                                            if (findthis > -1) {
-                                                let findData = res.data[findthis]['collectData'][element.name];
-                                                let collectVal = stripUnitText(findData);// Comment translated to English.
-                                                piethis.value = parseFloat(collectVal);
-                                                piethis.name = resolveChartPointLabel(element, pointIdx, element.dev + '-' + element.name, chartAliases);
-                                                pielinedata.push(piethis);
-                                            } else {
-                                                pielinedata.push(piethis);
-                                            }
-                                        } else {
-                                            pielinedata.push(piethis);
-                                        }
-                                    }
-                                })
-                                // console.log(pielinedata);
-                                newshapeProps.moduleJson.children[0].attrs.data = pielinedata;
-                                newimages.push(newshapeProps);
-                            }
                             break;
                         case 'dataDevKey':// Comment translated to English.
                             let element = dataKey[0];

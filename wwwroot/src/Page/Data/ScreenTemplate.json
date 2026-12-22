@@ -798,35 +798,35 @@
             "data": [
               {
                 "colorName": "level1color",
-                "DeviceName": "__i18n__.alarmDetails.sampleDevice",
+                "DeviceName": "TH-01",
                 "AlarmName": "__i18n__.auto.k0137",
                 "LevelName": "__i18n__.auto.k0138",
                 "AlarmTime": "2024-12-08 00:00:00"
               },
               {
                 "colorName": "level2color",
-                "DeviceName": "__i18n__.alarmDetails.sampleDevice",
+                "DeviceName": "TH-02",
                 "AlarmName": "__i18n__.auto.k0137",
                 "LevelName": "__i18n__.auto.k0139",
                 "AlarmTime": "2024-12-08 00:00:00"
               },
               {
                 "colorName": "level3color",
-                "DeviceName": "__i18n__.alarmDetails.sampleDevice",
+                "DeviceName": "TH-03",
                 "AlarmName": "__i18n__.auto.k0137",
                 "LevelName": "__i18n__.auto.k0140",
                 "AlarmTime": "2024-12-08 00:00:00"
               },
               {
                 "colorName": "level4color",
-                "DeviceName": "__i18n__.alarmDetails.sampleDevice",
+                "DeviceName": "TH-04",
                 "AlarmName": "__i18n__.auto.k0137",
                 "LevelName": "__i18n__.auto.k0141",
                 "AlarmTime": "2024-12-08 00:00:00"
               },
               {
                 "colorName": "level5color",
-                "DeviceName": "__i18n__.alarmDetails.sampleDevice",
+                "DeviceName": "TH-05",
                 "AlarmName": "__i18n__.auto.k0137",
                 "LevelName": "__i18n__.auto.k0142",
                 "AlarmTime": "2024-12-08 00:00:00"

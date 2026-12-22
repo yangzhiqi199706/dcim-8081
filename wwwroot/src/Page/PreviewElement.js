@@ -7,6 +7,9 @@ import DoorAttendanceControl from './DoorAttendanceControl';
 import DoorStatusCardControl from './DoorStatusCardControl';
 import DoorRemoteControlWidget from './DoorRemoteControlWidget';
 import DoorStatsChartControl from './DoorStatsChartControl';
+import BubbleWidget from './BubbleWidget';
+import { ConnectionNotice } from './ConnectionNotice';
+import ThermalMap from './thermal/ThermalMap';
 import PageCarouselControl from './PageCarouselControl';
 import {
     CAROUSEL_FULLSCREEN_MESSAGE_TYPE,
@@ -53,7 +56,7 @@ import {
     resolveWeblinkTarget,
 } from './pageNavigation';
 
-const PreviewElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, wheight, wwidth, wscale, wscaley, onhandleResize, onSwitchPage, onOpenPageModal, onOpenCarousel, onNavigateBack, isSwiper, useSlaveId }) => {
+const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOverlay = false, wheight, wwidth, wscale, wscaley, onhandleResize, onSwitchPage, onOpenPageModal, onOpenCarousel, onNavigateBack, isSwiper, useSlaveId }) => {
     const effectiveScaleY = Number(wscaley) > 0 ? wscaley : wscale;
     // console.log(shapeProps);
     const clickEvnt = shapeProps.clickEvnt || (shapeProps.moduleJson && shapeProps.moduleJson.clickEvnt) || [];
@@ -651,6 +654,16 @@ const PreviewElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = fal
             >
                 {(Array.isArray(shapeProps.moduleJson.children) ? shapeProps.moduleJson.children : []).map((img, i) => {
                     const Ele = img.className;
+                    if (img.attrs && img.attrs.connection && Ele !== 'Echart' && Ele !== 'pueHtml') {
+                        const width = Number(img.attrs.width || shapeProps.moduleJson.width || shapeProps.width) || 72;
+                        const height = Number(img.attrs.height || shapeProps.moduleJson.height || shapeProps.height) || 32;
+                        return <Fragment key={i}>
+                            <Html divProps={htmlNoPointerProps}>
+                                <ConnectionNotice child={img} state={img.attrs.connection} width={width} height={height} />
+                            </Html>
+                            <Rect width={width} height={height} />
+                        </Fragment>;
+                    }
                     let typearr = [];
                     let type = '';
                     const moduleAttr = shapeProps.moduleJson.attrs && Array.isArray(shapeProps.moduleJson.attrs.moduleAttr)
@@ -728,11 +741,15 @@ const PreviewElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = fal
                                 }
                             }
                         }
-                    } else if (Ele === 'Echart') {// Comment translated to English.
+                    } else if (Ele === 'Echart' || Ele === 'pueHtml') {// Comment translated to English.
                         let htmlId = 'Echart' + id;
                         return <Fragment key={i}>
                             <Html divProps={htmlLayerProps}>
-                                <div className="chart" id={htmlId} style={{ width: img.attrs.width, height: img.attrs.height }}></div>
+                                <div className="chart" id={htmlId} style={{ width: img.attrs.width, height: img.attrs.height,
+                                    visibility: img.attrs.connection ? 'hidden' : 'visible' }} />
+                                {img.attrs.connection && <div style={{position:'absolute', top:0, left:0}}>
+                                    <ConnectionNotice child={img} state={img.attrs.connection} width={img.attrs.width} height={img.attrs.height} />
+                                </div>}
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
@@ -894,15 +911,7 @@ const PreviewElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = fal
                     } else if (Ele === 'paoHtml') {// Comment translated to English.
                         return <Fragment key={i}>
                             <Html divProps={htmlNoPointerProps}>
-                                <div className="tipstxt" style={{ width: img.attrs.width, height: img.attrs.height, 'color': img.attrs.fill }}>{img.attrs.text}</div>
-                            </Html>
-                            <Rect width={img.attrs.width} height={img.attrs.height} />
-                        </Fragment>
-                    } else if (Ele === 'pueHtml') {// Comment translated to English.
-                        let chartId = 'Echart' + id;
-                        return <Fragment key={i}>
-                            <Html divProps={htmlLayerProps}>
-                                <div className="chart" id={chartId} style={{ width: img.attrs.width, height: img.attrs.height }}></div>
+                                <BubbleWidget attrs={img.attrs} id={shapeProps.id} />
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
@@ -1012,6 +1021,8 @@ const PreviewElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = fal
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
+                    } else if (Ele === 'thermalMap') {
+                        return <ThermalMap key={i} shape={shapeProps} prepared={prepared} />;
                     } else if (Ele === 'pageCarousel') {
                         return <Fragment key={i}>
                             <Html divProps={htmlLayerProps}>

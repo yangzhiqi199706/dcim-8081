@@ -62,7 +62,7 @@ let stagejson = '';// Comment translated to English.
 const loginState = localStorage.getItem('wl') || null;
 if (!loginState && !isPreview && shouldRequireDesignerLogin(window.location.hostname)) {
     message.error(t('auto.k0333'), 2, function () {
-        window.location.href = httpsend.mainURL() + 'login.html';
+        window.location.href = './login.html';
     });
 } else if (loginState && !isPreview) {
     // checkToken();
@@ -3141,7 +3141,7 @@ function Home() {
     // Comment translated to English.
     const loginOut = () => {
         localStorage.clear();
-        window.location.href = httpsend.mainURL() + 'login.html';
+        window.location.href = './login.html';
     }
     // Comment translated to English.
     const handleCanvasChange = (val) => {

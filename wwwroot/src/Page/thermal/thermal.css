@@ -1,0 +1,206 @@
+.vi-thermal {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 3px 12px;
+  font-size: 12px;
+  line-height: 1.55;
+  --tm-line: #91a3b654;
+  --tm-blue: #127bd6;
+}
+.vi-thermal * {
+  box-sizing: border-box;
+}
+.vi-thermal .tm-row,
+.vi-thermal .tm-pick,
+.vi-thermal label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: space-between;
+  min-width: 0;
+}
+.vi-thermal .tm-pick > span {
+  flex: 0 0 32px;
+}
+.vi-thermal .tm-pick .ant-select {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  width: 0;
+}
+.vi-thermal .tm-row > * {
+  flex: 1;
+  min-width: 0;
+}
+.vi-thermal .tm-check {
+  justify-content: flex-start;
+  cursor: pointer;
+}
+.vi-thermal input[type='number'] {
+  border: 1px solid var(--tm-line);
+  border-radius: 4px;
+  width: 60px;
+  height: 29px;
+  padding: 0 3px;
+  color: inherit;
+  background: transparent;
+  font-size: 12px;
+}
+.vi-thermal input[type='checkbox'] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--tm-blue);
+}
+.vi-thermal button {
+  font: inherit;
+  line-height: 1.5;
+  border: 1px solid var(--tm-line);
+  background: transparent;
+  color: inherit;
+  border-radius: 5px;
+  padding: 5px 3px;
+  cursor: pointer;
+}
+.vi-thermal button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.vi-thermal button:hover:not(:disabled) {
+  border-color: var(--tm-blue);
+}
+.designerShell .vi-thermal button.tm-primary:not(:disabled),
+.designerShell .vi-thermal button[aria-pressed='true'] {
+  background: #2dd4bf !important;
+  color: #092824 !important;
+  border-color: #2dd4bf !important;
+}
+.vi-thermal .tm-hint,
+.vi-thermal .tm-current,
+.vi-thermal .tm-plan,
+.vi-thermal [role='alert'] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 6px 7px;
+  border-radius: 5px;
+  background: #4387d014;
+}
+.vi-thermal .tm-plan {
+  max-height: 164px;
+  overflow-y: auto;
+}
+.vi-thermal .tm-quick,
+.vi-thermal .tm-list-heading,
+.vi-thermal .tm-done {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.vi-thermal .tm-quick .tm-pick {
+  max-width: 126px;
+  flex: 1;
+}
+.vi-thermal .tm-quick .tm-pick > span {
+  flex-basis: 26px;
+}
+.vi-thermal .tm-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vi-thermal .tm-list-heading > span {
+  flex: 1;
+  opacity: 0.8;
+  font-variant-numeric: tabular-nums;
+}
+.vi-thermal .tm-list-heading button,
+.vi-thermal .tm-done button,
+.vi-thermal .tm-sides button {
+  flex-shrink: 0;
+  padding: 3px 6px;
+}
+.vi-thermal input[type='search'] {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  background: transparent;
+  color: inherit;
+  border: 1px solid var(--tm-line);
+  border-radius: 5px;
+  font-size: 12px;
+  padding: 0 8px;
+}
+.vi-thermal input[type='search']::placeholder {
+  color: inherit;
+  opacity: 0.6;
+}
+.vi-thermal .tm-parameters {
+  max-height: 168px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--tm-line);
+  border-radius: 5px;
+  scrollbar-width: thin;
+}
+.vi-thermal .tm-parameters .tm-option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  width: 100%;
+  padding: 6px 7px;
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+  align-items: center;
+  column-gap: 4px;
+}
+.vi-thermal .tm-parameters .tm-option + .tm-option {
+  border-top: 1px solid var(--tm-line);
+}
+.vi-thermal .tm-option:hover:not(:disabled),
+.vi-thermal .tm-option:focus-visible {
+  background: #009ce628;
+}
+.vi-thermal .tm-option-name {
+  overflow-wrap: anywhere;
+}
+.vi-thermal .tm-option-value {
+  max-width: 72px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.83;
+  font-variant-numeric: tabular-nums;
+}
+.vi-thermal .tm-option small,
+.vi-thermal .tm-sample small,
+.vi-thermal .tm-done small {
+  grid-column: 1 / -1;
+  display: block;
+  font-size: 11px;
+  opacity: 0.8;
+}
+.vi-thermal .tm-done {
+  background: #14b89221;
+  border-radius: 5px;
+  padding: 5px 7px;
+  overflow-wrap: anywhere;
+}
+.vi-thermal [role='alert'] {
+  background: #ffe2df;
+  color: #932623;
+}
+.tm-trace {position:fixed;inset:0;z-index:99999;touch-action:none;background:#07121f28;user-select:none;cursor:crosshair}
+.tm-trace circle {cursor:grab}
+.tm-tools {position:absolute;top:8px;left:50%;transform:translateX(-50%);background:#152535;color:#fff;border:1px solid #436078;border-radius:10px;box-shadow:0 5px 22px #0005;padding:9px 15px;font:13px/1.8 "Microsoft YaHei",sans-serif;text-align:center;cursor:default;width:max-content;max-width:96vw}
+.tm-tools>div{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;margin-bottom:4px}
+.tm-tools button{font:inherit;border-radius:5px;padding:3px 12px;color:white;background:#283e53;border:1px solid #4b6679;cursor:pointer}
+.tm-tools button:disabled{opacity:.45}
+.tm-tools button:hover,.tm-tools .tm-save,.vi-thermal button.tm-outline{background:#08796e;color:white}
+.vi-thermal button.tm-unbind{align-self:flex-end;font-size:12px;padding:2px 9px}
+.vi-thermal .tm-confirm{border:1px solid #e4a75e88;border-radius:6px;padding:6px}
+.vi-thermal .tm-confirm button{padding:3px 1px}

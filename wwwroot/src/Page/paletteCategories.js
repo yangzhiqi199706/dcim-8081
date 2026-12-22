@@ -170,6 +170,7 @@ export const getPaletteSortOrder = (item, categoryKey) => {
         if (className === 'Text' && name === 'curTime') return 10;
         if (className === 'Text' && name === 'runDay') return 11;
         if (className === 'Image' && name === 'fullSreen') return 12;
+        if (className === 'thermalMap') return name === 'thermalFree' ? 3.6 : 3.5;
         if (className === 'pageCarousel') return 13;
         if (className === 'Image' && name === 'pageIn') return 14;
         return 999;

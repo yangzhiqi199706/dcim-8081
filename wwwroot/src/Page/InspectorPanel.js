@@ -30,7 +30,10 @@ export function SelectedComponentHeader({ shape, count = 0 }) {
         doorStatsChart: 'doorAccess.statsTitle',
         pageCarousel: 'pageCarousel.title',
     };
-    const componentName = first && first.className === 'doorAttendance'
+    const thermal = shape && shape.moduleJson && shape.moduleJson.attrs && shape.moduleJson.attrs.temperatureMap;
+    const componentName = first && first.className === 'thermalMap'
+        ? t(thermal && thermal.freeform ? 'thermal.free' : 'thermal.title')
+        : first && first.className === 'doorAttendance'
         ? t('doorAttendance.title')
         : (first && industrialLabelMap[first.className]
             ? t(industrialLabelMap[first.className])

@@ -4,6 +4,7 @@ import { loadAlarmCatalog } from './alarmListCatalog';
 import { alarmDeviceId, filterAlarmListRows, normalizeAlarmListScope } from './alarmListScope';
 import './AlarmListScope.css';
 import AlarmDetailsDialog from './AlarmDetailsDialog';
+import AlarmListName, { AlarmNameCells, AlarmNameHeaders, separateDeviceColumn } from './AlarmListName';
 import { alarmDeviceName, normalizeAlarmDetails } from './alarmDetails';
 import { useAlarmListPlayback } from './alarmListPlayback';
 import './AlarmListPlayback.css';
@@ -16,14 +17,15 @@ const EMPTY_CATALOG = {};
 export default function AlarmListView({ attrs = {}, scope: value, playback, tools, backgroundColor }) {
     const scope = normalizeAlarmListScope(value);
     const sourceHost = scope.sourceHost || '';
+    const separate = separateDeviceColumn(attrs.width);
     const needsAreas = scope.areaIds.length > 0;
     const [metadata, setMetadata] = useState({ host: null, catalog: {}, loading: false, failed: false });
     const [reload, setReload] = useState(0);
     const [details, setDetails] = useState(null);
     const settings = normalizeAlarmListTools(tools);
-    const needsDeviceNames = useMemo(() => Array.isArray(attrs.data) &&
-        attrs.data.some(row => row && alarmDeviceId(row) && !alarmDeviceName(row)), [attrs.data]);
-    const needsMetadata = needsAreas || needsDeviceNames || Boolean(details) || settings.quickFilter;
+    const missingNames = useMemo(() => Array.isArray(attrs.data)
+        && attrs.data.some(row => row && alarmDeviceId(row) && !alarmDeviceName(row)), [attrs.data]);
+    const needsMetadata = missingNames || needsAreas || Boolean(details) || settings.quickFilter;
     useEffect(() => {
         if (!details) return undefined;
         // Refresh can remove the focused button; keep Escape available on the preview body.
@@ -57,12 +59,6 @@ export default function AlarmListView({ attrs = {}, scope: value, playback, tool
         return () => { active = false; clearInterval(timer); unsubscribeActivity(); };
     }, [sourceHost, needsMetadata, reload]);
     const current = metadata.host === sourceHost ? metadata : { catalog: EMPTY_CATALOG, loading: needsMetadata, failed: false };
-    const deviceNames = useMemo(() => new Map((current.catalog.devices || [])
-        .map(device => [String(device.id), device.name])), [current.catalog]);
-    const deviceText = row => {
-        const id = alarmDeviceId(row);
-        return alarmDeviceName(row, deviceNames.get(id)) || id || '\u2014';
-    };
     const scopeKey = JSON.stringify({ sourceHost, areaIds: scope.areaIds, deviceIds: scope.deviceIds });
     const toolsKey = JSON.stringify([scopeKey, settings.quickFilter, settings.severeFirst]);
     const [temporary, setTemporary] = useState(null);
@@ -75,6 +71,7 @@ export default function AlarmListView({ attrs = {}, scope: value, playback, tool
         query: filters.query, level: filters.level, severeFirst: filters.severeFirst,
     }), [scopedRows, current.catalog, filters.query, filters.level, filters.severeFirst]);
     const { rows, viewportRef, pending, events } = useAlarmListPlayback(liveRows, playback, toolsKey + filterKey, Boolean(details));
+    const displayRows = useMemo(() => normalizeAlarmDetails(rows, current.catalog), [rows, current.catalog]);
     const openDetails = (event, row) => {
         event.stopPropagation();
         if (event.button && event.button !== 0) return;
@@ -106,17 +103,15 @@ export default function AlarmListView({ attrs = {}, scope: value, playback, tool
             aria-haspopup={settings.quickFilter ? 'dialog' : undefined} onKeyDown={settings.quickFilter ? openWithKeyboard : undefined}>
             {settings.compactCard ? (
                 <div className="alarm-list-compact-list" style={{ fontSize: attrs.tbodySize || 12 }}>
-                    {rows.length ? rows.map((row, index) => {
-                        const device = deviceText(row);
-                        return <div key={index} className={'alarm-list-compact-item ' + (row.colorName || '')} onClick={event => openDetails(event, row)}>
-                            <span className="alarm-list-compact-device" title={device}>{device}</span>
-                            <span className="alarm-list-compact-name" title={row.AlarmName}>{row.AlarmName}</span>
+                    {rows.length ? rows.map((row, index) => (
+                        <div key={index} className={'alarm-list-compact-item ' + (row.colorName || '')} onClick={event => openDetails(event, row)}>
+                            <span className="alarm-list-compact-name"><AlarmListName device={displayRows[index].deviceName} event={displayRows[index].name} /></span>
                             <span className="alarm-list-compact-meta">
                                 {row.LevelName && <span className="alarm-list-compact-level">{row.LevelName}</span>}
                                 {row.AlarmTime && <span>{String(row.AlarmTime).slice(-8)}</span>}
                             </span>
-                        </div>;
-                    }) : showNormalEmpty ? (
+                        </div>
+                    )) : showNormalEmpty ? (
                         <div className="alarm-list-normal-empty">
                             <span className="alarm-list-normal-dot" />
                             <span>{normalEmptyLabel}</span>
@@ -130,29 +125,22 @@ export default function AlarmListView({ attrs = {}, scope: value, playback, tool
             ) : (
                 <table>
                     <thead style={{ fontSize: attrs.theadSize, color: attrs.theadColor, lineHeight: attrs.theadlineHeight, backgroundColor: attrs.theadbgColor }}>
-                        <tr style={{ backgroundImage: attrs.theadbgColor ? 'none' : undefined }}>
-                            <th scope="col">{t('alarmDetails.alarmDevice')}</th><th scope="col">{t('auto.k0214')}</th>
-                            <th scope="col">{t('auto.k0215')}</th><th scope="col">{t('auto.k0216')}</th>
-                        </tr>
+                        <tr style={{ backgroundImage: attrs.theadbgColor ? 'none' : undefined }}><AlarmNameHeaders separate={separate} /><th>{t('auto.k0215')}</th><th>{t('auto.k0216')}</th></tr>
                     </thead>
                     <tbody style={{ fontSize: attrs.tbodySize, lineHeight: attrs.lineHeight }}>
-                        {(needsAreas || settings.quickFilter) && current.failed && <tr className="alarmList-scope-error"><td colSpan={4} role="alert"
+                        {(needsAreas || settings.quickFilter) && current.failed && <tr className="alarmList-scope-error"><td colSpan={separate ? 4 : 3} role="alert"
                             style={{ color: attrs.tbodyColor || attrs.theadColor, textAlign: 'center' }}>
                             {t('alarmListFilter.loadFailed')}<button type="button" className="alarm-list-catalog-retry"
                                 onClick={event => { event.stopPropagation(); setReload(reload + 1); }}>{t('alarmListFilter.retry')}</button>
                         </td></tr>}
-                        {rows.length ? rows.map((row, index) => {
-                            const device = deviceText(row);
-                            return <tr key={index} className={'alarm-list-row ' + (row.colorName || '')} onClick={event => openDetails(event, row)}>
-                                <td title={device}>{device}</td><td className="alarm-list-event" title={row.AlarmName}>{row.AlarmName}</td>
-                                <td title={row.LevelName}>{row.LevelName}</td><td title={row.AlarmTime}>{row.AlarmTime}</td>
-                            </tr>;
-                        }) : showNormalEmpty ? <tr className="alarmList-empty"><td colSpan={4}>
+                        {rows.length ? rows.map((row, index) => <tr key={index} className={'alarm-list-row ' + (row.colorName || '')} onClick={event => openDetails(event, row)}>
+                            <AlarmNameCells separate={separate} device={displayRows[index].deviceName} event={displayRows[index].name} /><td title={row.LevelName}>{row.LevelName}</td><td title={row.AlarmTime}>{row.AlarmTime}</td>
+                        </tr>) : showNormalEmpty ? <tr className="alarmList-empty"><td colSpan={separate ? 4 : 3}>
                             <div className="alarm-list-normal-empty">
                                 <span className="alarm-list-normal-dot" />
                                 <span>{normalEmptyLabel}</span>
                             </div>
-                        </td></tr> : <tr className="alarmList-empty"><td colSpan={4}
+                        </td></tr> : <tr className="alarmList-empty"><td colSpan={separate ? 4 : 3}
                             style={{ textAlign: 'center', color: attrs.tbodyColor || attrs.theadColor }}>
                             {t(needsAreas && current.loading ? 'alarmListFilter.loading' : isFilteredEmpty ? 'alarmListTools.noMatches' : 'chart.noData')}
                         </td></tr>}
