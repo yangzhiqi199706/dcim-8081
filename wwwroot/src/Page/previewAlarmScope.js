@@ -8,7 +8,7 @@ export function previewAlarmScope(shapes, group) {
         const module = shape.moduleJson;
         const child = module && module.children && module.children[0];
         if (!child || !child.attrs || !module.attrs) return {};
-        if (child.className === 'alarmList' || child.attrs.cat === 'alarmpie' || child.attrs.name === 'ipImage') return {};
+        if (child.className === 'alarmList' || child.className === 'alarmSummaryBar' || child.attrs.cat === 'alarmpie' || child.attrs.name === 'ipImage') return {};
         const bindings = module.attrs.dataKey;
         if (!Array.isArray(bindings) || !bindings.length) return {};
         for (const binding of bindings) {

@@ -1454,6 +1454,14 @@
     color: #f0f6ff;
 }
 
+.designerShell .left .paletteComponentRow.itmeOne.is-selected-match {
+    position: relative;
+    border-color: #2dd4bf;
+    background: linear-gradient(110deg, #164e63, #17364d);
+    color: #f0fdfa;
+    box-shadow: inset 3px 0 0 #2dd4bf, 0 0 0 1px rgba(45, 212, 191, 0.32), 0 4px 12px rgba(6, 78, 59, 0.28);
+}
+
 .designerShell .left .paletteComponentIconFrame { background: #192839; }
 .designerShell .left .paletteComponentRow img.paletteComponentIcon { border: 0; background: transparent; }
 .designerShell .left .paletteComponentAction { color: #8294ab; }
@@ -1464,11 +1472,17 @@
 
 .designerShell .canvasBody,
 .designerShell .designerCanvasBody {
+    position: relative;
+    z-index: 1;
+    isolation: isolate;
     width: calc(100% - 572px);
     background: var(--designer-canvas) !important;
 }
 
 .designerShell .canvasStage {
+    position: relative;
+    z-index: 1;
+    isolation: isolate;
     width: calc(100vw - 596px);
     height: calc(100vh - var(--designer-header-height, var(--designer-ribbon-height)) - 40px);
 }
@@ -1543,6 +1557,7 @@
 }
 
 .designerShell .layui-layer {
+    z-index: 1000;
     border: 1px solid var(--designer-border);
     border-radius: 6px;
     background: var(--designer-surface);

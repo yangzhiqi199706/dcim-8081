@@ -10,6 +10,33 @@ const VIDEO_TOKEN_KEY = 'videoToken';
 const VIDEO_LOGIN_PATH = 'api/user/login';
 let videoTokenCache = '';
 
+function readRuntimeEndpoints() {
+  return (typeof window !== 'undefined' && window.__RUNTIME_ENDPOINTS__) || {};
+}
+
+function readAuthToken() {
+  if (typeof window === 'undefined') return '';
+  const pick = (store) => {
+    if (!store) return '';
+    return String(store.getItem('token') || store.getItem('wl') || '').trim().slice(0, 2048);
+  };
+  try {
+    const own = pick(window.localStorage);
+    if (own) return own;
+  } catch (err) {
+    // Ignore storage access errors.
+  }
+  try {
+    if (window.parent && window.parent !== window) {
+      const parentTok = pick(window.parent.localStorage);
+      if (parentTok) return parentTok;
+    }
+  } catch (err) {
+    // Ignore cross-origin parent errors.
+  }
+  return '';
+}
+
 function getStoredVideoToken() {
   if (videoTokenCache) return videoTokenCache;
   const token = sessionStorage.getItem(VIDEO_TOKEN_KEY) || localStorage.getItem(VIDEO_TOKEN_KEY) || '';
@@ -91,6 +118,27 @@ export default {
       };
     });
   },
+  getLegacyVideoAuthQuery() {
+    const endpoints = readRuntimeEndpoints();
+    const user = typeof endpoints.legacyVideoUser === 'string' ? endpoints.legacyVideoUser.trim() : '';
+    const password = typeof endpoints.legacyVideoPassword === 'string' ? endpoints.legacyVideoPassword.trim() : '';
+    if (!user || !password) return '';
+    return `username=${encodeURIComponent(user)}&password=${encodeURIComponent(password)}`;
+  },
+  getVideoCatalog(queryString, options = {}) {
+    const token = readAuthToken();
+    const base = mainApiBase ? (mainApiBase.endsWith('/') ? mainApiBase.slice(0, -1) : mainApiBase) : '';
+    const url = `${base}/api/v1/video/catalog?${queryString}`;
+    const headers = { Accept: 'application/json', ...(options.headers || {}) };
+    if (token && !headers.Authorization) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return axios.get(url, {
+      timeout: options.timeout || 15000,
+      withCredentials: true,
+      headers,
+    }).then((res) => (res && res.data ? res.data : null)).catch(() => null);
+  },
   getDataVideo(url, data, config = {}) {
     const isLogin = String(url || '').includes(VIDEO_LOGIN_PATH);
     const headers = { ...(config.headers || {}) };
@@ -114,9 +162,10 @@ export default {
       return res;
     });
   },
-  async handlePostSubmit(url, formData) {
+  async handlePostSubmit(url, formData, options = {}) {
     try {
       const result = await axios.post(url, formData, {
+        timeout: options.timeout || 30000,
         headers: {
           'Content-Type': 'application/x-www-form-urlencoded',
         },

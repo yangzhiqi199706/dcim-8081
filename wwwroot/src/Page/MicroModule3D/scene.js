@@ -948,6 +948,8 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
     let contactShadowTexture = null;
     let sharedTextures = null;
     const dynamicTextureCache = new Map();
+    const slotTextureKeys = new Map();
+    const MAX_DYNAMIC_TEXTURES = 256;
     let structureBuildCount = 0;
     let textureCreateCount = 0;
     let lastStructureSig = '';
@@ -1014,6 +1016,11 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
     let currentLayout = null;
     let currentTelemetry = null;
     let lastTelemetrySig = '';
+    let lastOverlaySig = '';
+    let lastLightStripSig = '';
+    let lastThermalSig = '';
+    let lastScreensSig = '';
+    let lastOpenRackAssetsSig = '';
     let alarmOverlayCount = 0;
     let alarmBeaconEntries = [];
     let rackIndicatorCount = 0;
@@ -1049,6 +1056,47 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
     let lastAnchorKey = '';
     let isSoftwareWebGL = false;
 
+    const isTextureUsedInScene = (tex) => {
+        if (!tex || !modelRoot || typeof modelRoot.traverse !== 'function') return false;
+        let used = false;
+        modelRoot.traverse((child) => {
+            if (used || !child || !child.material) return;
+            const mats = Array.isArray(child.material) ? child.material : [child.material];
+            if (mats.some((m) => m && m.map === tex)) {
+                used = true;
+            }
+        });
+        return used;
+    };
+
+    const releaseDynamicTextureKeyIfUnreferenced = (oldKey) => {
+        if (!oldKey || !dynamicTextureCache.has(oldKey)) return;
+        for (const activeKey of slotTextureKeys.values()) {
+            if (activeKey === oldKey) return;
+        }
+        const oldTex = dynamicTextureCache.get(oldKey);
+        if (isTextureUsedInScene(oldTex)) return;
+        dynamicTextureCache.delete(oldKey);
+        if (oldTex && typeof oldTex.dispose === 'function') {
+            oldTex.dispose();
+        }
+    };
+
+    const trimDynamicTextureCache = () => {
+        if (dynamicTextureCache.size <= MAX_DYNAMIC_TEXTURES) return;
+        const protectedKeys = new Set(slotTextureKeys.values());
+        for (const key of Array.from(dynamicTextureCache.keys())) {
+            if (dynamicTextureCache.size <= MAX_DYNAMIC_TEXTURES) break;
+            if (protectedKeys.has(key) || key.startsWith('label:')) continue;
+            const tex = dynamicTextureCache.get(key);
+            if (isTextureUsedInScene(tex)) continue;
+            dynamicTextureCache.delete(key);
+            if (tex && typeof tex.dispose === 'function') {
+                tex.dispose();
+            }
+        }
+    };
+
     const acquireDynamicTexture = (cacheKey, builder) => {
         if (dynamicTextureCache.has(cacheKey)) {
             return dynamicTextureCache.get(cacheKey);
@@ -1057,8 +1105,25 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
         if (created) {
             dynamicTextureCache.set(cacheKey, created);
             textureCreateCount += 1;
+            trimDynamicTextureCache();
         }
         return created;
+    };
+
+    const acquireSlotDynamicTexture = (slotOwnerKey, cacheKey, builder) => {
+        const prevKey = slotTextureKeys.get(slotOwnerKey);
+        const nextTex = acquireDynamicTexture(cacheKey, builder);
+        if (nextTex) {
+            slotTextureKeys.set(slotOwnerKey, cacheKey);
+        }
+        return {
+            texture: nextTex,
+            releasePrevious: () => {
+                if (prevKey && prevKey !== cacheKey) {
+                    releaseDynamicTextureKeyIfUnreferenced(prevKey);
+                }
+            },
+        };
     };
 
     const clearResumeTimer = () => {
@@ -1640,6 +1705,10 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
         }
 
         // Update active end-door screen textures in place
+        applyLiveScreenTextures();
+    };
+
+    const applyLiveScreenTextures = () => {
         screenMeshesBySlot.forEach((info, slotId) => {
             if (!info || !info.mesh || !info.mesh.material) return;
             const [endKey, slotKey] = slotId.split('.');
@@ -1656,15 +1725,20 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 : (liveScreen
                     ? `side-live:${info.kind}:${liveScreen.hasAlarm ? 1 : 0}:${liveScreen.title}:${JSON.stringify(liveScreen.lines || [])}`
                     : `side:${info.kind}:${moduleName}`);
-            const nextTex = acquireDynamicTexture(texCacheKey, () => (
-                info.isHeader
-                    ? createHeaderStripTexture(THREE, info.text, liveScreen)
-                    : createSideScreenTexture(THREE, info.kind, moduleName, liveScreen)
-            ));
+            const { texture: nextTex, releasePrevious } = acquireSlotDynamicTexture(
+                `screen:${endKey}.${slotKey}`,
+                texCacheKey,
+                () => (
+                    info.isHeader
+                        ? createHeaderStripTexture(THREE, info.text, liveScreen)
+                        : createSideScreenTexture(THREE, info.kind, moduleName, liveScreen)
+                )
+            );
             if (nextTex && info.mesh.material.map !== nextTex) {
                 info.mesh.material.map = nextTex;
                 info.mesh.material.needsUpdate = true;
             }
+            releasePrevious();
         });
     };
 
@@ -2146,7 +2220,7 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
         const aisleCenterZ = isDouble
             ? 0
             : (currentLayout.rows.A.innerFaceZMm * MM_TO_M - aisleW * 0.5);
-        const maxH = Math.max(1.8, (currentLayout.maxHeightMm || 2100) * MM_TO_M);
+        const maxH = Math.max(1.8, (currentLayout.structureHeightMm || currentLayout.maxHeightMm || 2100) * MM_TO_M);
 
         const tagThermalObj = (obj, partName) => {
             obj.userData = {
@@ -3096,6 +3170,11 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
 
     const buildSceneFromConfig = () => {
         if (!THREE || !scene || !currentConfig) return;
+        lastOverlaySig = '';
+        lastLightStripSig = '';
+        lastThermalSig = '';
+        lastScreensSig = '';
+        lastOpenRackAssetsSig = '';
         structureBuildCount += 1;
         currentLayout = computeMicroModuleLayout(currentConfig);
 
@@ -3536,7 +3615,7 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 const logoX = doorPlaneX + normalX * (frameThicknessM / 2 + 0.008);
 
                 const logoKey = `endLogo:${endKey}:${endLogo.mode}:${endLogo.color || ''}:${endLogo.text || ''}:${(endLogo.imageUrl || '').slice(0, 80)}:${(endLogo.imageUrl || '').length}`;
-                const logoTex = acquireDynamicTexture(logoKey, () => {
+                const { texture: logoTex, releasePrevious: releasePrevLogo } = acquireSlotDynamicTexture(`logo:${endKey}`, logoKey, () => {
                     if (typeof document === 'undefined') return null;
                     const canvas = document.createElement('canvas');
                     canvas.width = 512;
@@ -3598,6 +3677,7 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                         isLine: false,
                     });
                 }
+                releasePrevLogo();
             }
 
             // Mount active screens on left, right, header
@@ -3626,11 +3706,15 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 const texCacheKey = slotKey === 'header'
                     ? `header:${sc.text}`
                     : `side:${sc.kind}:${currentConfig.name || ''}`;
-                const tex = acquireDynamicTexture(texCacheKey, () => (
-                    slotKey === 'header'
-                        ? createHeaderStripTexture(THREE, sc.text)
-                        : createSideScreenTexture(THREE, sc.kind, currentConfig.name)
-                ));
+                const { texture: tex, releasePrevious: releasePrevScreen } = acquireSlotDynamicTexture(
+                    `screen:${endKey}.${slotKey}`,
+                    texCacheKey,
+                    () => (
+                        slotKey === 'header'
+                            ? createHeaderStripTexture(THREE, sc.text)
+                            : createSideScreenTexture(THREE, sc.kind, currentConfig.name)
+                    )
+                );
                 if (tex) {
                     const faceGeo = new THREE.PlaneGeometry(Math.max(0.04, sw - 0.024), Math.max(0.04, sh - 0.024));
                     const faceMat = new THREE.MeshBasicMaterial({
@@ -3652,6 +3736,7 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                         isHeader: slotKey === 'header',
                     });
                 }
+                releasePrevScreen();
             });
         };
 
@@ -4178,30 +4263,55 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                         (safeSnap.byUid[k].assets || []).map((a) => `${a.id}:${a.uRange}:${a.name}:${a.model || ''}`),
                     ])
                 : [];
-            const nextSig = safeSnap
+            const nextOverlaySig = safeSnap
                 ? JSON.stringify({
                     alarmUids: safeSnap.alarmUids || [],
                     alarmByUid: safeSnap.alarmByUid || null,
                     rackColorByUid: safeSnap.rackColorByUid || {},
-                    lightStrip: safeSnap.lightStrip || null,
-                    thermal: safeSnap.thermal || null,
-                    screens: safeSnap.screens || null,
-                    rackAssetsSig,
                 })
                 : '';
+            const nextLightStripSig = safeSnap ? JSON.stringify(safeSnap.lightStrip || null) : '';
+            const nextThermalSig = safeSnap ? JSON.stringify(safeSnap.thermal || null) : '';
+            const nextScreensSig = safeSnap ? JSON.stringify(safeSnap.screens || null) : '';
+            const nextOpenRackAssetsSig = JSON.stringify(rackAssetsSig);
+            const nextSig = safeSnap
+                ? `${nextOverlaySig}|${nextLightStripSig}|${nextThermalSig}|${nextScreensSig}|${nextOpenRackAssetsSig}`
+                : '';
             if (nextSig === lastTelemetrySig) return;
+            const overlayChanged = nextOverlaySig !== lastOverlaySig;
+            const lightStripChanged = nextLightStripSig !== lastLightStripSig;
+            const thermalChanged = nextThermalSig !== lastThermalSig;
+            const screensChanged = nextScreensSig !== lastScreensSig;
+            const openRackAssetsChanged = nextOpenRackAssetsSig !== lastOpenRackAssetsSig;
             lastTelemetrySig = nextSig;
+            lastOverlaySig = nextOverlaySig;
+            lastLightStripSig = nextLightStripSig;
+            lastThermalSig = nextThermalSig;
+            lastScreensSig = nextScreensSig;
+            lastOpenRackAssetsSig = nextOpenRackAssetsSig;
             currentTelemetry = safeSnap;
             if (THREE && scene && modelRoot) {
-                applyTelemetryOverlays();
-                syncLightStripVisuals();
-                syncThermalVisuals();
-                if (openRackUid) {
+                if (overlayChanged) {
+                    applyTelemetryOverlays();
+                } else if (screensChanged) {
+                    applyLiveScreenTextures();
+                }
+                if (lightStripChanged) {
+                    syncLightStripVisuals();
+                }
+                if (thermalChanged) {
+                    syncThermalVisuals();
+                }
+                if (openRackUid && openRackAssetsChanged) {
                     rebuildOpenRackGeometry(openRackUid);
                 }
-                applyInsideCutawayAndSelection();
+                if (overlayChanged || openRackAssetsChanged) {
+                    applyInsideCutawayAndSelection();
+                }
                 scene.updateMatrixWorld(true);
-                publishSelectedAnchor();
+                if (overlayChanged || openRackAssetsChanged) {
+                    publishSelectedAnchor();
+                }
                 needsRender = true;
                 requestLoop();
             }
@@ -4874,8 +4984,16 @@ export const createMicroModuleScene = (container, callbacks = {}) => {
                 }
             });
             dynamicTextureCache.clear();
+            slotTextureKeys.clear();
             screenMeshesBySlot.clear();
             if (renderer) {
+                if (typeof renderer.forceContextLoss === 'function') {
+                    try {
+                        renderer.forceContextLoss();
+                    } catch (ctxErr) {
+                        // Ignore context loss errors during teardown
+                    }
+                }
                 if (typeof renderer.dispose === 'function') {
                     renderer.dispose();
                 }

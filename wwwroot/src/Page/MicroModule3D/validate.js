@@ -128,6 +128,20 @@ export const formatValidationIssueMessage = (issue) => {
                 targetH: p.targetHeightMm,
             });
         }
+        case 'invalid-root':
+            return t('microModule3D.err_corruptedRoot');
+        case 'invalid-appearance':
+        case 'invalid-row-mode':
+        case 'invalid-device-type':
+        case 'invalid-ends':
+        case 'invalid-end':
+        case 'invalid-screen-slot':
+        case 'invalid-screen-kind':
+        case 'invalid-class':
+        case 'invalid-row':
+        case 'invalid-device':
+        case 'invalid-uid':
+            return formatTemplate('microModule3D.err_corruptedField', { field: issue.path || issue.code });
         default:
             return issue.code;
     }
@@ -368,18 +382,20 @@ export const validateMicroModule3DConfig = (rawConfig) => {
                     return;
                 }
 
-                const surface = layout.endSurfaces[endKey][slotKey];
-                const reqW = 2 * Math.abs(dx) + w;
-                const reqH = 2 * Math.abs(dy) + h;
-                if (reqW > surface.widthMm || reqH > surface.heightMm) {
-                    addIssue('screen-out-of-bounds', 'error', slotPath, {
-                        endKey,
-                        slotKey,
-                        reqW,
-                        reqH,
-                        availW: surface.widthMm,
-                        availH: surface.heightMm,
-                    });
+                if (rawConfig.rowMode !== 'single') {
+                    const surface = layout.endSurfaces[endKey][slotKey];
+                    const reqW = 2 * Math.abs(dx) + w;
+                    const reqH = 2 * Math.abs(dy) + h;
+                    if (reqW > surface.widthMm || reqH > surface.heightMm) {
+                        addIssue('screen-out-of-bounds', 'error', slotPath, {
+                            endKey,
+                            slotKey,
+                            reqW,
+                            reqH,
+                            availW: surface.widthMm,
+                            availH: surface.heightMm,
+                        });
+                    }
                 }
             });
         });

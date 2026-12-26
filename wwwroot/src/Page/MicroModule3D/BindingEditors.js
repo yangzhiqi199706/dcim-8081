@@ -1134,6 +1134,27 @@ export function ThermalOverlayEditor({ value, onChange }) {
     const [reloadTick, setReloadTick] = useState(0);
     const [pointsByDevId, setPointsByDevId] = useState({});
     const requestedDevRef = useRef(new Set());
+    const [minTempDraft, setMinTempDraft] = useState(String(cfg.minTempC));
+    const [maxTempDraft, setMaxTempDraft] = useState(String(cfg.maxTempC));
+
+    useEffect(() => {
+        setMinTempDraft(String(cfg.minTempC));
+    }, [cfg.minTempC]);
+
+    useEffect(() => {
+        setMaxTempDraft(String(cfg.maxTempC));
+    }, [cfg.maxTempC]);
+
+    const commitTempDraft = (field, rawValue, fallbackValue) => {
+        const trimmed = String(rawValue === undefined || rawValue === null ? '' : rawValue).trim();
+        const num = Number(trimmed);
+        if (trimmed === '' || !Number.isFinite(num)) {
+            if (field === 'minTempC') setMinTempDraft(String(fallbackValue));
+            else setMaxTempDraft(String(fallbackValue));
+            return;
+        }
+        emitNext({ [field]: num });
+    };
 
     useEffect(() => {
         if (!cfg.enabled && sensors.length === 0) return undefined;
@@ -1164,10 +1185,29 @@ export function ThermalOverlayEditor({ value, onChange }) {
             requestedDevRef.current.add(devId);
             fetchTelemetryDevicePoints('', devId)
                 .then((pts) => {
+                    const list = Array.isArray(pts) ? pts : [];
                     setPointsByDevId((prev) => ({
                         ...prev,
-                        [devId]: Array.isArray(pts) ? pts : [],
+                        [devId]: list,
                     }));
+                    // Backfill default temperature point for sensors still missing pointKey after async load.
+                    if (list.length > 0 && Array.isArray(cfg.sensors) && cfg.sensors.some((s) => s && String(s.deviceId) === devId && !s.pointKey)) {
+                        const score = (pt) => {
+                            const k = String((pt && pt.pointKey) || '');
+                            if (THERMAL_TEMP_POINT_RE.test(k) && !THERMAL_LIMIT_EXCLUDE_RE.test(k)) return 0;
+                            if (THERMAL_TEMP_POINT_RE.test(k)) return 1;
+                            return 2;
+                        };
+                        const best = list.slice().sort((a, b) => score(a) - score(b))[0];
+                        if (best && best.pointKey) {
+                            const nextSensors = cfg.sensors.map((s) => (
+                                s && String(s.deviceId) === devId && !s.pointKey
+                                    ? { ...s, pointKey: best.pointKey, pointLabel: best.label || best.pointKey }
+                                    : s
+                            ));
+                            emitNext({ sensors: nextSensors });
+                        }
+                    }
                 })
                 .catch(() => {
                     setPointsByDevId((prev) => ({ ...prev, [devId]: [] }));
@@ -1310,12 +1350,16 @@ export function ThermalOverlayEditor({ value, onChange }) {
                             <input
                                 type="number"
                                 className="mm3d-input"
-                                value={cfg.minTempC}
+                                value={minTempDraft}
                                 min={0}
                                 max={45}
-                                onChange={(e) => {
-                                    const num = Number(e.target.value);
-                                    if (Number.isFinite(num)) emitNext({ minTempC: num });
+                                onChange={(e) => setMinTempDraft(e.target.value)}
+                                onBlur={() => commitTempDraft('minTempC', minTempDraft, cfg.minTempC)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        commitTempDraft('minTempC', minTempDraft, cfg.minTempC);
+                                    }
                                 }}
                             />
                         </label>
@@ -1324,12 +1368,16 @@ export function ThermalOverlayEditor({ value, onChange }) {
                             <input
                                 type="number"
                                 className="mm3d-input"
-                                value={cfg.maxTempC}
+                                value={maxTempDraft}
                                 min={10}
                                 max={60}
-                                onChange={(e) => {
-                                    const num = Number(e.target.value);
-                                    if (Number.isFinite(num)) emitNext({ maxTempC: num });
+                                onChange={(e) => setMaxTempDraft(e.target.value)}
+                                onBlur={() => commitTempDraft('maxTempC', maxTempDraft, cfg.maxTempC)}
+                                onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        commitTempDraft('maxTempC', maxTempDraft, cfg.maxTempC);
+                                    }
                                 }}
                             />
                         </label>

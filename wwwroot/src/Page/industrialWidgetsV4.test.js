@@ -126,8 +126,13 @@ test('V4 widgets support batch binding, device replacement, and live preview res
     expect(bound.unmatchedCount).toBe(0);
 
     const reader = (b) => ({ 'Cell1 V': 13.24, 'Cell1 Alm': 1, Mode: 3, Load: 55.4, OutV: 220.2 }[b.name]);
-    const resCell = resolveIndustrialWidgetPreview(bound.shapes[0], reader);
-    expect(resCell.moduleJson.attrs.cellArray.items[0]).toMatchObject({ primaryDisplayValue: '13.24 V', activeAlarm: true });
+    const resCellNoAlarm = resolveIndustrialWidgetPreview(bound.shapes[0], reader, reader, { data: [] });
+    expect(resCellNoAlarm.moduleJson.attrs.cellArray.items[0]).toMatchObject({ primaryDisplayValue: '13.24 V', activeAlarm: false });
+
+    const resCellLiveAlarm = resolveIndustrialWidgetPreview(bound.shapes[0], reader, reader, {
+        data: [{ DevId: '77', AlarmName: 'Cell1 Alm', TypeName: '', TextMessage: '[Srv]Zone,UPS-77,Cell1 Alm,Major,12-25' }],
+    });
+    expect(resCellLiveAlarm.moduleJson.attrs.cellArray.items[0]).toMatchObject({ primaryDisplayValue: '13.24 V', activeAlarm: true });
 
     const resDev = resolveIndustrialWidgetPreview(bound.shapes[1], reader);
     expect(resDev.moduleJson.attrs.deviceCard.statusText).toBe('Mains');

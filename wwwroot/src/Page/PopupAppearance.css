@@ -16,7 +16,21 @@
     .data-details-value-history, .data-details-table, .data-details-display-settings legend,
     .data-details-column-options label, .data-details-history-open, .data-details-tabs button) { color: var(--popup-text); }
 .ant-modal.popup-custom-background :is(.alarm-details-summary > div, .alarm-details-selected, .data-details-overview > div,
-    .data-details-history-stats > div, .data-details-display-settings) { background: var(--popup-surface); border-color: var(--popup-border); }
+    .data-details-history-stats > div, .data-details-display-settings, .data-details-entity-card,
+    .data-details-3p-card, .data-details-metric-card, .data-details-signal-item, .data-details-layout-switch,
+    .data-details-section-bar, .data-details-section-pill, .data-details-highload-toggle) { background: var(--popup-surface); border-color: var(--popup-border); }
+.ant-modal.popup-custom-background :is(.data-details-entity-name, .data-details-hero-num, .data-details-sub-val,
+    .data-details-3p-head strong, .data-details-3p-label, .data-details-signal-name, .data-details-section-title,
+    .data-details-layout-btn, .data-details-section-pill) { color: var(--popup-text); }
+.ant-modal.popup-custom-background :is(.data-details-hero-unit, .data-details-hero-label, .data-details-sub-label,
+    .data-details-sub-val small, .data-details-metric-name, .data-details-metric-unit, .data-details-3p-badge,
+    .data-details-3p-val-wrap small) { color: var(--popup-muted); }
+.ant-modal.popup-custom-background :is(.data-details-layout-btn[aria-pressed="true"], .data-details-section-pill.is-active) {
+    background: var(--popup-header); color: var(--popup-accent); border-color: var(--popup-accent);
+}
+.ant-modal.popup-custom-background :is(.data-details-3p-head, .data-details-3p-table th) { background: var(--popup-header); color: var(--popup-text); }
+.ant-modal.popup-custom-background :is(.data-details-metric-num, .data-details-3p-val-wrap, .data-details-3p-val-wrap .data-details-value,
+    .data-details-3p-badge-val) { color: var(--popup-accent); }
 .ant-modal.popup-custom-background :is(.alarm-details-table th, .data-details-table th) { background: var(--popup-header); color: var(--popup-text); }
 .ant-modal.popup-custom-background :is(.alarm-details-scroll, .alarm-details-content, .data-details-tabs,
     .data-details-table-scroll, .data-details-history-samples, .alarm-details-table td, .alarm-details-table th,

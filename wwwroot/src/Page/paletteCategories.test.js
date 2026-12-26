@@ -9,6 +9,7 @@ import {
     DOOR_COMPONENTS_NAV_ID,
     INDUSTRIAL_COMPONENTS_NAV_ID,
     MONITORING_COMPONENTS_NAV_ID,
+    findMatchingPaletteTarget,
     getCategoryPaletteItems,
     isHiddenLegacyPaletteComponent,
 } from './paletteCategories';
@@ -75,6 +76,12 @@ describe('paletteCategories 6-category scheme', () => {
             'headerBar',
             'panelCard',
             'kpiCard',
+            'trendKpiCard',
+            'navBar',
+            'alarmSummaryBar',
+            'pueGaugeCard',
+            'envSensorStrip',
+            'leakDetectorBar',
             'dataMatrix',
             'signalGrid',
             'progressBar',
@@ -83,6 +90,10 @@ describe('paletteCategories 6-category scheme', () => {
             'flowLine',
             'topoNode',
             'tabPanel',
+            'dualArcGauge',
+            'comboBarLine',
+            'envRadarCard',
+            'spatialZoneMap',
         ]);
 
         const monitoring = getCategoryPaletteItems(MONITORING_COMPONENTS_NAV_ID, localizedBasic, localizedTemplates);
@@ -155,5 +166,68 @@ describe('paletteCategories 6-category scheme', () => {
         const overview = asset.find((item) => getSignature(item) === 'assetCapacityChart:overview');
         expect(cabinet.paletteSource).toBe('basic');
         expect(overview.paletteSource).toBe('chart');
+    });
+
+    test('findMatchingPaletteTarget resolves selected canvas shapes to exact category and component row', () => {
+        const chart = getCategoryPaletteItems(CHART_COMPONENTS_NAV_ID, localizedBasic, localizedTemplates);
+        const barItem = chart.find((i) => getSignature(i) === 'Echart:bar');
+        const horizBarItem = chart.find((i) => getSignature(i) === 'Echart:bar-horizontal');
+        const sortBarItem = chart.find((i) => getSignature(i) === 'Echart:bar-sort');
+
+        expect(findMatchingPaletteTarget(
+            { id: 'chart_ac_compare', moduleJson: { children: [{ className: 'Echart', attrs: { cat: 'bar' } }] } },
+            localizedBasic,
+            localizedTemplates
+        )).toMatchObject({ navId: CHART_COMPONENTS_NAV_ID, favoriteId: barItem.favoriteId });
+
+        expect(findMatchingPaletteTarget(
+            { id: 'c2', moduleJson: { children: [{ className: 'Echart', attrs: { cat: 'bar', barDirection: 'horizontal' } }] } },
+            localizedBasic,
+            localizedTemplates
+        )).toMatchObject({ navId: CHART_COMPONENTS_NAV_ID, favoriteId: horizBarItem.favoriteId });
+
+        expect(findMatchingPaletteTarget(
+            { id: 'c3', moduleJson: { children: [{ className: 'Echart', attrs: { cat: 'bar', sortEnable: '2' } }] } },
+            localizedBasic,
+            localizedTemplates
+        )).toMatchObject({ navId: CHART_COMPONENTS_NAV_ID, favoriteId: sortBarItem.favoriteId });
+
+        const industrial = getCategoryPaletteItems(INDUSTRIAL_COMPONENTS_NAV_ID, localizedBasic, localizedTemplates);
+        const zoneMapItem = industrial.find((i) => getSignature(i) === 'spatialZoneMap');
+        expect(findMatchingPaletteTarget(
+            { id: 's1', moduleJson: { children: [{ className: 'spatialZoneMap', attrs: {} }] } },
+            localizedBasic,
+            localizedTemplates
+        )).toMatchObject({ navId: INDUSTRIAL_COMPONENTS_NAV_ID, favoriteId: zoneMapItem.favoriteId });
+
+        const asset = getCategoryPaletteItems(ASSET_COMPONENTS_NAV_ID, localizedBasic, localizedTemplates);
+        const mm3dItem = asset.find((i) => getSignature(i) === 'microModule3D');
+        const rankItem = asset.find((i) => getSignature(i) === 'assetCapacityChart:cabinetRank');
+        expect(findMatchingPaletteTarget(
+            { id: 'm1', moduleJson: { children: [{ className: 'microModule3D', attrs: {} }] } },
+            localizedBasic,
+            localizedTemplates
+        )).toMatchObject({ navId: ASSET_COMPONENTS_NAV_ID, favoriteId: mm3dItem.favoriteId });
+        expect(findMatchingPaletteTarget(
+            { id: 'a1', moduleJson: { children: [{ className: 'assetCapacityChart', attrs: { kind: 'cabinetRank' } }] } },
+            localizedBasic,
+            localizedTemplates
+        )).toMatchObject({ navId: ASSET_COMPONENTS_NAV_ID, favoriteId: rankItem.favoriteId });
+
+        const door = getCategoryPaletteItems(DOOR_COMPONENTS_NAV_ID, localizedBasic, localizedTemplates);
+        const doorAttItem = door.find((i) => getSignature(i) === 'doorAttendance');
+        expect(findMatchingPaletteTarget(
+            { id: 'd1', moduleJson: { children: [{ className: 'doorAttendance', attrs: {} }] } },
+            localizedBasic,
+            localizedTemplates
+        )).toMatchObject({ navId: DOOR_COMPONENTS_NAV_ID, favoriteId: doorAttItem.favoriteId });
+
+        const monitoring = getCategoryPaletteItems(MONITORING_COMPONENTS_NAV_ID, localizedBasic, localizedTemplates);
+        const alarmPieItem = monitoring.find((i) => getSignature(i) === 'Echart:alarmpie');
+        expect(findMatchingPaletteTarget(
+            { id: 'ap1', moduleJson: { children: [{ className: 'Echart', attrs: { cat: 'alarmpie' } }] } },
+            localizedBasic,
+            localizedTemplates
+        )).toMatchObject({ navId: MONITORING_COMPONENTS_NAV_ID, favoriteId: alarmPieItem.favoriteId });
     });
 });

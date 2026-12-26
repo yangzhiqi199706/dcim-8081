@@ -63,3 +63,14 @@ test('repeated template names support independent manual command selection', () 
     const result = match({[rows[0].token]: 1, [rows[1].token]: 0});
     expect(result.shapes[0].moduleJson.attrs.dataKey.map(p => p.cmdtype)).toEqual(['B', 'A']);
 });
+
+test('prefers unique typed command point when an untyped DeviceLastData duplicate exists', () => {
+    const src = shape('ac1');
+    src.moduleJson.attrs.bindTemplatePoint = 'temp';
+    const points = [{ name: 'temp', cmdtype: '3' }, { name: 'temp', cmdtype: '' }];
+    const result = applyBatchDeviceBinding([src], { id: 1, DeviceName: 'AC-1', LinkMode: '3' }, points);
+    expect(result.matchedCount).toBe(1);
+    expect(result.unmatchedCount).toBe(0);
+    expect(result.details[0].status).toBe('exact');
+    expect(result.shapes[0].moduleJson.attrs.dataKey[0].cmdtype).toBe('3');
+});

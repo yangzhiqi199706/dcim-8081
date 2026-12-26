@@ -48,3 +48,62 @@ export const filterAlarmListRows = (rows, value, catalog = {}) => {
         return !selectedAreas.size || selectedAreas.has(area);
     });
 };
+
+export const getAlarmRowMetricName = (textMessage, typeName = '') => {
+    if (typeof textMessage !== 'string') return '';
+    const parts = textMessage.split(',');
+    if (parts.length < 3) return '';
+    const rawMetric = id(parts[2]);
+    const cleanType = id(typeName);
+    return cleanType ? rawMetric.replace(cleanType, '').trim() : rawMetric;
+};
+
+export const matchBindingLiveAlarm = (binding, row) => {
+    if (!binding || typeof binding !== 'object' || !row || typeof row !== 'object') return false;
+    const eventId = id(binding.eventskey);
+    const devId = eventId
+        ? id(binding.eventsdevkey || binding.deveventskey)
+        : id(binding.deveventskey !== undefined
+            ? binding.deveventskey
+            : (binding.key !== undefined ? binding.key : binding.devkey));
+    const reportedDevId = alarmDeviceId(row);
+    if (!devId || !reportedDevId || devId !== reportedDevId) return false;
+
+    const src = id(binding.src);
+    if (src.includes('@')) {
+        const parts = src.split('@');
+        const serverIp = id(parts[0]);
+        const slaveId = id(parts[parts.length - 1]);
+        const rowSlave = id(row.SlaveID);
+        const rowServer = id(row.ServerIP);
+        if (slaveId && rowSlave && slaveId !== rowSlave) return false;
+        if (serverIp && rowServer && serverIp !== rowServer) return false;
+    }
+
+    // Whole-device event binding without a specific event id or point name matches any active alarm on that device.
+    if (!eventId && id(binding.deveventskey) && !id(binding.name)) return true;
+
+    if (eventId) {
+        const notifyId = id(row.NotifyModeID);
+        if (notifyId && notifyId !== '0') return notifyId === eventId;
+    }
+
+    const pointName = id(binding.name);
+    if (!pointName) return false;
+    const typeName = id(row.TypeName);
+    const alarmName = id(row.AlarmName);
+    const alarmNameStripped = typeName ? alarmName.replace(typeName, '').trim() : alarmName;
+    const msgMetric = getAlarmRowMetricName(row.TextMessage, typeName);
+    return pointName === msgMetric || pointName === alarmName || alarmNameStripped === pointName;
+};
+
+export const hasBindingLiveAlarm = (bindings, alarmData) => {
+    const rows = Array.isArray(alarmData)
+        ? alarmData
+        : (alarmData && Array.isArray(alarmData.data) ? alarmData.data : []);
+    if (rows.length === 0) return false;
+    const bindingList = (Array.isArray(bindings) ? bindings : [bindings])
+        .filter(item => item && typeof item === 'object');
+    if (bindingList.length === 0) return false;
+    return bindingList.some(binding => rows.some(row => matchBindingLiveAlarm(binding, row)));
+};

@@ -1,10 +1,10 @@
-import React, { memo, useState, useEffect, useReducer, useRef, useCallback } from 'react';
+import React, { memo, useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import Close from '@mui/icons-material/Close';
 import Lock from '@mui/icons-material/Lock';
 import PermMedia from '@mui/icons-material/PermMedia';
 import httpsend from '../Assets/httpsend';
 import { Select, Button } from 'antd';
-import { t } from '../i18n';
+import { resolveI18nToken, t } from '../i18n';
 import WetRowsEditor from './WetRowsEditor';
 import GeometryInput from './GeometryInput';
 import { hasCommandPassword, prepareCommandPassword } from './commandPassword';
@@ -37,9 +37,24 @@ import {
     TabPanelEditor,
     TopoNodeEditor,
 } from './IndustrialWidgetsV4Editors';
+import {
+    AlarmSummaryBarEditor,
+    EnvSensorStripEditor,
+    LeakDetectorBarEditor,
+    NavBarEditor,
+    PueGaugeCardEditor,
+    TrendKpiCardEditor,
+} from './IndustrialWidgetsV5Editors';
+import {
+    ComboBarLineEditor,
+    DualArcGaugeEditor,
+    EnvRadarCardEditor,
+    SpatialZoneMapEditor,
+} from './IndustrialWidgetsV6Editors';
 import SetpointRegulatorEditor from './SetpointRegulatorEditor';
 import CabinetAssetsEditor from './CabinetAssetsEditor';
 import MicroModule3DInspectorSummary from './MicroModule3D/InspectorSummary';
+import { fetchMicroModuleVideoChannels } from './MicroModule3D/telemetry';
 import DoorAttendanceEditor from './DoorAttendanceEditor';
 import { DoorRemoteControlEditor, DoorStatsChartEditor, DoorStatusCardEditor } from './DoorAccessEditors';
 import { BubbleBindings, BubbleStyle } from './BubbleEditor';
@@ -405,6 +420,7 @@ const getBatchSelectOptions = (attributeType) => {
 
 const BatchCommonAttributeControl = memo((props) => {
     const attribute = props.attribute;
+    const attrLabel = resolveI18nToken(attribute.attrName);
     const state = getBatchCommonAttributeState(props.selectedShapes, attribute);
     const inputValue = state.mixed ? '' : state.value;
     const controlKey = `${getAttributeIdentity(attribute)}|${state.mixed}|${String(inputValue)}`;
@@ -419,7 +435,7 @@ const BatchCommonAttributeControl = memo((props) => {
 
     if (attribute.attrType === 'textarea') {
         return <div className="attrBox">
-            <label>{attribute.attrName}</label>
+            <label>{attrLabel}</label>
             <textarea
                 key={controlKey}
                 defaultValue={inputValue}
@@ -430,7 +446,7 @@ const BatchCommonAttributeControl = memo((props) => {
     }
     if (attribute.attrType === 'text' || attribute.attrType === 'number') {
         return <div className="attrBox">
-            <label>{attribute.attrName}</label>
+            <label>{attrLabel}</label>
             <input
                 key={controlKey}
                 type={attribute.attrType === 'number' ? 'number' : 'text'}
@@ -443,7 +459,7 @@ const BatchCommonAttributeControl = memo((props) => {
     }
     if (attribute.attrType === 'color') {
         return <div className="attrBox">
-            <label>{attribute.attrName}</label>
+            <label>{attrLabel}</label>
             <input
                 type="color"
                 value={state.value || '#000000'}
@@ -453,7 +469,7 @@ const BatchCommonAttributeControl = memo((props) => {
     }
     const options = getBatchSelectOptions(attribute.attrType);
     return <div className="attrBox">
-        <label>{attribute.attrName}</label>
+        <label>{attrLabel}</label>
         <select
             key={controlKey}
             defaultValue={inputValue}
@@ -568,20 +584,26 @@ const ElementAttr = memo((props) => {
     let newparam = null;
     let initialDataSourceHost = '';
     const isAlarmListComponent = shapeAttr.children.some(child => child.className === 'alarmList');
-    if (isAlarmListComponent && shapeAttr.attrs.alarmListFilter) {
+    const isAlarmSummaryBarComponent = shapeAttr.children.some(child => child.className === 'alarmSummaryBar');
+    const hasAlarmScopeComponent = isAlarmListComponent || isAlarmSummaryBarComponent;
+    if (hasAlarmScopeComponent && shapeAttr.attrs.alarmListFilter) {
         try { initialDataSourceHost = normalizeDataSourceHost(shapeAttr.attrs.alarmListFilter.sourceHost || ''); }
         catch (error) { initialDataSourceHost = ''; }
     }
-    if (shapeAttr.attrs.dataKey && shapeAttr.attrs.dataKey.length > 0 && shapeAttr.attrs.dataKey[0].hasOwnProperty('key')) {
-        newparamDevId = shapeAttr.attrs.dataKey[0].key + '&' + shapeAttr.attrs.dataKey[0].type + '/' + shapeAttr.attrs.dataKey[0].src
+    const safeDataKeys = Array.isArray(shapeAttr.attrs.dataKey)
+        ? shapeAttr.attrs.dataKey.filter((item) => item && typeof item === 'object')
+        : [];
+    const firstDataKey = safeDataKeys.length > 0 ? safeDataKeys[0] : null;
+    if (firstDataKey && Object.prototype.hasOwnProperty.call(firstDataKey, 'key')) {
+        newparamDevId = firstDataKey.key + '&' + firstDataKey.type + '/' + firstDataKey.src
         // Comment translated to English.
-        if (shapeAttr.attrs.dataKey[0].hasOwnProperty('name')) {
-            newparam = shapeAttr.attrs.dataKey[0].name + '~' + shapeAttr.attrs.dataKey[0].type + '%' + shapeAttr.attrs.dataKey[0].cmdtype + '|' + shapeAttr.attrs.dataKey[0].src
+        if (Object.prototype.hasOwnProperty.call(firstDataKey, 'name')) {
+            newparam = firstDataKey.name + '~' + firstDataKey.type + '%' + firstDataKey.cmdtype + '|' + firstDataKey.src
         }
     }
-    if (!isAlarmListComponent && shapeAttr.attrs.dataKey && shapeAttr.attrs.dataKey.length > 0) {
+    if (!hasAlarmScopeComponent && firstDataKey) {
         try {
-            initialDataSourceHost = normalizeDataSourceHost(shapeAttr.attrs.dataKey[0].sourceHost || '');
+            initialDataSourceHost = normalizeDataSourceHost(firstDataKey.sourceHost || '');
         } catch (error) {
             initialDataSourceHost = '';
         }
@@ -590,36 +612,36 @@ const ElementAttr = memo((props) => {
     const dataSourceHost = globalDataSourceHost || initialDataSourceHost;
     // Comment translated to English.
     let newparams = [];
-    if (shapeAttr.attrs.dataKey && shapeAttr.attrs.dataKey.length > 0 && shapeAttr.attrs.dataKey[0].hasOwnProperty('devkey')) {
-        shapeAttr.attrs.dataKey.forEach(element => {
+    if (firstDataKey && Object.prototype.hasOwnProperty.call(firstDataKey, 'devkey')) {
+        safeDataKeys.forEach(element => {
             newparams.push(element.devkey + '&' + element.dev + '/' + element.name + '~' + element.type + '%' + element.cmdtype + '|' + element.src)
         });
     }
     // Comment translated to English.
     let newcusparams = [];
-    if (shapeAttr.attrs.dataKey && shapeAttr.attrs.dataKey.length > 0 && shapeAttr.attrs.dataKey[0].hasOwnProperty('paramskey')) {
-        shapeAttr.attrs.dataKey.forEach(element => {
+    if (firstDataKey && Object.prototype.hasOwnProperty.call(firstDataKey, 'paramskey')) {
+        safeDataKeys.forEach(element => {
             newcusparams.push(element.paramskey + '&' + element.name)
         });
     }
     // Comment translated to English.
     let newpages = [];
-    if (shapeAttr.attrs.dataKey && shapeAttr.attrs.dataKey.length > 0 && shapeAttr.attrs.dataKey[0].hasOwnProperty('pagekey')) {
-        shapeAttr.attrs.dataKey.forEach(element => {
+    if (firstDataKey && Object.prototype.hasOwnProperty.call(firstDataKey, 'pagekey')) {
+        safeDataKeys.forEach(element => {
             newpages.push(element.pagekey + '-' + element.name)
         });
     }
     // Comment translated to English.
     let newevents = [];
-    if (shapeAttr.attrs.dataKey && shapeAttr.attrs.dataKey.length > 0 && shapeAttr.attrs.dataKey[0].hasOwnProperty('eventskey')) {
-        shapeAttr.attrs.dataKey.forEach(element => {
+    if (firstDataKey && Object.prototype.hasOwnProperty.call(firstDataKey, 'eventskey')) {
+        safeDataKeys.forEach(element => {
             newevents.push(element.eventsdevname + '&' + element.eventskey + '/' + element.name + '~' + element.eventsdevkey + '%' + element.src)
         });
     }
     // Comment translated to English.
     let newdevevents = [];
-    if (shapeAttr.attrs.dataKey && shapeAttr.attrs.dataKey.length > 0 && shapeAttr.attrs.dataKey[0].hasOwnProperty('deveventskey')) {
-        shapeAttr.attrs.dataKey.forEach(element => {
+    if (firstDataKey && Object.prototype.hasOwnProperty.call(firstDataKey, 'deveventskey')) {
+        safeDataKeys.forEach(element => {
             newdevevents.push(element.deveventskey + '&' + element.type + '/' + element.src)
         });
     }
@@ -680,16 +702,19 @@ const ElementAttr = memo((props) => {
     const commandPasswordSaveRef = useRef(0);
     const commandPasswordBusyRef = useRef(false);
     useEffect(() => () => { commandPasswordSaveRef.current += 1; }, []);
+    const latestDragShapeRef = useRef(dragShape);
+    latestDragShapeRef.current = dragShape;
     const [clickDesc, setclickDesc] = useState(dragShape.clickEvnt ? JSON.stringify(dragShape.clickEvnt) : null);// Comment translated to English.
     const [tipsVal, settipsVal] = useState(dragShape.tipsVal ? dragShape.tipsVal : 1);// Comment translated to English.
 
     const [paramsList, setparamsList] = useState([]);// Comment translated to English.
+    const [paramsDevFilter, setParamsDevFilter] = useState('');
     const [params, setparams] = useState(newparams);// Comment translated to English.
     const [paramList, setparamList] = useState([]);// Comment translated to English.
     const [param, setparam] = useState(newparam);// Comment translated to English.
 
     const [cusparamList, setcusparamList] = useState([]);// Comment translated to English.
-    const [cusparam, setcusparam] = useState((shapeAttr.attrs.dataKey && shapeAttr.attrs.dataKey.length > 0) ? shapeAttr.attrs.dataKey[0].parkey : null);// Comment translated to English.
+    const [cusparam, setcusparam] = useState(firstDataKey ? firstDataKey.parkey : null);// Comment translated to English.
     const [cusparams, setcusparams] = useState(newcusparams);// Comment translated to English.
     const [cusparamsList, setcusparamsList] = useState([]);// Comment translated to English.
 
@@ -705,6 +730,17 @@ const ElementAttr = memo((props) => {
     const [devevents, setdevevents] = useState(newdevevents);// Comment translated to English.
 
     const [paramData, setparamData] = useState((shapeAttr.attrs.dataKey && shapeAttr.attrs.dataKey.length > 0) ? JSON.stringify(shapeAttr.attrs.dataKey) : null);// Comment translated to English.
+    const externalDataKeySig = JSON.stringify((shapeAttr.attrs && shapeAttr.attrs.dataKey) || []);
+    const externalClickEvntSig = JSON.stringify(dragShape.clickEvnt || null);
+    useEffect(() => {
+        const nextList = (shapeAttr.attrs && Array.isArray(shapeAttr.attrs.dataKey)) ? shapeAttr.attrs.dataKey : [];
+        setparamData(nextList.length > 0 ? JSON.stringify(nextList) : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [shapeId, externalDataKeySig]);
+    useEffect(() => {
+        setclickDesc(dragShape.clickEvnt ? JSON.stringify(dragShape.clickEvnt) : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [shapeId, externalClickEvntSig]);
 
     const [showDevBox, setshowDevBox] = useState(0);// Comment translated to English.
     const [showParamBox, setshowParamBox] = useState(0);// Comment translated to English.
@@ -961,8 +997,6 @@ const ElementAttr = memo((props) => {
     useEffect(() => {
         if (showEventsBox === 1) {
             geteventData();
-        } else {
-            getevData();
         }
     }, [showEventsBox, useSlaveId]);
 
@@ -984,16 +1018,22 @@ const ElementAttr = memo((props) => {
 
     // Comment translated to English.
     const getImgData = async (type) => {
-        let res = await httpsend.getDataLocal('imgData', { action: type });
-        let imgData = [];
-        if (res && Array.isArray(res.data)) {
-            res.data.forEach(element => {
-                let imgOne = { "img": element.imgUrl, "isani": element.imgUrl.endsWith('.gif') }
-                imgData.push(imgOne);
-            });
+        try {
+            let res = await httpsend.getDataLocal('imgData', { action: type });
+            let imgData = [];
+            if (res && Array.isArray(res.data)) {
+                res.data.forEach(element => {
+                    if (!element || typeof element.imgUrl !== 'string') return;
+                    let imgOne = { "img": element.imgUrl, "isani": element.imgUrl.endsWith('.gif') }
+                    imgData.push(imgOne);
+                });
+            }
+            if (type === 'upload') setMyImages(imgData);
+            if (type === 'system') setDefImages(imgData);
+        } catch (err) {
+            if (type === 'upload') setMyImages([]);
+            if (type === 'system') setDefImages([]);
         }
-        if (type === 'upload') setMyImages(imgData);
-        if (type === 'system') setDefImages(imgData);
     }
     // Comment translated to English.
     const getParamData = async () => {
@@ -1052,7 +1092,7 @@ const ElementAttr = memo((props) => {
                 // let LastReceiveData = val.DeviceLastData.replace(/'/g, '"');
                 if (lastDataArr.length > 0) {
                     lastDataArr.forEach((item) => {
-                        dealParamArr(val, item.data, paramsArr, item.cmdType);
+                        if (item) dealParamArr(val, item.data, paramsArr, item.cmdType);
                     })
                 } else {
                     dealParamArr(val, val.DeviceLastData, paramsArr);
@@ -1062,55 +1102,79 @@ const ElementAttr = memo((props) => {
                 if (paramDevId && String(val.id) === splitToken(String(paramDevId), '&', 0)) {
                     let paramArr = [];
                     lastDataArr.forEach((item) => {
-                        let LastReceiveData = typeof item.data === 'string' ? item.data.replace(/'/g, '"') : '';
-                        if (!LastReceiveData) return true;
+                        const rawStr = item && typeof item.data === 'string' ? item.data : '';
+                        if (!rawStr) return true;
                         let jsonarr2 = {};
                         try {
-                            jsonarr2 = JSON.parse(LastReceiveData);
+                            jsonarr2 = JSON.parse(rawStr);
                         } catch (e) {
-                            jsonarr2 = {};
+                            try {
+                                jsonarr2 = JSON.parse(rawStr.replace(/'/g, '"'));
+                            } catch (e2) {
+                                jsonarr2 = {};
+                            }
                         }
-                        for (var keys in jsonarr2) {
-                            paramArr.push({
-                                'label': keys,
-                                'value': keys + '~' + val.LinkMode + '%' + item.cmdType + '|' + getDeviceSrc(val, '1'),// Comment translated to English.
-                            });
+                        if (jsonarr2 && typeof jsonarr2 === 'object' && !Array.isArray(jsonarr2)) {
+                            for (var keys in jsonarr2) {
+                                paramArr.push({
+                                    'label': keys,
+                                    'value': keys + '~' + val.LinkMode + '%' + item.cmdType + '|' + getDeviceSrc(val, '1'),// Comment translated to English.
+                                });
+                            }
                         }
-                        setparamList(paramArr);
                     })
+                    setparamList(paramArr);
 
                 }
             })
+            const dedupMap = new Map();
+            paramsArr.forEach((opt) => {
+                if (opt && opt.value && !dedupMap.has(opt.value)) {
+                    dedupMap.set(opt.value, opt);
+                }
+            });
+            setparamsList(Array.from(dedupMap.values()));
             setdevList(devList);
             setcommandList(commandArr);
         }
     }
     // Comment translated to English.
     const dealParamArr = (val, revData, paramsArr, revDataType = '') => {
-        let LastReceiveData = typeof revData === 'string' ? revData.replace(/'/g, '"') : '';
-        if (!LastReceiveData) return true;
-        var jsonarr = [];
+        const rawStr = typeof revData === 'string' ? revData : '';
+        if (!rawStr) return true;
+        var jsonarr = null;
         try {
-            jsonarr = JSON.parse(LastReceiveData);
+            jsonarr = JSON.parse(rawStr);
         } catch (e) {
-            if (e instanceof SyntaxError) {
-                console.log(t('auto.k0515') + val.id + t('auto.k0516') + LastReceiveData);
+            try {
+                jsonarr = JSON.parse(rawStr.replace(/'/g, '"'));
+            } catch (e2) {
+                if (e2 instanceof SyntaxError) {
+                    console.log(t('auto.k0515') + val.id + t('auto.k0516') + rawStr);
+                }
+                return true;
             }
-            return true;
         }
+        if (!jsonarr || typeof jsonarr !== 'object' || Array.isArray(jsonarr)) return true;
+        const devLabel = val.DeviceName !== undefined && val.DeviceName !== null ? String(val.DeviceName) : String(val.id || '');
         for (var key in jsonarr) {
             paramsArr.push({
-                'label': val.DeviceName + '/' + key,
-                'value': val.id + '&' + val.DeviceName + '/' + key + '~' + val.LinkMode + '%' + revDataType + '|' + getDeviceSrc(val, '1')// Comment translated to English.
+                'devId': String(val.id || ''),
+                'label': devLabel + '/' + key,
+                'value': val.id + '&' + devLabel + '/' + key + '~' + val.LinkMode + '%' + revDataType + '|' + getDeviceSrc(val, '1')// Comment translated to English.
             });
         }
-
-        setparamsList(paramsArr);
-
     }
     // Comment translated to English.
     const getPageListData = async () => {
-        let res = await httpsend.getData('GetDmpageListKey', { ComboBox: '1' });
+        let res = null;
+        try {
+            res = await httpsend.getData('GetDmpageListKey', { ComboBox: '1' });
+        } catch (err) {
+            setsavePagePidSel([]);
+            setpagesList([]);
+            return;
+        }
         let options = [];
         let pname = '';
         if (res && Array.isArray(res.data)) {
@@ -1153,29 +1217,8 @@ const ElementAttr = memo((props) => {
     // Comment translated to English.
     const getVideoListData = async () => {
         try {
-            const resLogin = await httpsend.getDataVideo('api/user/login?username=admin&password=551c76780e34e1c1fab9ff85dfc79947', {});
-            if (!resLogin) return;
-            const resDev = await httpsend.getDataVideo('api/device/query/devices?page=1&count=100', {});
-            if (!resDev || !resDev.data || !Array.isArray(resDev.data.list) || resDev.data.list.length === 0) {
-                setvideoList([]);
-                return;
-            }
-            const channelLists = await Promise.all(resDev.data.list.map(async (n) => {
-                try {
-                    const channelurl = 'api/device/query/tree/' + n.deviceId + '?page=1&count=100&parentId=' + n.deviceId + '&onlyCatalog=false';
-                    const resChannel = await httpsend.getDataVideo(channelurl, {});
-                    if (resChannel && resChannel.data && Array.isArray(resChannel.data.list)) {
-                        return resChannel.data.list.map((y) => ({
-                            label: n.name + '[' + y.name + ']',
-                            value: n.deviceId + '_' + y.id,
-                        }));
-                    }
-                } catch (err) {
-                    return [];
-                }
-                return [];
-            }));
-            setvideoList(channelLists.flat());
+            const channels = await fetchMicroModuleVideoChannels();
+            setvideoList(Array.isArray(channels) ? channels : []);
         } catch (err) {
             setvideoList([]);
         }
@@ -1186,7 +1229,7 @@ const ElementAttr = memo((props) => {
             getevData();
             if (showParamBox === 1 || showParamsBox === 1) getParamData();
             if (showClickBox === 1 || showPagesBox === 1) getPageListData();
-            if (showClickBox === 1) getVideoListData();
+            if (showClickBox === 1 && clickType === 'videoChannel') getVideoListData();
         } else {
             setdevList([]);// Comment translated to English.
             setparamsList([]);
@@ -1197,44 +1240,72 @@ const ElementAttr = memo((props) => {
             setsavePagePidSel([]);
             setcusparamsList([]);
         }
-    }, [showDevBox, showParamBox, showParamsBox, showClickBox, showPagesBox, showEventsBox, useSlaveId, dataSourceHost]);
+    }, [showDevBox, showParamBox, showParamsBox, showClickBox, showPagesBox, showEventsBox, useSlaveId, dataSourceHost, clickType]);
 
-    // Comment translated to English.
-    const initFormData = shapeAttr.attrs.where;
-    const reducer = (state, action) => {
-        switch (action.type) {
-            case 'patch': // Comment translated to English.
-                let did = action.formData.id;
-                let name = action.formData.name;
-                state.forEach(item => {
-                    if (item.id === did) {
-                        item[name] = action.formData.val
-                    }
-                })
-                shapeAttr.attrs.where = state;
-                props.onChange({
-                    ...dragShape
-                })
-                return state
-            default:
-                throw new Error()
+    // Keep where-rule state pure for React 18 (avoid mutating state or calling onChange inside useReducer).
+    const externalWhereSig = JSON.stringify((shapeAttr.attrs && shapeAttr.attrs.where) || []);
+    const [formData, setFormData] = useState(() => (
+        Array.isArray(shapeAttr.attrs && shapeAttr.attrs.where)
+            ? JSON.parse(JSON.stringify(shapeAttr.attrs.where))
+            : []
+    ));
+    useEffect(() => {
+        const externalWhere = Array.isArray(shapeAttr.attrs && shapeAttr.attrs.where)
+            ? JSON.parse(JSON.stringify(shapeAttr.attrs.where))
+            : [];
+        setFormData(externalWhere);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [shapeId, externalWhereSig]);
+
+    const onChangeRef = useRef(props.onChange);
+    onChangeRef.current = props.onChange;
+
+    const dispatch = useCallback((action) => {
+        if (!action || action.type !== 'patch' || !action.formData) {
+            throw new Error('Unsupported where-rule dispatch action');
         }
-    }
-    const [formData, dispatch] = useReducer(reducer, initFormData)
+        const did = action.formData.id;
+        const name = action.formData.name;
+        const nextVal = action.formData.val;
+        const baseShape = latestDragShapeRef.current;
+        if (!baseShape || !baseShape.moduleJson) return;
+        const currentWhere = Array.isArray(baseShape.moduleJson.attrs && baseShape.moduleJson.attrs.where)
+            ? baseShape.moduleJson.attrs.where
+            : [];
+        const nextWhere = currentWhere.map((item) => (
+            item && item.id === did ? { ...item, [name]: nextVal } : item
+        ));
+        setFormData(nextWhere);
+        onChangeRef.current({
+            ...baseShape,
+            moduleJson: {
+                ...baseShape.moduleJson,
+                attrs: {
+                    ...(baseShape.moduleJson.attrs || {}),
+                    where: nextWhere,
+                },
+            },
+        });
+    }, []);
 
-    // Comment translated to English.
-    const handleValChange = debounce((e) => {
+    // Stable debounced updater reading the latest dragShape ref to prevent stale overwrites and unmount leaks.
+    const applyValChange = useMemo(() => debounce((payload) => {
+        if (!payload) return;
+        const { attrwhere, attrcode, attrtype, rawValue } = payload;
+        const baseShape = latestDragShapeRef.current;
+        if (!baseShape || !baseShape.moduleJson || !Array.isArray(baseShape.moduleJson.children)) return;
+        const nextModuleJson = JSON.parse(JSON.stringify(baseShape.moduleJson));
+        const findAttr = nextModuleJson.children.filter((v) => v && v.attrs && v.attrs.name === attrwhere);
         // Comment translated to English.
-        // Comment translated to English.
-        const findAttr = shapeAttr.children.filter((v) => v.attrs.name === e.target.dataset.attrwhere);
-        // Comment translated to English.
-        if (e.target.dataset.attrcode === 'rowNum' || e.target.dataset.attrcode === 'colNum' || e.target.dataset.attrcode === 'cellWidth' || e.target.dataset.attrcode === 'cellHeight') {
+        if (attrcode === 'rowNum' || attrcode === 'colNum' || attrcode === 'cellWidth' || attrcode === 'cellHeight') {
             if (!Array.isArray(findAttr) || findAttr.length === 0 || !findAttr[0] || !findAttr[0].attrs) return;
+            const numVal = Number(rawValue);
+            if (!Number.isFinite(numVal) || numVal < 0) return;
             // Comment translated to English.
-            if (e.target.dataset.attrcode === 'rowNum') findAttr[0].attrs['rowNum'] = e.target.value;
-            if (e.target.dataset.attrcode === 'colNum') findAttr[0].attrs['colNum'] = e.target.value;
-            if (e.target.dataset.attrcode === 'cellWidth') findAttr[0].attrs['cellWidth'] = e.target.value;
-            if (e.target.dataset.attrcode === 'cellHeight') findAttr[0].attrs['cellHeight'] = e.target.value;
+            if (attrcode === 'rowNum') findAttr[0].attrs['rowNum'] = rawValue;
+            if (attrcode === 'colNum') findAttr[0].attrs['colNum'] = rawValue;
+            if (attrcode === 'cellWidth') findAttr[0].attrs['cellWidth'] = rawValue;
+            if (attrcode === 'cellHeight') findAttr[0].attrs['cellHeight'] = rawValue;
             // Comment translated to English.
             let wtoatl = findAttr[0].attrs['colNum'] * findAttr[0].attrs['cellWidth'];
             let htoatl = findAttr[0].attrs['rowNum'] * findAttr[0].attrs['cellHeight'];
@@ -1263,37 +1334,64 @@ const ElementAttr = memo((props) => {
                 findAttr[1]['attrs']['points'] = hpath.toString().split(',');
             }
             // Comment translated to English.
-            if (shapeAttr.children[0] && shapeAttr.children[0].attrs) {
-                shapeAttr.children[0]['attrs']['width'] = wtoatl;
-                shapeAttr.children[0]['attrs']['height'] = htoatl;
+            if (nextModuleJson.children[0] && nextModuleJson.children[0].attrs) {
+                nextModuleJson.children[0]['attrs']['width'] = wtoatl;
+                nextModuleJson.children[0]['attrs']['height'] = htoatl;
             }
-            if (shapeAttr.children[3] && shapeAttr.children[3].attrs) {
-                shapeAttr.children[3]['attrs']['width'] = wtoatl;
-                shapeAttr.children[3]['attrs']['height'] = htoatl;
+            if (nextModuleJson.children[3] && nextModuleJson.children[3].attrs) {
+                nextModuleJson.children[3]['attrs']['width'] = wtoatl;
+                nextModuleJson.children[3]['attrs']['height'] = htoatl;
             }
         } else {
+            let changed = false;
             findAttr.forEach(element => {
-                // if (e.target.value) {
-                const isNumberLike = e.target.dataset.attrtype === 'number' || e.target.dataset.attrtype === 'sortTopN';
-                element['attrs'][e.target.dataset.attrcode] = isNumberLike ? parseFloat(e.target.value) : e.target.value;
-                if (e.target.dataset.attrwhere === 'buttonRect') {// Comment translated to English.
-                    if (e.target.dataset.attrcode === 'width' || e.target.dataset.attrcode === 'height') {
-                        if (shapeAttr.children[1] && shapeAttr.children[1].attrs) {
-                            shapeAttr.children[1]['attrs'][e.target.dataset.attrcode] = element['attrs'][e.target.dataset.attrcode];
+                const isNumberLike = attrtype === 'number' || attrtype === 'sortTopN';
+                if (isNumberLike) {
+                    const parsed = parseFloat(rawValue);
+                    if (!Number.isFinite(parsed)) {
+                        if (attrtype === 'sortTopN') {
+                            element['attrs'][attrcode] = 0;
+                            changed = true;
+                        }
+                        return;
+                    }
+                    if ((attrcode === 'width' || attrcode === 'height') && parsed <= 0) {
+                        return;
+                    }
+                    element['attrs'][attrcode] = parsed;
+                    changed = true;
+                } else {
+                    element['attrs'][attrcode] = rawValue;
+                    changed = true;
+                }
+                if (attrwhere === 'buttonRect') {// Comment translated to English.
+                    if (attrcode === 'width' || attrcode === 'height') {
+                        if (nextModuleJson.children[1] && nextModuleJson.children[1].attrs) {
+                            nextModuleJson.children[1]['attrs'][attrcode] = element['attrs'][attrcode];
                         }
                     }
                 }
-                // Comment translated to English.
-                //     shapeAttr.children[0]['attrs']['width'] = shapeAttr.children[0]['attrs']['width'] + shapeAttr.children[0]['attrs']['strokeWidth'] - 1;
-                //     shapeAttr.children[0]['attrs']['height'] = shapeAttr.children[0]['attrs']['height'] + shapeAttr.children[0]['attrs']['strokeWidth'] - 1;
-                // }
-                // }
             });
+            if (!changed) return;
         }
-        props.onChange({
-            ...dragShape
-        })
-    }, 100)
+        onChangeRef.current({
+            ...baseShape,
+            moduleJson: nextModuleJson,
+        });
+    }, 100), []);
+
+    useEffect(() => () => {
+        applyValChange.cancel();
+    }, [applyValChange, shapeId]);
+    const handleValChange = (e) => {
+        if (!e || !e.target || !e.target.dataset) return;
+        applyValChange({
+            attrwhere: e.target.dataset.attrwhere,
+            attrcode: e.target.dataset.attrcode,
+            attrtype: e.target.dataset.attrtype,
+            rawValue: e.target.value,
+        });
+    };
 
     // Comment translated to English.
     // Comment translated to English.
@@ -1392,7 +1490,7 @@ const ElementAttr = memo((props) => {
     const ondataVideoOptionChange = (value) => { setvideoChannel(value) };
     const ondataVideoOptionSearch = (value) => { };
     // Comment translated to English.
-    const filterOption = (input, option) => (option && option.label).toLowerCase().includes(input.toLowerCase());
+    const filterOption = (input, option) => String((option && option.label) || '').toLowerCase().includes(String(input || '').toLowerCase());
     // Comment translated to English.
     const onClickOptionChange = (value) => {
         commandPasswordSaveRef.current += 1;
@@ -1519,6 +1617,36 @@ const ElementAttr = memo((props) => {
     if (firstChildNode && firstChildNode.className === 'tabPanel') {
         attrList.push(<TabPanelEditor key={`tab-panel:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
+    if (firstChildNode && firstChildNode.className === 'navBar') {
+        attrList.push(<NavBarEditor key={`nav-bar:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'alarmSummaryBar') {
+        attrList.push(<AlarmSummaryBarEditor key={`alarm-summary-bar:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'pueGaugeCard') {
+        attrList.push(<PueGaugeCardEditor key={`pue-gauge-card:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'envSensorStrip') {
+        attrList.push(<EnvSensorStripEditor key={`env-sensor-strip:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'leakDetectorBar') {
+        attrList.push(<LeakDetectorBarEditor key={`leak-detector-bar:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'trendKpiCard') {
+        attrList.push(<TrendKpiCardEditor key={`trend-kpi-card:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'dualArcGauge') {
+        attrList.push(<DualArcGaugeEditor key={`dual-arc-gauge:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'comboBarLine') {
+        attrList.push(<ComboBarLineEditor key={`combo-bar-line:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'envRadarCard') {
+        attrList.push(<EnvRadarCardEditor key={`env-radar-card:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && firstChildNode.className === 'spatialZoneMap') {
+        attrList.push(<SpatialZoneMapEditor key={`spatial-zone-map:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
     if (firstChildNode && firstChildNode.className === 'thermalMap') {
         const map = shapeAttr.attrs.temperatureMap;
         attrList.push(<div className="attrTitle" key="thermal-title">{t(map && map.freeform ? 'thermal.free' : 'thermal.title')}</div>);
@@ -1621,6 +1749,8 @@ const ElementAttr = memo((props) => {
             onChange={alarmListPlayback => props.onChange({ ...dragShape,
                 moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, alarmListPlayback } },
             })} />);
+    }
+    if (hasAlarmScopeComponent) {
         attrList.push(<div className="attrTitle" key="alarm-list-scope-title">{t('alarmListFilter.title')}</div>);
         attrList.push(<AlarmListScopeEditor key={`${shapeId}:${dataSourceHost}`} value={shapeAttr.attrs.alarmListFilter}
             sourceHost={dataSourceHost} onChange={alarmListFilter => props.onChange({ ...dragShape,
@@ -1630,13 +1760,21 @@ const ElementAttr = memo((props) => {
     if (shapeAttr.attrs.moduleAttr) {
         shapeAttr.attrs.moduleAttr.forEach((ats, y) => {
             let tleunikey = shapeId + '-' + y;// Comment translated to English.
-            attrList.push(<div className="attrTitle" key={tleunikey}>{ats.attrGroupName}</div>)
+            attrList.push(<div className="attrTitle" key={tleunikey}>{resolveI18nToken(ats.attrGroupName)}</div>)
             if (isBubble(dragShape) && ats.attrGroupContent.some(item => item.attrCode === 'width')) {
                 attrList.push(<BubbleStyle key={shapeId + '-style'} shapes={[dragShape]}
                     apply={patch => props.onChange(updateBubble(dragShape, patch))} />);
             }
-            ats.attrGroupContent.forEach((a, z) => {
-                const val = shapeAttr.children.find((v) => v.attrs.name === a.attrWhere);
+            ats.attrGroupContent.forEach((rawAttr, z) => {
+                const a = rawAttr && typeof rawAttr.attrName === 'string' && rawAttr.attrName.startsWith('__i18n__.')
+                    ? { ...rawAttr, attrName: resolveI18nToken(rawAttr.attrName) }
+                    : rawAttr;
+                const val = Array.isArray(shapeAttr.children)
+                    ? shapeAttr.children.find((v) => v && v.attrs && v.attrs.name === a.attrWhere)
+                    : null;
+                if (a.attrType !== 'infoCardSwitch' && (!val || !val.attrs)) {
+                    return;
+                }
                 let unikey = shapeId + '-' + y + '-' + z;
                 if (a.attrType === 'infoCardSwitch') {
                     const enabled = shapeAttr.attrs.infoCardEnabled === true || shapeAttr.attrs.infoCardEnabled === '2';
@@ -2503,16 +2641,17 @@ const ElementAttr = memo((props) => {
                             })
                         })
                     }
+                    const baseShape = latestDragShapeRef.current || dragShape;
                     if (clickType === 'None') {
                         props.onChange({
-                            ...dragShape,
+                            ...baseShape,
                             commandPassword: null,
                             clickEvnt: ''
                         }, true);
                         setclickDesc('');
                     } else {
                         props.onChange({
-                            ...dragShape,
+                            ...baseShape,
                             commandPassword: clickType === 'order' ? commandPassword : null,
                             clickEvnt: desc
                         }, true)
@@ -2533,36 +2672,44 @@ const ElementAttr = memo((props) => {
     attrList.push(<div className="attrBox" key={shapeId + '001'}>
         <label>{t('auto.k0485')}</label>
         <GeometryInput type="number" value={x} onChange={(e) => {
+            const nextNum = parseFloat(e.target.value);
+            if (!Number.isFinite(nextNum)) return;
             props.onChange({
                 ...dragShape,
-                x: parseFloat(e.target.value)
+                x: nextNum
             })
         }} />
     </div>)
     attrList.push(<div className="attrBox" key={shapeId + '002'}>
         <label>{t('auto.k0486')}</label>
         <GeometryInput type="number" value={y} onChange={(e) => {
+            const nextNum = parseFloat(e.target.value);
+            if (!Number.isFinite(nextNum)) return;
             props.onChange({
                 ...dragShape,
-                y: parseFloat(e.target.value)
+                y: nextNum
             })
         }} />
     </div>)
     attrList.push(<div className="attrBox" key={shapeId + '003'}>
         <label>{t('auto.k0487')}</label>
         <GeometryInput value={scaleX} onChange={(e) => {
+            const nextNum = parseFloat(e.target.value);
+            if (!Number.isFinite(nextNum) || nextNum === 0) return;
             props.onChange({
                 ...dragShape,
-                scaleX: parseFloat(e.target.value)
+                scaleX: nextNum
             })
         }} />
     </div>)
     attrList.push(<div className="attrBox" key={shapeId + '004'}>
         <label>{t('auto.k0488')}</label>
         <GeometryInput value={scaleY} onChange={(e) => {
+            const nextNum = parseFloat(e.target.value);
+            if (!Number.isFinite(nextNum) || nextNum === 0) return;
             props.onChange({
                 ...dragShape,
-                scaleY: parseFloat(e.target.value)
+                scaleY: nextNum
             })
         }} />
     </div>)
@@ -2755,6 +2902,17 @@ const ElementAttr = memo((props) => {
         </div>
     )
     // Comment translated to English.
+    const filteredParamsOptions = showParamsBox === 1
+        ? (paramsDevFilter
+            ? paramsList.filter((opt) => opt && String(opt.devId || '') === String(paramsDevFilter))
+            : paramsList)
+        : [];
+    const paramsDevFilterOptions = showParamsBox === 1
+        ? devList.map((d) => ({
+            value: splitToken(String(d.value || ''), '&', 0),
+            label: d.label,
+        }))
+        : [];
     attrList.push(
         <div className="layui-layer" key={shapeId + '0006'} id="chooseParams" ref={(node) => { dialogRefs.current.chooseParams = node; }} style={getDialogStyle('chooseParams', showParamsBox === 1)}>
             <div className="layui-layer-title" onMouseDown={(e) => handleDialogMouseDown('chooseParams', e)}>{t('auto.k0498')}</div>
@@ -2772,35 +2930,52 @@ const ElementAttr = memo((props) => {
                     </>
                 }
             </ul>
-            {ShowParasIndex === 0 && <div className="layui-layer-content">
+            {showParamsBox === 1 && ShowParasIndex === 0 && <div className="layui-layer-content">
+                <div style={{ marginBottom: 8 }}>
+                    <label>{t('auto.k0491')}</label>
+                    <Select
+                        showSearch
+                        allowClear
+                        style={{ width: '100%' }}
+                        placeholder={t('auto.k0513')}
+                        value={paramsDevFilter || undefined}
+                        onChange={(val) => setParamsDevFilter(val ? String(val) : '')}
+                        filterOption={filterOption}
+                        options={paramsDevFilterOptions}
+                    />
+                </div>
                 <div>
                     <label>{t('auto.k0496')}</label>
                     <Select
                         mode="multiple"
+                        showSearch
                         style={{
                             width: '100%',
                         }}
                         placeholder={t('auto.k0512')}
-                        defaultValue={params}
+                        value={Array.isArray(params) ? params : []}
                         onChange={onParamsOptionChange}
                         onSearch={onParamsOptionSearch}
-                        options={paramsList}
+                        filterOption={filterOption}
+                        options={filteredParamsOptions}
                     />
                 </div>
             </div>
             }
-            {ShowParasIndex === 1 && <div className="layui-layer-content">
+            {showParamsBox === 1 && ShowParasIndex === 1 && <div className="layui-layer-content">
                 <div>
                     <label>{t('auto.k0497')}</label>
                     <Select
                         mode="multiple"
+                        showSearch
                         style={{
                             width: '100%',
                         }}
                         placeholder={t('auto.k0512')}
-                        defaultValue={cusparams}
+                        value={Array.isArray(cusparams) ? cusparams : []}
                         onChange={onCusParamsOptionChange}
                         onSearch={onCusParamsOptionSearch}
+                        filterOption={filterOption}
                         options={cusparamsList}
                     />
                 </div>

@@ -9,7 +9,14 @@ const configuredOrigins = new Set(
     .map((item) => item.trim())
     .filter(Boolean)
 );
-const requireAuthToken = process.env.LOCAL_API_REQUIRE_AUTH === '1';
+const requireAuthToken = process.env.LOCAL_API_REQUIRE_AUTH !== '0';
+
+const isValidTokenString = (value) => {
+  const token = String(value || '').trim();
+  if (!token || token.length < 6) return false;
+  const lower = token.toLowerCase();
+  return lower !== 'null' && lower !== 'undefined';
+};
 
 const isOriginAllowed = (origin, reqHost) => {
   if (!origin) return true;
@@ -54,9 +61,11 @@ app.use((req, res, next) => {
   }
   if (requireAuthToken && !isReadOnlyLocalRequest(req)) {
     const authHeader = String(req.headers.authorization || '').trim();
+    const bearerMatch = authHeader.match(/^Bearer\s+(\S+)$/i);
     const bodyToken = String((req.body && req.body.token) || '').trim();
-    const hasBearer = /^Bearer\s+\S+/i.test(authHeader);
-    if (!hasBearer && !bodyToken) {
+    const hasValidBearer = Boolean(bearerMatch && isValidTokenString(bearerMatch[1]));
+    const hasValidBodyToken = isValidTokenString(bodyToken);
+    if (!hasValidBearer && !hasValidBodyToken) {
       return res.status(401).json({ code: 300, msg: 'authentication required', data: [] });
     }
   }

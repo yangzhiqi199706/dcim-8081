@@ -104,9 +104,17 @@ const createGroup = (sourceHost) => ({
   snmpDeviceIds: [],
   historyDeviceIds: [],
   historyCommandTypes: [],
+  historyLookbackDays: 0,
   customParameterIds: [],
   historyParameterIds: [],
 });
+
+const getHistoryRangeLookbackDays = (range, defaultDays = 8) => {
+  if (range === 'month') return 31;
+  if (range === 'day') return 8;
+  if (range === 'hour') return 2;
+  return defaultDays;
+};
 
 const pushUnique = (target, value) => {
   if (value === undefined || value === null || String(value).trim() === '') return;
@@ -119,17 +127,23 @@ export const collectPreviewDataSourceGroups = (shapes) => {
   (Array.isArray(shapes) ? shapes : []).forEach((shape) => {
     const moduleJson = getShapeModuleJson(shape);
     const attrs = moduleJson && moduleJson.attrs;
+    const primaryBindings = attrs && Array.isArray(attrs.dataKey) ? attrs.dataKey : [];
+    const primarySet = new Set(primaryBindings);
     const bindings = [
-      ...(attrs && Array.isArray(attrs.dataKey) ? attrs.dataKey : []),
+      ...primaryBindings,
       ...collectIndustrialWidgetBindings(shape),
     ];
     const firstChild = moduleJson && Array.isArray(moduleJson.children) ? moduleJson.children[0] : null;
-    if (firstChild && firstChild.className === 'alarmList') {
+    if (firstChild && (firstChild.className === 'alarmList' || firstChild.className === 'alarmSummaryBar')) {
       const sourceHost = safeNormalizeDataSourceHost(attrs && attrs.alarmListFilter && attrs.alarmListFilter.sourceHost);
       if (!groups[sourceHost]) groups[sourceHost] = createGroup(sourceHost);
     }
     const isHistoryChart = firstChild && firstChild.className === 'Echart'
       && firstChild.attrs && firstChild.attrs.cat === 'line';
+    const isTrendKpi = firstChild && firstChild.className === 'trendKpiCard';
+    const historyRange = isTrendKpi
+      ? ((attrs && attrs.trendKpiCard && attrs.trendKpiCard.historyRange) || 'hour')
+      : (isHistoryChart ? (firstChild.attrs && firstChild.attrs.dataType) : '');
 
     bindings.forEach((binding) => {
       if (!binding || typeof binding !== 'object') return;
@@ -143,11 +157,28 @@ export const collectPreviewDataSourceGroups = (shapes) => {
       if (binding.paramskey !== undefined) {
         pushUnique(group.customParameterIds, binding.paramskey);
         pushUnique(group.historyParameterIds, binding.paramskey);
+        const days = getHistoryRangeLookbackDays(historyRange, 8);
+        if (days > group.historyLookbackDays) group.historyLookbackDays = days;
       }
       if (isHistoryChart && binding.devkey !== undefined) {
         if (!sourceHost && typeof binding.src === 'string' && binding.src.includes('@')) return;
         pushUnique(group.historyDeviceIds, binding.devkey);
         pushUnique(group.historyCommandTypes, binding.cmdtype);
+        const days = getHistoryRangeLookbackDays(historyRange, 8);
+        if (days > group.historyLookbackDays) group.historyLookbackDays = days;
+      }
+      if (isTrendKpi && primarySet.has(binding)) {
+        const days = getHistoryRangeLookbackDays(historyRange, 2);
+        if (binding.parkey !== undefined || binding.paramskey !== undefined) {
+          const paramId = binding.paramskey !== undefined ? binding.paramskey : binding.parkey;
+          pushUnique(group.historyParameterIds, paramId);
+          if (days > group.historyLookbackDays) group.historyLookbackDays = days;
+        } else if (deviceId !== undefined && deviceId !== null && String(deviceId).trim() !== '') {
+          if (!sourceHost && typeof binding.src === 'string' && binding.src.includes('@')) return;
+          pushUnique(group.historyDeviceIds, deviceId);
+          pushUnique(group.historyCommandTypes, binding.cmdtype);
+          if (days > group.historyLookbackDays) group.historyLookbackDays = days;
+        }
       }
     });
   });
@@ -161,7 +192,7 @@ export const groupPreviewSourcesByDataSource = (shapes) => {
     const attrs = moduleJson && moduleJson.attrs;
     const bindings = attrs && Array.isArray(attrs.dataKey) ? attrs.dataKey : [];
     const firstChild = moduleJson && Array.isArray(moduleJson.children) ? moduleJson.children[0] : null;
-    let rawHost = firstChild && firstChild.className === 'alarmList'
+    let rawHost = firstChild && (firstChild.className === 'alarmList' || firstChild.className === 'alarmSummaryBar')
       ? (attrs && attrs.alarmListFilter && attrs.alarmListFilter.sourceHost)
       : (bindings[0] && bindings[0].sourceHost);
     if (!rawHost) {

@@ -20,6 +20,7 @@ import AssetCapacityOverview from './AssetCapacityOverview';
 import AssetKpiStrip from './AssetKpiStrip';
 import IndustrialWidgetView, { EnhancedRectView, FormattedDataTextView, StatusBadgeView } from './IndustrialWidgetRenderer';
 import { INTERACTIVE_INDUSTRIAL_WIDGET_CLASSES, hasEnhancedRectStyle, isIndustrialWidgetClass } from './industrialWidgets';
+import { buildPromotedRectStyle, computeElementHtmlZIndex } from './layerOrder';
 import { hasCustomUnitStyle } from './dataEnhancements';
 import { isTextBoxShape } from './textBoxModel';
 import DataDetailsDialog from './DataDetailsDialog';
@@ -30,7 +31,7 @@ import { hasCommandPassword } from './commandPassword';
 import { getDataTextHistoryTarget } from './dataTextInfoCard';
 import { normalizeDetailConfig } from './dataDetails';
 import { readGlobalDataSource } from '../Assets/globalDataSource';
-﻿import React, { useRef, useState, Fragment, useEffect } from 'react';
+import React, { useRef, useState, Fragment, useEffect } from 'react';
 import { t } from '../i18n';
 // import { Group, Image, Rect } from "react-konva";
 import { Group, Rect } from "react-konva";
@@ -39,8 +40,6 @@ import httpsend from '../Assets/httpsend';
 import Close from '@mui/icons-material/Close';
 import { message, Button } from 'antd';
 import PreviewImage from "./PreviewImage";
-import axios from 'axios';
-import { buildMainApiUrl } from '../config/endpoints';
 import PreviewGif from "./PreviewGif.js";
 import { isFrameActive, subscribeFrameActivity } from './frameActivity';
 import { arePreviewElementPropsEqual } from './previewElementMemo';
@@ -56,23 +55,24 @@ import {
     resolveWeblinkTarget,
 } from './pageNavigation';
 
-const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOverlay = false, wheight, wwidth, wscale, wscaley, onhandleResize, onSwitchPage, onOpenPageModal, onOpenCarousel, onNavigateBack, isSwiper, useSlaveId }) => {
+const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOverlay = false, wheight, wwidth, wscale, wscaley, onhandleResize, onSwitchPage, onOpenPageModal, onOpenCarousel, onNavigateBack, currentPageTitle = '', isSwiper, useSlaveId }) => {
     const effectiveScaleY = Number(wscaley) > 0 ? wscaley : wscale;
     // console.log(shapeProps);
     const clickEvnt = shapeProps.clickEvnt || (shapeProps.moduleJson && shapeProps.moduleJson.clickEvnt) || [];
     const clickEventFirst = clickEvnt.length > 0 ? clickEvnt[0] : null;
     const isFirefox = typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent || '');
-    const htmlZIndex = 10 + Number(layerIndex || 0);
+    const htmlZIndex = computeElementHtmlZIndex(layerIndex, 0);
     const htmlLayerProps = { style: { zIndex: htmlZIndex } };
     const htmlNoPointerProps = { style: { pointerEvents: 'none', zIndex: htmlZIndex } };
     const hasInteractiveClick = clickEvnt.length > 0;
-    const htmlPromotedProps = {
+    const getChildPromotedProps = (childIndex = 0) => ({
         style: {
             pointerEvents: hasInteractiveClick ? 'auto' : 'none',
             cursor: hasInteractiveClick ? 'pointer' : undefined,
-            zIndex: htmlZIndex,
+            zIndex: computeElementHtmlZIndex(layerIndex, childIndex),
         },
-    };
+    });
+    const htmlPromotedProps = getChildPromotedProps(0);
     const groupRef = useRef();
     const [divTab, setdivTab] = useState(0);
     const [wetHovered, setWetHovered] = useState(false);
@@ -193,7 +193,7 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
         return moduleJson.children[0];
     };
 
-    const renderFirefoxTextFallback = (attrs, key, overrideText) => {
+    const renderFirefoxTextFallback = (attrs, key, overrideText, childIndex = 0) => {
         const textValue = sanitizeCanvasText(overrideText == null ? attrs.text : overrideText);
         const fontSize = toPositiveNumber(attrs.fontSize, 18);
         const lineHeight = toPositiveNumber(attrs.lineHeight, 1);
@@ -245,10 +245,80 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                 skewX: Number.isFinite(Number(attrs.skewX)) ? Number(attrs.skewX) : 0,
                 skewY: Number.isFinite(Number(attrs.skewY)) ? Number(attrs.skewY) : 0,
             }}
-            divProps={htmlPromotedProps}
+            divProps={getChildPromotedProps(childIndex)}
         >
             <div style={textStyle} onClick={hasInteractiveClick ? () => dealClick() : undefined}><span>{textValue}</span></div>
         </Html>;
+    };
+
+    const renderPromotedVectorFallback = (className, attrs, key, childIndex = 0) => {
+        const left = Number.isFinite(Number(attrs.x)) ? Number(attrs.x) : 0;
+        const top = Number.isFinite(Number(attrs.y)) ? Number(attrs.y) : 0;
+        const opacity = attrs.opacity !== undefined ? attrs.opacity : 1;
+        const strokeWidth = toNonNegativeNumber(attrs.strokeWidth, 1);
+        const divProps = getChildPromotedProps(childIndex);
+
+        if (className === 'Circle') {
+            const radius = toPositiveNumber(attrs.radius, 8);
+            const pad = strokeWidth + 1;
+            const size = radius * 2 + pad * 2;
+            return <Fragment key={key}>
+                <Html transform groupProps={{ x: left - radius - pad, y: top - radius - pad, rotation: Number(attrs.rotation) || 0 }} divProps={divProps}>
+                    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ display: 'block', overflow: 'visible', opacity }} onClick={hasInteractiveClick ? () => dealClick() : undefined}>
+                        <circle cx={radius + pad} cy={radius + pad} r={radius} fill={attrs.fill || 'none'} stroke={attrs.stroke || 'none'} strokeWidth={strokeWidth} />
+                    </svg>
+                </Html>
+                <Rect width={size} height={size} x={left - radius - pad} y={top - radius - pad} opacity={0} />
+            </Fragment>;
+        }
+
+        if (className === 'Ellipse') {
+            const rx = toPositiveNumber(attrs.radiusX, 16);
+            const ry = toPositiveNumber(attrs.radiusY, 10);
+            const pad = strokeWidth + 1;
+            const w = rx * 2 + pad * 2;
+            const h = ry * 2 + pad * 2;
+            return <Fragment key={key}>
+                <Html transform groupProps={{ x: left - rx - pad, y: top - ry - pad, rotation: Number(attrs.rotation) || 0 }} divProps={divProps}>
+                    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ display: 'block', overflow: 'visible', opacity }} onClick={hasInteractiveClick ? () => dealClick() : undefined}>
+                        <ellipse cx={rx + pad} cy={ry + pad} rx={rx} ry={ry} fill={attrs.fill || 'none'} stroke={attrs.stroke || 'none'} strokeWidth={strokeWidth} />
+                    </svg>
+                </Html>
+                <Rect width={w} height={h} x={left - rx - pad} y={top - ry - pad} opacity={0} />
+            </Fragment>;
+        }
+
+        if ((className === 'Line' || className === 'Arrow') && Array.isArray(attrs.points) && attrs.points.length >= 4) {
+            const pts = attrs.points.map((v) => Number(v) || 0);
+            let minX = Infinity;
+            let minY = Infinity;
+            let maxX = -Infinity;
+            let maxY = -Infinity;
+            const pairs = [];
+            for (let idx = 0; idx + 1 < pts.length; idx += 2) {
+                minX = Math.min(minX, pts[idx]);
+                maxX = Math.max(maxX, pts[idx]);
+                minY = Math.min(minY, pts[idx + 1]);
+                maxY = Math.max(maxY, pts[idx + 1]);
+                pairs.push([pts[idx], pts[idx + 1]]);
+            }
+            const pad = Math.max(4, strokeWidth * 2);
+            const w = Math.max(2, maxX - minX + pad * 2);
+            const h = Math.max(2, maxY - minY + pad * 2);
+            const poly = pairs.map(([px, py]) => `${px - minX + pad},${py - minY + pad}`).join(' ');
+            const dash = Array.isArray(attrs.dash) && attrs.dash.length ? attrs.dash.join(' ') : undefined;
+            return <Fragment key={key}>
+                <Html transform groupProps={{ x: left + minX - pad, y: top + minY - pad, rotation: Number(attrs.rotation) || 0 }} divProps={divProps}>
+                    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} style={{ display: 'block', overflow: 'visible', opacity }} onClick={hasInteractiveClick ? () => dealClick() : undefined}>
+                        {attrs.closed
+                            ? <polygon points={poly} fill={attrs.fill || 'none'} stroke={attrs.stroke || 'none'} strokeWidth={strokeWidth} strokeDasharray={dash} />
+                            : <polyline points={poly} fill="none" stroke={attrs.stroke || '#47DCFF'} strokeWidth={strokeWidth} strokeDasharray={dash} strokeLinecap={attrs.lineCap || 'round'} strokeLinejoin={attrs.lineJoin || 'round'} />}
+                    </svg>
+                </Html>
+                <Rect width={w} height={h} x={left + minX - pad} y={top + minY - pad} opacity={0} />
+            </Fragment>;
+        }
+        return null;
     };
 
     useEffect(() => {
@@ -319,7 +389,7 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
         if (/^(?:javascript|vbscript|data):/i.test(text)) return '';
         return text;
     };
-    const modalHtmlDivProps = { style: { zIndex: 2000 } };
+    const modalHtmlDivProps = { style: { zIndex: 50000 } };
 
     useEffect(() => {
         if (!clickEventFirst || !clickEventFirst.full || typeof document === 'undefined') return undefined;
@@ -537,8 +607,7 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                 // clickEvnt.forEach(async (element, n) => {
                 let element = clickEvnt[i];
                 let onlycode = await httpsend.getData('GetDeviceDetailKey', {
-                    id: element.devkey,
-                    token: 'b57b88e5af6331d7b9d7151119ccbfda'
+                    id: element.devkey
                 });
                 if (commandFlowRef.current !== flow) return;
                 let paramCommand = {
@@ -551,7 +620,6 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                     paramCommand.RecvData = t('auto.k0204')
                     paramCommand.SendState = '1'
                     let serverip = await httpsend.getData('GetServerListKey', {
-                        token: 'b57b88e5af6331d7b9d7151119ccbfda',
                         ComboBox: 'all'
                     });
                     if (commandFlowRef.current !== flow) return;
@@ -561,13 +629,17 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                             throw new Error('ServerIP not found for ServerCode');
                         }
                         let sendip = serverip.data[serveripindex]['ServerIP'];
-                        const url = buildMainApiUrl('CreateDeviceCommandSendKey', sendip);
                         const data = {
                             'DevID': onlycode.data.SlaveID,
                             'Command': element.command
                         };
-                        await axios.post(url, data);
-                        await httpsend.getData('CreateDeviceCommandSendKey', paramCommand);
+                        await httpsend.getDataFrom(sendip, 'CreateDeviceCommandSendKey', data, { timeout: 15000 });
+                        // Remote command already executed; audit-log failure must not trigger duplicate resend.
+                        try {
+                            await httpsend.getData('CreateDeviceCommandSendKey', paramCommand);
+                        } catch (recordErr) {
+                            console.warn('Slave command sent, but local audit record failed:', recordErr);
+                        }
                     } else {
                         throw new Error('Server list unavailable');
                     }
@@ -678,6 +750,24 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                     }
                     if (Ele === 'Image') {
                         if (clickEvnt && clickEvnt.length > 0 && clickEvnt[0].full) {// Comment translated to English.
+                            if (aboveHtmlOverlay) {
+                                return <Fragment key={i}>
+                                    <Html divProps={getChildPromotedProps(i)}>
+                                        <img
+                                            style={{
+                                                display: 'block',
+                                                width: img.attrs.width,
+                                                height: img.attrs.height,
+                                                opacity: img.attrs.opacity !== undefined ? img.attrs.opacity : 1,
+                                            }}
+                                            src={imgurl}
+                                            alt=""
+                                            onClick={() => dealClick()}
+                                        />
+                                    </Html>
+                                    <Rect width={img.attrs.width} height={img.attrs.height} opacity={0} />
+                                </Fragment>;
+                            }
                             return <PreviewImage key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={imgurl} /> // Comment translated to English.
                         } else if (img.attrs.name === 'pageIn') {
                             const rawPageInUrl = sanitizeNavigationUrl(img.attrs.URL);
@@ -702,18 +792,29 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                                 return <PreviewImage key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={img.attrs.image} />
                             }
                         } else if (img.attrs.name === 'ipImage') {
-                            if (img.attrs.haveAlarm === '1') {
-                                if (isGifPath(img.attrs.alarmImage)) {
-                                    return <PreviewGif key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={img.attrs.alarmImage} />
-                                } else {
-                                    return <PreviewImage key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={img.attrs.alarmImage} />
-                                }
+                            const ipSrc = img.attrs.haveAlarm === '1' ? img.attrs.alarmImage : img.attrs.image;
+                            if (aboveHtmlOverlay) {
+                                return <Fragment key={i}>
+                                    <Html divProps={getChildPromotedProps(i)}>
+                                        <img
+                                            style={{
+                                                display: 'block',
+                                                width: img.attrs.width,
+                                                height: img.attrs.height,
+                                                opacity: img.attrs.opacity !== undefined ? img.attrs.opacity : 1,
+                                            }}
+                                            src={ipSrc}
+                                            alt=""
+                                            onClick={hasInteractiveClick ? () => dealClick() : undefined}
+                                        />
+                                    </Html>
+                                    <Rect width={img.attrs.width} height={img.attrs.height} opacity={0} />
+                                </Fragment>;
+                            }
+                            if (isGifPath(ipSrc)) {
+                                return <PreviewGif key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={ipSrc} />
                             } else {
-                                if (isGifPath(img.attrs.image)) {
-                                    return <PreviewGif key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={img.attrs.image} />
-                                } else {
-                                    return <PreviewImage key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={img.attrs.image} />
-                                }
+                                return <PreviewImage key={i} width={img.attrs.width} height={img.attrs.height} imgSRC={ipSrc} />
                             }
                         } else {
                             if (type || aboveHtmlOverlay) {
@@ -1060,8 +1161,17 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                     } else if (isIndustrialWidgetClass(Ele)) {
                         const isInteractive = INTERACTIVE_INDUSTRIAL_WIDGET_CLASSES.has(Ele);
                         return <Fragment key={i}>
-                            <Html divProps={{ style: { pointerEvents: isInteractive ? "auto" : "none", zIndex: htmlZIndex } }}>
-                                <IndustrialWidgetView className={Ele} shapeProps={shapeProps} childAttrs={img.attrs} interactive={isInteractive} />
+                            <Html divProps={{ style: { pointerEvents: isInteractive ? "auto" : "none", zIndex: computeElementHtmlZIndex(layerIndex, i) } }}>
+                                <IndustrialWidgetView
+                                    className={Ele}
+                                    shapeProps={shapeProps}
+                                    childAttrs={img.attrs}
+                                    interactive={isInteractive}
+                                    onSwitchPage={onSwitchPage}
+                                    onNavigateBack={onNavigateBack}
+                                    onOpenPageModal={onOpenPageModal}
+                                    currentPageTitle={currentPageTitle}
+                                />
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
@@ -1133,31 +1243,34 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                             />;
                         }
                         if ((isFirefox || aboveHtmlOverlay) && (Ele === 'Text' || Ele === 'TextPath')) {
-                            return renderFirefoxTextFallback(safeAttrs, i, textForRender);
+                            return renderFirefoxTextFallback(safeAttrs, i, textForRender, i);
                         }
                         if (aboveHtmlOverlay && Ele === 'Rect') {
                             const rectW = toPositiveNumber(safeAttrs.width, 100);
                             const rectH = toPositiveNumber(safeAttrs.height, 60);
-                            const sw = toNonNegativeNumber(safeAttrs.strokeWidth, 0);
+                            const left = Number.isFinite(Number(safeAttrs.x)) ? Number(safeAttrs.x) : 0;
+                            const top = Number.isFinite(Number(safeAttrs.y)) ? Number(safeAttrs.y) : 0;
                             return <Fragment key={i}>
-                                <Html divProps={htmlPromotedProps}>
+                                <Html
+                                    transform
+                                    groupProps={{
+                                        x: left,
+                                        y: top,
+                                        rotation: Number.isFinite(Number(safeAttrs.rotation)) ? Number(safeAttrs.rotation) : 0,
+                                    }}
+                                    divProps={getChildPromotedProps(i)}
+                                >
                                     <div
                                         onClick={hasInteractiveClick ? () => dealClick() : undefined}
-                                        style={{
-                                            width: rectW,
-                                            height: rectH,
-                                            boxSizing: 'border-box',
-                                            backgroundColor: safeAttrs.fill || 'transparent',
-                                            border: sw > 0 && safeAttrs.stroke ? `${sw}px solid ${safeAttrs.stroke}` : 'none',
-                                            borderRadius: Array.isArray(safeAttrs.cornerRadius)
-                                                ? safeAttrs.cornerRadius.map((r) => `${r}px`).join(' ')
-                                                : (safeAttrs.cornerRadius ? `${safeAttrs.cornerRadius}px` : 0),
-                                            opacity: safeAttrs.opacity !== undefined ? safeAttrs.opacity : 1,
-                                        }}
+                                        style={buildPromotedRectStyle(safeAttrs, rectW, rectH)}
                                     />
                                 </Html>
-                                <Rect width={rectW} height={rectH} opacity={0} />
+                                <Rect x={left} y={top} width={rectW} height={rectH} opacity={0} />
                             </Fragment>;
+                        }
+                        if (aboveHtmlOverlay && (Ele === 'Circle' || Ele === 'Ellipse' || Ele === 'Line' || Ele === 'Arrow')) {
+                            const promotedVector = renderPromotedVectorFallback(Ele, safeAttrs, i, i);
+                            if (promotedVector) return promotedVector;
                         }
                         if (img.attrs.name === 'curTime') {// Comment translated to English.
                             return <Ele

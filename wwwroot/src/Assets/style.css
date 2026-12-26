@@ -169,6 +169,8 @@ input::-webkit-outer-spin-button,input::-webkit-inner-spin-button{-webkit-appear
   }
   .canvasBody {
     position: relative;
+    z-index: 1;
+    isolation: isolate;
     /* width: 98%;
     margin-top: 1%; */
     float: left;
@@ -176,6 +178,9 @@ input::-webkit-outer-spin-button,input::-webkit-inner-spin-button{-webkit-appear
     overflow: hidden;
   }
   .canvasStage{
+    position: relative;
+    z-index: 1;
+    isolation: isolate;
     width: calc(100vw - 596px);
     height:calc(100vh - 83px);
     margin: auto;
@@ -253,7 +258,7 @@ input::-webkit-outer-spin-button,input::-webkit-inner-spin-button{-webkit-appear
   border-radius: 2px;
   box-shadow: 1px 1px 16px rgba(0,0,0,.3);
   position: fixed;
-  z-index: 99;
+  z-index: 1000;
   width:500px;
   display:none
 }

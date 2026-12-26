@@ -12,10 +12,13 @@ import { applyBarThresholdColors } from './dataEnhancements';
 const isFirefox = typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent || '');
 
 const initChart = (element) => {
-    if (!element) return null;
+    if (!element || (element.isConnected === false)) return null;
     const existChart = echarts.getInstanceByDom(element);
     if (existChart) {
         try {
+            if (typeof existChart.isDisposed === 'function' && existChart.isDisposed()) {
+                return echarts.init(element, null, { renderer: isFirefox ? 'svg' : 'canvas' });
+            }
             const painterType = existChart.getZr() && existChart.getZr().painter && existChart.getZr().painter.getType
                 ? existChart.getZr().painter.getType()
                 : '';
@@ -26,9 +29,14 @@ const initChart = (element) => {
         } catch (e) {
             // fall through to recreate
         }
-        existChart.dispose();
+        try { existChart.dispose(); } catch (e) {}
     }
-    return echarts.init(element, null, { renderer: isFirefox ? 'svg' : 'canvas' });
+    try {
+        return echarts.init(element, null, { renderer: isFirefox ? 'svg' : 'canvas' });
+    } catch (e) {
+        console.error('echarts init failed', e);
+        return null;
+    }
 };
 
 const normalizeOptionForStableRender = (option) => {
@@ -564,6 +572,23 @@ export const buildWaterBallOption = (chartInfo = {}) => {
 
 const chartResizeObserverMap = new WeakMap();
 
+export const disposeChartElement = (element) => {
+    if (!element) return;
+    const entry = chartResizeObserverMap.get(element);
+    if (entry && typeof entry.disconnect === 'function') {
+        try { entry.disconnect(); } catch (err) { /* ignore */ }
+    }
+    chartResizeObserverMap.delete(element);
+    try {
+        const instance = echarts.getInstanceByDom(element);
+        if (instance && !instance.isDisposed()) {
+            instance.dispose();
+        }
+    } catch (err) {
+        // ignore dispose errors on detached nodes
+    }
+};
+
 const bindChartAutoResize = (chart, element) => {
     if (!chart || !element || chartResizeObserverMap.has(element)) return;
     const resizeChart = () => {
@@ -1096,9 +1121,11 @@ const getBarDataValue = (dataItem) => {
         : dataItem;
     if (Array.isArray(rawValue)) {
         const numericValue = rawValue.find(value => value !== null && value !== undefined && value !== '' && !Number.isNaN(Number(value)));
-        return Number(numericValue || 0);
+        const n = Number(numericValue);
+        return Number.isFinite(n) ? n : 0;
     }
-    return Number(rawValue || 0);
+    const num = Number(rawValue);
+    return Number.isFinite(num) ? num : 0;
 };
 
 const getBarShapeContext = (series, option, index, preset) => {
@@ -1128,11 +1155,23 @@ const getBarSeriesData = (data, categoryData, isHorizontal) => data.map((item, d
 }).filter(item => item !== null);
 
 const getBarShapeFromApi = (api, params, isHorizontal, maxBarWidth) => {
-    const value = Number(api.value(isHorizontal ? 0 : 1) || 0);
+    if (!api || !params || !params.coordSys) return null;
+    const rawVal = Number(api.value(isHorizontal ? 0 : 1));
+    const value = Number.isFinite(rawVal) ? rawVal : 0;
     const categoryValue = api.value(isHorizontal ? 1 : 0);
+    if (categoryValue === undefined || categoryValue === null) return null;
     const startPoint = isHorizontal ? api.coord([0, categoryValue]) : api.coord([categoryValue, 0]);
     const endPoint = isHorizontal ? api.coord([value, categoryValue]) : api.coord([categoryValue, value]);
-    const bandSize = isHorizontal ? api.size([0, 1])[1] : api.size([1, 0])[0];
+    const sizeVec = isHorizontal ? api.size([0, 1]) : api.size([1, 0]);
+    if (
+        !Array.isArray(startPoint) || !Array.isArray(endPoint) || !Array.isArray(sizeVec)
+        || !Number.isFinite(startPoint[0]) || !Number.isFinite(startPoint[1])
+        || !Number.isFinite(endPoint[0]) || !Number.isFinite(endPoint[1])
+    ) {
+        return null;
+    }
+    const bandSize = Number(isHorizontal ? sizeVec[1] : sizeVec[0]);
+    if (!Number.isFinite(bandSize) || bandSize === 0) return null;
     const bodySize = Math.max(4, Math.min(Math.abs(bandSize) * 0.58, maxBarWidth));
     const shape = isHorizontal ? {
         x: Math.min(startPoint[0], endPoint[0]),
@@ -2226,7 +2265,10 @@ export const applyChartVisualStyle = (option, chartInfo = {}) => {
     const animationMode = getAnimationMode(chartInfo);
     const hasVisualStyle = !!(styleKey && styleKey !== 'original' && chartStylePresets[styleKey]);
     const barStyleKey = chartInfo.chartBarStyle || 'original';
-    const hasBarShapeStyle = chartInfo.cat === 'bar' && barStyleKey !== 'original';
+    const barSeriesCount = Array.isArray(option && option.series)
+        ? option.series.filter((s) => s && s.type === 'bar').length
+        : 0;
+    const hasBarShapeStyle = chartInfo.cat === 'bar' && barStyleKey !== 'original' && barSeriesCount <= 1;
     if (!hasVisualStyle && animationMode === 'off' && !hasBarShapeStyle) return option;
 
     const styled = cloneOption(option);
@@ -2398,14 +2440,27 @@ export const selectChartAlarmData = (moduleJson, alarmData) => {
     return selectDataSourceResponse(alarmData, dataKey[0] && dataKey[0].sourceHost);
 };
 
+let pendingDefaultChartTimer = null;
+
 function echart(images, selectedId,alarmData, options = {}) {
     const changedChartIds = options.changedChartIds;
     const delay = typeof options.delay === 'number' ? options.delay : 1000;
-    setTimeout(() => {
-        if (!document.querySelectorAll(".chart")) return;
-        let chartlist = document.querySelectorAll(".chart");
+    const root = options.container && typeof options.container.querySelectorAll === 'function'
+        ? options.container
+        : document;
+    if (!Array.isArray(changedChartIds) && pendingDefaultChartTimer !== null) {
+        clearTimeout(pendingDefaultChartTimer);
+        pendingDefaultChartTimer = null;
+    }
+    const timerId = setTimeout(() => {
+        if (timerId === pendingDefaultChartTimer) pendingDefaultChartTimer = null;
+        if (!root || typeof root.querySelectorAll !== 'function') return;
+        let chartlist = root.querySelectorAll(".chart");
+        if (!chartlist || chartlist.length === 0) return;
         for (var i = 0; i < chartlist.length; i++) {
+            try {
             var element = chartlist[i];
+            if (!element || element.isConnected === false) continue;
             let findimg = getImgIndex(images, element);
             if (findimg > -1 && images[findimg] && images[findimg].id) {
                 if (!shouldRenderChart(images[findimg].id, changedChartIds)) continue;
@@ -2577,40 +2632,19 @@ function echart(images, selectedId,alarmData, options = {}) {
                             boundaryGap: true,// Comment translated to English.
                             data: chartInfo.xdata
                         },
-                        yAxis: {
-                            axisLine: {// Comment translated to English.
-                                show: chartInfo.yshow === '2' ? true : false,
-                                lineStyle: {
-                                    color: chartInfo.yaxisLine
-                                }
-                            },
-                            axisTick: {// Comment translated to English.
-                                lineStyle: {
-                                    color: chartInfo.markColor
-                                }
-                            },
-                            axisLabel: {// Comment translated to English.
-                                textStyle: {
-                                    color: chartInfo.yColor,
-                                }
-                            },
-                            splitLine: {
-                                show: chartInfo.splitSwitch === '2' ? true : false,
-                                lineStyle: {
-                                    color: chartInfo.splitColor
-                                }
-                            },
-                            type: 'value'
-                        },
+                        yAxis: buildValueAxis(chartInfo, 'y'),
                         series: data
                     };
 
                     safeSetOption(lineChart, applyChartVisualStyle(lineoption, chartInfo));
                 } else if (chartInfo.cat === 'bar') {// Comment translated to English.
                     var barChart = initChart(element);
+                    if (!barChart) continue;
                     bindChartAutoResize(barChart, element);
                     let top = 20;
-                    let sourceData = Array.isArray(chartInfo.data) ? chartInfo.data : [];
+                    let sourceData = Array.isArray(chartInfo.data)
+                        ? chartInfo.data.filter((series) => series && typeof series === 'object')
+                        : [];
                     let data = sourceData.map((series) => ({
                         ...series,
                         data: Array.isArray(series.data) ? [...series.data] : []
@@ -2723,7 +2757,13 @@ function echart(images, selectedId,alarmData, options = {}) {
                         series: data
                     };
 
-                    safeSetOption(barChart, applyChartVisualStyle(baroption, chartInfo));
+                    let styledBarOption = baroption;
+                    try {
+                        styledBarOption = applyChartVisualStyle(baroption, chartInfo);
+                    } catch (styleErr) {
+                        console.error('bar applyChartVisualStyle failed', styleErr);
+                    }
+                    safeSetOption(barChart, styledBarOption);
                 } else if (chartInfo.cat === 'pie') {// Comment translated to English.
                     var pieChart = initChart(element);
                     bindChartAutoResize(pieChart, element);
@@ -2750,7 +2790,7 @@ function echart(images, selectedId,alarmData, options = {}) {
                     bindChartAutoResize(waterBallChart, element);
                     safeSetOption(waterBallChart, buildWaterBallOption(chartInfo));
                 } else if (chartInfo.cat === 'alarmpie') {// Comment translated to English.
-                    getAlarmData(element, chartInfo, selectChartAlarmData(moduleJson, alarmData));
+                    Promise.resolve(getAlarmData(element, chartInfo, selectChartAlarmData(moduleJson, alarmData))).catch(() => {});
                 } else if (chartInfo.cat === 'huan') {// Comment translated to English.
                     var huanChart = initChart(element);
                     bindChartAutoResize(huanChart, element);
@@ -2908,8 +2948,18 @@ function echart(images, selectedId,alarmData, options = {}) {
                     safeSetOption(pueChart, pueoption);
                 }
             }
+            } catch (chartErr) {
+                console.error('render chart failed', chartErr);
+            }
         }
     }, delay)
+    if (!Array.isArray(changedChartIds)) {
+        pendingDefaultChartTimer = timerId;
+    }
+    return () => {
+        clearTimeout(timerId);
+        if (timerId === pendingDefaultChartTimer) pendingDefaultChartTimer = null;
+    };
 }
 // Comment translated to English.
 function getImgIndex(images, element) {

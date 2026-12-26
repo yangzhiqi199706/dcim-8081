@@ -10,13 +10,15 @@ export const DETAIL_COLUMNS = [
     { key: 'status', label: 'status' }, { key: 'updatedAt', label: 'dataUpdatedAt' },
 ];
 export const DETAIL_VIEW_SIZES = {
-    compact: { width: 640, historyWidth: 760, tableHeight: 240, chartHeight: 240 },
-    standard: { width: 760, historyWidth: 920, tableHeight: 380, chartHeight: 340 },
-    large: { width: 1100, historyWidth: 1200, tableHeight: 560, chartHeight: 440 },
+    compact: { width: 760, historyWidth: 760, tableHeight: 320, chartHeight: 240 },
+    standard: { width: 1120, historyWidth: 960, tableHeight: 480, chartHeight: 340 },
+    large: { width: 1420, historyWidth: 1200, tableHeight: 600, chartHeight: 440 },
 };
 export const DETAIL_FONT_SIZES = [12, 14, 16, 18, 20, 24];
+export const DETAIL_LAYOUTS = ['cards', 'table'];
 export const DEFAULT_DETAIL_VIEW = Object.freeze({
     columns: Object.freeze(DETAIL_COLUMNS.map(column => column.key)), decimals: 'auto', fontSize: 14, size: 'standard',
+    layout: 'cards',
     favoritesFirst: false, alarmFirst: true, sortBy: 'none', direction: 'asc',
 });
 export const normalizeDetailView = input => {
@@ -29,6 +31,7 @@ export const normalizeDetailView = input => {
         decimals: Number.isInteger(decimals) && decimals >= 0 && decimals <= 6 ? decimals : 'auto',
         fontSize: DETAIL_FONT_SIZES.includes(fontSize) ? fontSize : 14,
         size: Object.prototype.hasOwnProperty.call(DETAIL_VIEW_SIZES, value.size) ? value.size : 'standard',
+        layout: DETAIL_LAYOUTS.includes(value.layout) ? value.layout : 'cards',
         favoritesFirst: value.favoritesFirst === true,
         alarmFirst: value.alarmFirst !== false,
         sortBy: ['name', 'value', 'status'].includes(value.sortBy) ? value.sortBy : 'none',

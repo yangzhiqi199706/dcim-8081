@@ -34,4 +34,17 @@ describe('designer graphite theme contract', () => {
         expect(source).toContain('.designerShell .attrBox select option');
         expect(source).toContain('.designerShell .attrBox select option:checked');
     });
+
+    test('isolates canvas stage stacking context and keeps layui-layer dialogs above canvas overlays without blocking antd select dropdowns', () => {
+        const styleSource = fs.readFileSync(path.join(__dirname, 'style.css'), 'utf8');
+        const baseSource = fs.readFileSync(path.join(__dirname, 'base.css'), 'utf8');
+        const previewSource = fs.readFileSync(path.join(__dirname, 'preview.css'), 'utf8');
+
+        expect(source).toMatch(/\.designerShell \.canvasBody,[\s\S]*?z-index:\s*1;[\s\S]*?isolation:\s*isolate;/);
+        expect(source).toMatch(/\.designerShell \.canvasStage \{[\s\S]*?z-index:\s*1;[\s\S]*?isolation:\s*isolate;/);
+        expect(source).toMatch(/\.designerShell \.layui-layer \{[\s\S]*?z-index:\s*1000;/);
+        expect(styleSource).toMatch(/\.layui-layer \{[\s\S]*?z-index:\s*1000;/);
+        expect(baseSource).toMatch(/\.layui-layer\{[^}]*z-index:1000;/);
+        expect(previewSource).toMatch(/\.canvasStage\{[^}]*isolation:isolate;/);
+    });
 });

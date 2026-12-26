@@ -7,6 +7,48 @@ import {
     matchWhereRule,
     parseNumericCandidate,
 } from './dataEnhancements';
+import { hasBindingLiveAlarm } from './alarmListScope';
+import {
+    NAV_BAR_ICONS,
+    V5_INDUSTRIAL_WIDGET_CLASSES,
+    V5_INTERACTIVE_INDUSTRIAL_WIDGET_CLASSES,
+    aggregateAlarmSummary,
+    collectV5IndustrialWidgetBindings,
+    normalizeAlarmSummaryBarConfig,
+    normalizeEnvSensorStripConfig,
+    normalizeLeakDetectorBarConfig,
+    normalizeNavBarConfig,
+    normalizePueGaugeCardConfig,
+    normalizeTrendKpiCardConfig,
+    resolveV5IndustrialWidgetPreview,
+} from './industrialWidgetsV5';
+import {
+    V6_INDUSTRIAL_WIDGET_CLASSES,
+    V6_INTERACTIVE_INDUSTRIAL_WIDGET_CLASSES,
+    collectV6IndustrialWidgetBindings,
+    normalizeComboBarLineConfig,
+    normalizeDualArcGaugeConfig,
+    normalizeEnvRadarCardConfig,
+    normalizeSpatialZoneMapConfig,
+    resolveV6IndustrialWidgetPreview,
+} from './industrialWidgetsV6';
+
+export {
+    NAV_BAR_ICONS,
+    V5_INDUSTRIAL_WIDGET_CLASSES,
+    V6_INDUSTRIAL_WIDGET_CLASSES,
+    aggregateAlarmSummary,
+    normalizeAlarmSummaryBarConfig,
+    normalizeComboBarLineConfig,
+    normalizeDualArcGaugeConfig,
+    normalizeEnvRadarCardConfig,
+    normalizeEnvSensorStripConfig,
+    normalizeLeakDetectorBarConfig,
+    normalizeNavBarConfig,
+    normalizePueGaugeCardConfig,
+    normalizeSpatialZoneMapConfig,
+    normalizeTrendKpiCardConfig,
+};
 
 export const INDUSTRIAL_WIDGET_CLASSES = [
     'flowLine',
@@ -20,6 +62,8 @@ export const INDUSTRIAL_WIDGET_CLASSES = [
     'deviceCard',
     'topoNode',
     'tabPanel',
+    ...V5_INDUSTRIAL_WIDGET_CLASSES,
+    ...V6_INDUSTRIAL_WIDGET_CLASSES,
 ];
 
 export const INTERACTIVE_INDUSTRIAL_WIDGET_CLASSES = new Set([
@@ -27,6 +71,8 @@ export const INTERACTIVE_INDUSTRIAL_WIDGET_CLASSES = new Set([
     'tabPanel',
     'signalGrid',
     'dataMatrix',
+    ...V5_INTERACTIVE_INDUSTRIAL_WIDGET_CLASSES,
+    ...V6_INTERACTIVE_INDUSTRIAL_WIDGET_CLASSES,
 ]);
 
 export const isIndustrialWidgetClass = (className) => INDUSTRIAL_WIDGET_CLASSES.includes(className);
@@ -270,9 +316,9 @@ export const normalizeDataMatrixConfig = (config) => {
                 id: 'r3',
                 label: 'Load %',
                 cells: [
-                    { id: 'r3_c1', templatePoint: '', dataKey: null, value: '42.5', unit: '%', decimals: 1, color: '', thresholds: [{ operator: 'gte', value: '80', color: '#F7B955' }, { operator: 'gte', value: '95', color: '#FF6B81' }] },
-                    { id: 'r3_c2', templatePoint: '', dataKey: null, value: '44.0', unit: '%', decimals: 1, color: '', thresholds: [{ operator: 'gte', value: '80', color: '#F7B955' }, { operator: 'gte', value: '95', color: '#FF6B81' }] },
-                    { id: 'r3_c3', templatePoint: '', dataKey: null, value: '41.2', unit: '%', decimals: 1, color: '', thresholds: [{ operator: 'gte', value: '80', color: '#F7B955' }, { operator: 'gte', value: '95', color: '#FF6B81' }] },
+                    { id: 'r3_c1', templatePoint: '', dataKey: null, value: '42.5', unit: '%', decimals: 1, color: '', thresholds: [{ operator: 'gte', value: '80', color: '#F7B955' }] },
+                    { id: 'r3_c2', templatePoint: '', dataKey: null, value: '44.0', unit: '%', decimals: 1, color: '', thresholds: [{ operator: 'gte', value: '80', color: '#F7B955' }] },
+                    { id: 'r3_c3', templatePoint: '', dataKey: null, value: '41.2', unit: '%', decimals: 1, color: '', thresholds: [{ operator: 'gte', value: '80', color: '#F7B955' }] },
                 ],
             },
         ];
@@ -424,9 +470,10 @@ export const resolveProgressBarMetrics = (config) => {
         ? 0
         : Math.max(0, Math.min(1, (numVal - cfg.min) / Math.max(0.0001, cfg.max - cfg.min)));
     let barColor = cfg.fillColor;
-    if (numVal !== null) {
-        if (numVal >= cfg.dangerThreshold) barColor = cfg.dangerColor;
-        else if (numVal >= cfg.warnThreshold) barColor = cfg.warnColor;
+    if (cfg.activeAlarm === true) {
+        barColor = cfg.dangerColor;
+    } else if (numVal !== null && numVal >= cfg.warnThreshold) {
+        barColor = cfg.warnColor;
     }
     const formatted = formatDataTextValue(numVal, {
         suffix: cfg.unit,
@@ -680,7 +727,7 @@ export const normalizeTabPanelConfig = (config) => {
 };
 
 // Resolve dynamic values for all industrial widgets inside PreviewDeal
-export const resolveIndustrialWidgetPreview = (shapeProps, readPointValue, readRawPointValue) => {
+export const resolveIndustrialWidgetPreview = (shapeProps, readPointValue, readRawPointValue, alarmData = null, readHistorySeries = null) => {
     const firstChild = shapeProps && shapeProps.moduleJson && Array.isArray(shapeProps.moduleJson.children)
         ? shapeProps.moduleJson.children[0]
         : null;
@@ -734,14 +781,22 @@ export const resolveIndustrialWidgetPreview = (shapeProps, readPointValue, readR
 
     const resolveSignalCfg = (rawSignal) => {
         const cfg = normalizeSignalGridConfig(rawSignal);
+        const isRunningMode = cfg.semanticMode === 'running';
         cfg.items = cfg.items.map((item) => {
             const next = { ...item };
             if (item.dataKey) {
                 const displayVal = readPointValue(item.dataKey);
                 const rawVal = readRaw(item.dataKey);
                 next.currentValue = displayVal;
-                next.activeAlarm = evaluateOperator(rawVal, item.operator, item.triggerValue)
-                    || (displayVal !== rawVal && evaluateOperator(displayVal, item.operator, item.triggerValue));
+                if (isRunningMode) {
+                    next.activeAlarm = evaluateOperator(rawVal, item.operator, item.triggerValue)
+                        || (displayVal !== rawVal && evaluateOperator(displayVal, item.operator, item.triggerValue));
+                } else {
+                    // Alarm status is driven strictly by linked DCIM live alarms, never by local frontend rules.
+                    next.activeAlarm = hasBindingLiveAlarm([item.dataKey], alarmData);
+                }
+            } else if (!isRunningMode) {
+                next.activeAlarm = false;
             }
             if (item.subDataKey) {
                 const subRaw = readPointValue(item.subDataKey);
@@ -766,23 +821,26 @@ export const resolveIndustrialWidgetPreview = (shapeProps, readPointValue, readR
         const cfg = normalizeCellArrayConfig(mAttrs.cellArray);
         cfg.items = cfg.items.map((item) => {
             const next = { ...item };
+            const cellBindings = [
+                item.statusDataKey,
+                item.primaryDataKey,
+                item.secondaryDataKey,
+                ...(Array.isArray(item.extraMetrics) ? item.extraMetrics.map((m) => m && m.dataKey) : []),
+            ].filter(Boolean);
+            // Cell alarm status is determined exclusively by linked DCIM live alarms.
+            next.activeAlarm = hasBindingLiveAlarm(cellBindings, alarmData);
+
             if (item.primaryDataKey) {
                 const raw = readPointValue(item.primaryDataKey);
-                const fmt = formatDataTextValue(raw, { suffix: item.primaryUnit, decimals: item.primaryDecimals, emptyText: '--', thresholds: item.primaryThresholds });
+                const fmt = formatDataTextValue(raw, { suffix: item.primaryUnit, decimals: item.primaryDecimals, emptyText: '--' });
                 next.primaryDisplayValue = fmt.text;
-                if (fmt.color) next.primaryColor = fmt.color;
+                next.primaryColor = next.activeAlarm ? cfg.alarmColor : undefined;
             }
             if (item.secondaryDataKey) {
                 const raw = readPointValue(item.secondaryDataKey);
-                const fmt = formatDataTextValue(raw, { suffix: item.secondaryUnit, decimals: item.secondaryDecimals, emptyText: '--', thresholds: item.secondaryThresholds });
+                const fmt = formatDataTextValue(raw, { suffix: item.secondaryUnit, decimals: item.secondaryDecimals, emptyText: '--' });
                 next.secondaryDisplayValue = fmt.text;
-                if (fmt.color) next.secondaryColor = fmt.color;
-            }
-            if (item.statusDataKey) {
-                const displayVal = readPointValue(item.statusDataKey);
-                const rawVal = readRaw(item.statusDataKey);
-                next.activeAlarm = evaluateOperator(rawVal, item.statusOperator, item.statusTriggerValue)
-                    || (displayVal !== rawVal && evaluateOperator(displayVal, item.statusOperator, item.statusTriggerValue));
+                next.secondaryColor = undefined;
             }
             if (Array.isArray(item.extraMetrics) && item.extraMetrics.length > 0) {
                 next.extraMetrics = item.extraMetrics.map((m) => {
@@ -834,7 +892,7 @@ export const resolveIndustrialWidgetPreview = (shapeProps, readPointValue, readR
                     cfg.statusColor = hit.color;
                     cfg.activeBorderColor = hit.borderColor || hit.color;
                 }
-                cfg.blink = Boolean(hit.blink);
+                cfg.blink = Boolean(hit.blink && hasBindingLiveAlarm([statusBinding].filter(Boolean), alarmData));
             } else if (displayVal !== null && displayVal !== undefined && String(displayVal).trim() !== '') {
                 cfg.statusText = String(displayVal);
             }
@@ -864,7 +922,7 @@ export const resolveIndustrialWidgetPreview = (shapeProps, readPointValue, readR
         if (bindings.length > 0) {
             const vals = bindings.map((b) => readPointValue(b));
             const rawVals = bindings.map((b) => readRaw(b));
-            const agg = computeAggregateValue(vals, cfg.aggregateMode, cfg.countTarget);
+            const agg = computeAggregateValue(vals, cfg.aggregateMode, cfg.countTarget, rawVals);
             const rawAgg = computeAggregateValue(rawVals, cfg.aggregateMode, cfg.countTarget);
             const whereHit = matchWhereRule(rawAgg, mAttrs.where, agg);
             if (whereHit) {
@@ -902,9 +960,11 @@ export const resolveIndustrialWidgetPreview = (shapeProps, readPointValue, readR
 
     if (cls === 'progressBar') {
         const cfg = normalizeProgressBarConfig(mAttrs.progressBar);
+        cfg.activeAlarm = hasBindingLiveAlarm(bindings, alarmData);
         if (bindings.length > 0) {
             const vals = bindings.map((b) => readPointValue(b));
-            const agg = computeAggregateValue(vals, cfg.aggregateMode);
+            const rawVals = bindings.map((b) => readRaw(b));
+            const agg = computeAggregateValue(vals, cfg.aggregateMode, '1', rawVals);
             cfg.value = (agg !== null && agg !== undefined) ? agg : null;
         }
         mAttrs.progressBar = cfg;
@@ -927,6 +987,14 @@ export const resolveIndustrialWidgetPreview = (shapeProps, readPointValue, readR
         }
         mAttrs.panelCard = cfg;
         return shapeProps;
+    }
+
+    if (V5_INDUSTRIAL_WIDGET_CLASSES.includes(cls)) {
+        return resolveV5IndustrialWidgetPreview(cls, shapeProps, mAttrs, bindings, readPointValue, readRaw, alarmData, readHistorySeries);
+    }
+
+    if (V6_INDUSTRIAL_WIDGET_CLASSES.includes(cls)) {
+        return resolveV6IndustrialWidgetPreview(cls, shapeProps, mAttrs, bindings, readPointValue, readRaw, alarmData);
     }
 
     return shapeProps;
@@ -992,6 +1060,14 @@ export const collectIndustrialWidgetBindings = (shape) => {
     }
     if (firstChild.className === 'Echart' && firstChild.attrs && firstChild.attrs.secondaryDataKey) {
         bindings.push(firstChild.attrs.secondaryDataKey);
+    }
+    const v5Bindings = collectV5IndustrialWidgetBindings(firstChild, mAttrs);
+    if (v5Bindings.length) {
+        bindings.push(...v5Bindings);
+    }
+    const v6Bindings = collectV6IndustrialWidgetBindings(firstChild, mAttrs);
+    if (v6Bindings.length) {
+        bindings.push(...v6Bindings);
     }
     return bindings;
 };

@@ -14,6 +14,12 @@ import AssetCapacityOverview from './AssetCapacityOverview';
 import AssetKpiStrip from './AssetKpiStrip';
 import IndustrialWidgetView, { EnhancedRectView, FormattedDataTextView, StatusBadgeView } from './IndustrialWidgetRenderer';
 import { hasEnhancedRectStyle, isIndustrialWidgetClass } from './industrialWidgets';
+import {
+    buildPromotedRectStyle,
+    computeElementHtmlZIndex,
+    resolveLocalSelectionBox,
+    resolveSelectionChromeState,
+} from './layerOrder';
 import { hasCustomUnitStyle } from './dataEnhancements';
 import AlarmListName, { AlarmNameCells, AlarmNameHeaders, separateDeviceColumn } from './AlarmListName';
 import { alarmDeviceName } from './alarmDetails';
@@ -36,8 +42,9 @@ import { normalizeImageAssetSrc } from '../Assets/imageSource';
 const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, isSelected, showSelectionFrame, isAlignmentAnchor, isHoverHighlighted, isElementHover, onHoverEnter, onHoverLeave, onSelect, onChange, onDragStart: onDragStartProp, onDragMove, isSimulationMode = false, onTextQuickEdit, inlineEditor, onOpenMicroModuleEditor }) => {
 
     const isFirefox = typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent || '');
-    const htmlZIndex = 10 + Number(layerIndex || 0);
-    const htmlOverlayDivProps = { style: { pointerEvents: 'none', zIndex: htmlZIndex } };
+    const htmlZIndex = computeElementHtmlZIndex(layerIndex, 0);
+    const getChildOverlayDivProps = (childIndex = 0) => ({ style: { pointerEvents: 'none', zIndex: computeElementHtmlZIndex(layerIndex, childIndex) } });
+    const htmlOverlayDivProps = getChildOverlayDivProps(0);
     
     const hasModuleJson = Boolean(shapeProps && shapeProps.moduleJson);
     const moduleChildren = hasModuleJson && Array.isArray(shapeProps.moduleJson.children) ? shapeProps.moduleJson.children : [];
@@ -107,7 +114,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
         return raw.replace(/[\u0000-\u001f\u007f-\u009f]/g, '');
     };
 
-    const renderFirefoxTextFallback = (attrs, key, overrideText) => {
+    const renderFirefoxTextFallback = (attrs, key, overrideText, childIndex = 0) => {
         const textValue = sanitizeCanvasText(overrideText == null ? attrs.text : overrideText);
         const fontSize = toPositiveNumber(attrs.fontSize, 18);
         const lineHeight = toPositiveNumber(attrs.lineHeight, 1);
@@ -156,7 +163,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                 skewX: Number.isFinite(Number(attrs.skewX)) ? Number(attrs.skewX) : 0,
                 skewY: Number.isFinite(Number(attrs.skewY)) ? Number(attrs.skewY) : 0,
             }}
-            divProps={htmlOverlayDivProps}
+            divProps={getChildOverlayDivProps(childIndex)}
         >
             <div style={textStyle}><span>{textValue}</span></div>
         </Html>;
@@ -168,12 +175,6 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
             transformRef.current.getLayer().batchDraw();
         }
     }, [isSelected, showSelectionFrame, shapeProps]);
-
-    useEffect(() => {
-        if (transformRef.current != null) {
-            transformRef.current.forceUpdate();
-        }
-    });
 
     const handleDragStart = e => {
         if (!canEdit) return;
@@ -271,6 +272,101 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
         return false;
     }
 
+    const renderSelectionChromeOverlay = () => {
+        if (inlineEditor) return null;
+        const chrome = resolveSelectionChromeState({
+            isSelected,
+            showSelectionFrame,
+            isAlignmentAnchor,
+            isHoverHighlighted,
+            isElementHover,
+            draggable: shapeProps.draggable,
+            hoverPulseTick,
+        });
+        if (!chrome) return null;
+        const localBox = resolveLocalSelectionBox(shapeProps, groupRef.current);
+        if (!localBox) return null;
+
+        const absScale = groupRef.current && typeof groupRef.current.getAbsoluteScale === 'function'
+            ? groupRef.current.getAbsoluteScale()
+            : { x: 1, y: 1 };
+        const invX = 1 / Math.max(0.05, Math.abs(Number(absScale && absScale.x) || 1));
+        const invY = 1 / Math.max(0.05, Math.abs(Number(absScale && absScale.y) || 1));
+        const borderX = chrome.borderWidth * invX;
+        const borderY = chrome.borderWidth * invY;
+        const anchorW = 10 * invX;
+        const anchorH = 10 * invY;
+        const anchorPositions = [
+            ['0%', '0%'],
+            ['50%', '0%'],
+            ['100%', '0%'],
+            ['0%', '50%'],
+            ['100%', '50%'],
+            ['0%', '100%'],
+            ['50%', '100%'],
+            ['100%', '100%'],
+        ];
+        const anchorBaseStyle = {
+            position: 'absolute',
+            width: `${anchorW}px`,
+            height: `${anchorH}px`,
+            marginLeft: `${-anchorW / 2}px`,
+            marginTop: `${-anchorH / 2}px`,
+            backgroundColor: '#ffffff',
+            borderLeft: `${1.5 * invX}px solid ${chrome.borderColor}`,
+            borderRight: `${1.5 * invX}px solid ${chrome.borderColor}`,
+            borderTop: `${1.5 * invY}px solid ${chrome.borderColor}`,
+            borderBottom: `${1.5 * invY}px solid ${chrome.borderColor}`,
+            boxSizing: 'border-box',
+            pointerEvents: 'none',
+        };
+        const rotateOffsetY = 50 * invY;
+
+        return (
+            <Html
+                groupProps={{ x: localBox.x, y: localBox.y }}
+                divProps={{ style: { pointerEvents: 'none', zIndex: chrome.zIndex } }}
+            >
+                <div
+                    data-selection-chrome={chrome.kind}
+                    style={{
+                        position: 'relative',
+                        width: `${localBox.width}px`,
+                        height: `${localBox.height}px`,
+                        boxSizing: 'border-box',
+                        borderLeft: `${borderX}px solid ${chrome.borderColor}`,
+                        borderRight: `${borderX}px solid ${chrome.borderColor}`,
+                        borderTop: `${borderY}px solid ${chrome.borderColor}`,
+                        borderBottom: `${borderY}px solid ${chrome.borderColor}`,
+                        boxShadow: `0 0 ${Math.max(borderX, borderY) * 2}px ${chrome.borderColor}66`,
+                        pointerEvents: 'none',
+                    }}
+                >
+                    {chrome.showAnchors && anchorPositions.map(([left, top], idx) => (
+                        <span key={idx} style={{ ...anchorBaseStyle, left, top }} />
+                    ))}
+                    {chrome.showRotateAnchor && (
+                        <>
+                            <span
+                                style={{
+                                    position: 'absolute',
+                                    left: '50%',
+                                    top: `${-rotateOffsetY}px`,
+                                    width: `${1.5 * invX}px`,
+                                    height: `${rotateOffsetY}px`,
+                                    marginLeft: `${-0.75 * invX}px`,
+                                    backgroundColor: chrome.borderColor,
+                                    pointerEvents: 'none',
+                                }}
+                            />
+                            <span style={{ ...anchorBaseStyle, left: '50%', top: `${-rotateOffsetY}px` }} />
+                        </>
+                    )}
+                </div>
+            </Html>
+        );
+    };
+
     return (
         <Fragment>
             <Group
@@ -344,11 +440,13 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                         }
                     } else if (Ele === 'Echart') {
                         let htmlId = 'Echart' + id;
+                        const chartW = toPositiveNumber(img.attrs.width, 350);
+                        const chartH = toPositiveNumber(img.attrs.height, 250);
                         return <Fragment key={i}>
                             <Html divProps={htmlOverlayDivProps}>
-                                <div className="chart" id={htmlId} style={{ width: img.attrs.width, height: img.attrs.height }}></div>
+                                <div className="chart notranslate" translate="no" id={htmlId} style={{ width: chartW, height: chartH }}></div>
                             </Html>
-                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                            <Rect width={chartW} height={chartH} />
                         </Fragment>
                     } else if (Ele === 'wetHtml') {
                         if (img.attrs.hoverOnly) {
@@ -573,9 +671,33 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                             <Rect width={img.attrs.width} height={img.attrs.height} fill="#000000" opacity={0} />
                         </Fragment>
                     } else if (isIndustrialWidgetClass(Ele)) {
+                        const handleWidgetConfigUpdate = (nextCfg) => {
+                            if (!canEdit || !onChange) return;
+                            const mj = shapeProps.moduleJson || {};
+                            onChange({
+                                ...shapeProps,
+                                moduleJson: {
+                                    ...mj,
+                                    attrs: {
+                                        ...(mj.attrs || {}),
+                                        [Ele]: nextCfg,
+                                    },
+                                },
+                            });
+                        };
+                        const handleWidgetSelect = () => {
+                            if (!isSelected && onSelect) onSelect();
+                        };
                         return <Fragment key={i}>
                             <Html divProps={htmlOverlayDivProps}>
-                                <IndustrialWidgetView className={Ele} shapeProps={shapeProps} childAttrs={img.attrs} />
+                                <IndustrialWidgetView
+                                    className={Ele}
+                                    shapeProps={shapeProps}
+                                    childAttrs={img.attrs}
+                                    designEditable={canEdit && !inlineEditor}
+                                    onUpdateConfig={handleWidgetConfigUpdate}
+                                    onSelectShape={handleWidgetSelect}
+                                />
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
@@ -777,29 +899,28 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                         if (inlineEditor && Ele === 'Text' && isTextBoxShape(shapeProps)) return null;
                         if ((isFirefox || aboveHtmlOverlay) && (Ele === 'Text' || Ele === 'TextPath')) {
                             return <Fragment key={i}>
-                                {renderFirefoxTextFallback(nextAttrs, `${i}-html`, nextAttrs.text)}
+                                {renderFirefoxTextFallback(nextAttrs, `${i}-html`, nextAttrs.text, i)}
                                 <Ele {...nextAttrs} opacity={0} />
                             </Fragment>;
                         }
                         if (aboveHtmlOverlay && Ele === 'Rect') {
                             const rectW = toPositiveNumber(nextAttrs.width, 100);
                             const rectH = toPositiveNumber(nextAttrs.height, 60);
-                            const sw = toNonNegativeNumber(nextAttrs.strokeWidth, 0);
+                            const left = Number.isFinite(Number(nextAttrs.x)) ? Number(nextAttrs.x) : 0;
+                            const top = Number.isFinite(Number(nextAttrs.y)) ? Number(nextAttrs.y) : 0;
                             return <Fragment key={i}>
-                                <Html divProps={htmlOverlayDivProps}>
-                                    <div style={{
-                                        width: rectW,
-                                        height: rectH,
-                                        boxSizing: 'border-box',
-                                        backgroundColor: nextAttrs.fill || 'transparent',
-                                        border: sw > 0 && nextAttrs.stroke ? `${sw}px solid ${nextAttrs.stroke}` : 'none',
-                                        borderRadius: Array.isArray(nextAttrs.cornerRadius)
-                                            ? nextAttrs.cornerRadius.map((r) => `${r}px`).join(' ')
-                                            : (nextAttrs.cornerRadius ? `${nextAttrs.cornerRadius}px` : 0),
-                                        opacity: nextAttrs.opacity !== undefined ? nextAttrs.opacity : 1,
-                                    }} />
+                                <Html
+                                    transform
+                                    groupProps={{
+                                        x: left,
+                                        y: top,
+                                        rotation: Number.isFinite(Number(nextAttrs.rotation)) ? Number(nextAttrs.rotation) : 0,
+                                    }}
+                                    divProps={getChildOverlayDivProps(i)}
+                                >
+                                    <div style={buildPromotedRectStyle(nextAttrs, rectW, rectH)} />
                                 </Html>
-                                <Rect width={rectW} height={rectH} opacity={0} />
+                                <Rect x={left} y={top} width={rectW} height={rectH} opacity={0} />
                             </Fragment>;
                         }
                         return <Ele
@@ -813,6 +934,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                     rotation: firstModuleChild.attrs.rotation || 0 }} divProps={{ style: { pointerEvents: 'auto', zIndex: Math.max(1000, htmlZIndex + 10) } }}>
                     {inlineEditor}
                 </Html>}
+                {renderSelectionChromeOverlay()}
             </Group>
             {isHoverHighlighted && (
                 <Transformer

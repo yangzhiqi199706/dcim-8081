@@ -59,10 +59,17 @@ const buildRowPlacements = (items, rowKey, rowMode, aisleWidthMm) => {
         return record;
     });
 
+    const innerFaceZMm = (rowMode === 'single' && rowKey === 'A')
+        ? (placements.length > 0
+            ? placements.reduce((minVal, p) => Math.min(minVal, p.boxMm.minZ), Infinity)
+            : -(DEFAULT_CABINET_DEPTH_MM / 2))
+        : side * (aisleWidthMm / 2);
+
     return {
         rowKey,
         visible,
         lengthMm: totalLengthMm,
+        innerFaceZMm,
         items: placements,
     };
 };
@@ -413,6 +420,7 @@ export const computeMicroModuleLayout = (rawConfig) => {
         rowMode,
         aisleWidthMm,
         structureHeightMm,
+        maxHeightMm: structureHeightMm,
         rows: {
             A: rowA,
             B: rowB,

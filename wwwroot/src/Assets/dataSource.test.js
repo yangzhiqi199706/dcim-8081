@@ -221,4 +221,43 @@ describe('preview data source groups', () => {
     ]);
     expect(merged[0].moduleJson.attrs.dataKey).toHaveLength(2);
   });
+
+  test('collects trendKpiCard primary bindings for history without pulling secondary bindings', () => {
+    const trendHourly = {
+      id: 'trend-1',
+      moduleJson: {
+        attrs: {
+          dataKey: [
+            { key: '15', name: 'ReturnTemp', cmdtype: 'A5' },
+            { key: '18', name: 'ReturnTemp', cmdtype: 'A21' },
+          ],
+          trendKpiCard: {
+            historyRange: 'hour',
+            secondaryDataKey: { key: '99', name: 'Humidity', cmdtype: 'A9' },
+          },
+        },
+        children: [{ className: 'trendKpiCard', attrs: {} }],
+      },
+    };
+    const trendMonthlyParam = {
+      id: 'trend-2',
+      moduleJson: {
+        attrs: {
+          dataKey: [{ parkey: '42', name: 'TotalPUE' }],
+          trendKpiCard: { historyRange: 'month' },
+        },
+        children: [{ className: 'trendKpiCard', attrs: {} }],
+      },
+    };
+
+    const g1 = collectPreviewDataSourceGroups([trendHourly]);
+    expect(g1[''].historyDeviceIds).toEqual(['15', '18']);
+    expect(g1[''].historyCommandTypes).toEqual(['A5', 'A21']);
+    expect(g1[''].realtimeDeviceIds).toEqual(['15', '18', '99']);
+    expect(g1[''].historyLookbackDays).toBe(2);
+
+    const g2 = collectPreviewDataSourceGroups([trendHourly, trendMonthlyParam]);
+    expect(g2[''].historyParameterIds).toEqual(['42']);
+    expect(g2[''].historyLookbackDays).toBe(31);
+  });
 });

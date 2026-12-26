@@ -274,3 +274,21 @@ test('paginates multi-page asset type trees and resolves descendant brand models
     await expect(loadIntakeModel('51', '1', read)).resolves.toMatchObject({ id: 51, height: 2 });
     await expect(loadIntakeModel('51', '99', read)).rejects.toThrow('cabinetAssets.operationChanged');
 });
+
+test('authoritative empty inbound check unlocks retry and duplicate scan fails above maxPages', async () => {
+    const read = createReads();
+    const failingWrite = jest.fn().mockRejectedValueOnce(new Error('timeout')).mockResolvedValueOnce(ok({ id: 16 }));
+    const context = await prepareIntakeInbound(fields, read);
+    await expect(submitIntakeInbound(context, { read, write: failingWrite })).rejects.toThrow('cabinetAssets.operationUncertain');
+    // Still locked before verification
+    await expect(submitIntakeInbound(context, { read, write: failingWrite })).rejects.toThrow('cabinetAssets.operationUncertain');
+    // Authoritative 0-row check proves nothing persisted -> unlocks clean retry
+    await expect(verifyIntakeInbound(context, read)).resolves.toBeNull();
+    const retried = await submitIntakeInbound(context, { read, write: failingWrite });
+    expect(retried).toMatchObject({ id: '16', AssetStatus: 'I' });
+    expect(failingWrite).toHaveBeenCalledTimes(2);
+
+    // Pagination overflow fails instead of silently truncating duplicate check
+    const overflowingRead = createReads({ GetAssetsStoreListKey: () => rows([], 51) });
+    await expect(prepareIntakeInbound(fields, overflowingRead)).rejects.toThrow('cabinetAssets.loadFailed');
+});

@@ -7,6 +7,7 @@ const HOSTNAME = typeof window !== 'undefined' ? window.location.hostname : 'loc
 const APP_PORT = process.env.REACT_APP_APP_PORT || RUNTIME_ENDPOINTS.appPort || '8081';
 const MAIN_API_PORT = process.env.REACT_APP_MAIN_API_PORT || RUNTIME_ENDPOINTS.mainApiPort || '8086';
 const VIDEO_API_PORT = process.env.REACT_APP_VIDEO_API_PORT || RUNTIME_ENDPOINTS.videoApiPort || '18080';
+const DOOR_COLLECTOR_PORT = process.env.REACT_APP_DOOR_COLLECTOR_PORT || RUNTIME_ENDPOINTS.doorCollectorPort || '8089';
 
 function normalizeHost(host) {
   return String(host || HOSTNAME)
@@ -71,6 +72,9 @@ export function resolveAppBase(options = {}) {
 export const appBase = resolveAppBase();
 export const mainApiBase = buildOrigin(HOSTNAME, MAIN_API_PORT);
 export const videoApiBase = buildOrigin(HOSTNAME, VIDEO_API_PORT);
+export const doorCollectorBase = process.env.REACT_APP_DOOR_COLLECTOR_BASE
+  || RUNTIME_ENDPOINTS.doorCollectorBase
+  || buildOrigin(HOSTNAME, DOOR_COLLECTOR_PORT);
 
 export const localApiBase = process.env.REACT_APP_LOCAL_API_BASE
   || RUNTIME_ENDPOINTS.localApiBase

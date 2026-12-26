@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef } from 'react';
 import { ConfigProvider, theme } from 'antd';
 import { ControlOutlined, LayoutOutlined, ProfileOutlined } from '@ant-design/icons';
-import { t } from '../i18n';
+import { resolveI18nToken, t } from '../i18n';
 import { getPaletteIcon } from './paletteIcons';
 
 const inspectorTheme = {
@@ -25,6 +25,16 @@ export function SelectedComponentHeader({ shape, count = 0 }) {
         deviceCard: 'industrialWidgets.deviceCard',
         topoNode: 'industrialWidgets.topoNode',
         tabPanel: 'industrialWidgets.tabPanel',
+        navBar: 'industrialWidgetsV5.navBar',
+        alarmSummaryBar: 'industrialWidgetsV5.alarmSummaryBar',
+        pueGaugeCard: 'industrialWidgetsV5.pueGaugeCard',
+        envSensorStrip: 'industrialWidgetsV5.envSensorStrip',
+        leakDetectorBar: 'industrialWidgetsV5.leakDetectorBar',
+        trendKpiCard: 'industrialWidgetsV5.trendKpiCard',
+        dualArcGauge: 'industrialWidgetsV6.dualArcGauge',
+        comboBarLine: 'industrialWidgetsV6.comboBarLine',
+        envRadarCard: 'industrialWidgetsV6.envRadarCard',
+        spatialZoneMap: 'industrialWidgetsV6.spatialZoneMap',
         doorStatusCard: 'doorAccess.statusTitle',
         doorRemoteControl: 'doorAccess.remoteTitle',
         doorStatsChart: 'doorAccess.statsTitle',
@@ -37,7 +47,7 @@ export function SelectedComponentHeader({ shape, count = 0 }) {
         ? t('doorAttendance.title')
         : (first && industrialLabelMap[first.className]
             ? t(industrialLabelMap[first.className])
-            : shape && (shape.moduleName || attrs.text || attrs.name));
+            : shape && resolveI18nToken(shape.moduleName || attrs.text || attrs.name));
     const name = count > 0 ? t('inspector.selection').replace('{count}', String(count))
         : componentName || t('inspector.noSelection');
     return <div className="inspector-selection">

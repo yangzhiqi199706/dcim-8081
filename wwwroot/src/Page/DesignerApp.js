@@ -1,6 +1,7 @@
 import React, { useRef, useState, useEffect, useLayoutEffect, useMemo } from "react";
 import { flushSync } from "react-dom";
 import { Stage, Layer, Rect, Transformer, Text, Group, Line } from "react-konva";
+import { Html } from "react-konva-utils";
 import httpsend from '../Assets/httpsend';
 import DesignerRibbonToolbar from './DesignerRibbonToolbar';
 import ItemBox from "./ItemBox";
@@ -78,6 +79,10 @@ import '../Assets/inspector.css';
 import Konva from "konva";
 
 let history = [];
+let redoHistory = [];
+let metaHistory = [];
+let redoMetaHistory = [];
+const MAX_HISTORY_STEPS = 60;
 const PAGE_DESIGNER_CLIPBOARD_KEY = 'page_designer_clipboard_v1';
 const SNAP_GUIDE_OFFSET = 24;
 // F20 Ctrl+wheel zoom: range / step (percent, aligned with the canvasScale slider)
@@ -229,6 +234,10 @@ function DesignerApp() {
     const saveStatusTimerRef = useRef(null);
     // Dirty flag: true when there are unsaved changes since the last save / load.
     const dirtyRef = useRef(false);
+    const suppressDirtyOnceRef = useRef(false);
+    const savingPageRef = useRef(false);
+    // Lock saving when a page file failed to load or parse to prevent overwriting the server TXT with an empty canvas.
+    const pageLoadFailedRef = useRef(false);
     // \u9875\u9762\u52a0\u8f7d\u4ee4\u724c：\u6bcf\u6b21 dealStringPage / newPage \u5207\u6362\u9875\u9762\u65f6\u6362\u4e00\u4e2a\u65b0\u503c，
     // \u7528\u4e8e\u8de8\u9875\u9762\u590d\u5236\u7c98\u8d34\u65f6\u5224\u65ad\u662f\u5426\u540c\u4e00\u9875\u9762（\u8349\u7a3f\u9875 savePageId \u90fd\u662f '0' \u65e0\u6cd5\u533a\u5206）
     const currentPageTokenRef = useRef('init-' + Date.now());
@@ -369,14 +378,51 @@ function DesignerApp() {
 
     // Reset the dirty flag after a page load, once the setImages/setBackgroundImage triggered effects have settled.
     const markPageLoaded = () => {
+        suppressDirtyOnceRef.current = true;
+        dirtyRef.current = false;
         setTimeout(() => {
             dirtyRef.current = false;
+            suppressDirtyOnceRef.current = false;
             if (saveStatusTimerRef.current) {
                 clearTimeout(saveStatusTimerRef.current);
                 saveStatusTimerRef.current = null;
             }
             setSaveStatusText(savedStatus);
         }, 0);
+    };
+
+    const getCurrentStageMeta = (overrides = {}) => ({
+        backgroundImage: overrides.backgroundImage !== undefined ? overrides.backgroundImage : backgroundImage,
+        stageWidth: overrides.stageWidth !== undefined ? overrides.stageWidth : safeStageWidth,
+        stageHeight: overrides.stageHeight !== undefined ? overrides.stageHeight : safeStageHeight,
+        alarmCatch: overrides.alarmCatch !== undefined ? overrides.alarmCatch : alarmCatchRef.current,
+    });
+
+    const applyStageMetaSnapshot = (meta) => {
+        if (!meta || typeof meta !== 'object') return;
+        if (meta.backgroundImage !== undefined) setBackgroundImage(meta.backgroundImage);
+        if (meta.alarmCatch !== undefined) {
+            setalarmCatch(meta.alarmCatch);
+            alarmCatchRef.current = meta.alarmCatch;
+        }
+        if (meta.stageWidth && meta.stageHeight) {
+            setstageWidth(meta.stageWidth);
+            setstageHeight(meta.stageHeight);
+            setStageDimensions({
+                width: meta.stageWidth,
+                height: meta.stageHeight,
+                scalex: 1,
+                scaley: 1,
+            });
+        }
+    };
+
+    const syncHistoryBoundsAndMeta = (metaOverride) => {
+        redoHistory = [];
+        redoMetaHistory = [];
+        metaHistory.push(getCurrentStageMeta(metaOverride));
+        while (history.length > MAX_HISTORY_STEPS) history.shift();
+        while (metaHistory.length > history.length) metaHistory.shift();
     };
 
     // F22 text replace helpers ---------------------------------------------------
@@ -639,6 +685,10 @@ function DesignerApp() {
     useEffect(() => {
         if (!initialImagesSnapshotRef.current) {
             initialImagesSnapshotRef.current = true;
+            return;
+        }
+        if (suppressDirtyOnceRef.current) {
+            dirtyRef.current = false;
             return;
         }
         // User made changes -> mark dirty (used by save-and-switch confirmation and beforeunload guard).
@@ -1265,9 +1315,15 @@ function DesignerApp() {
     // \u5f15\u5bfc\u7ebf\u7528 Konva \u8282\u70b9 ref + imperative \u66f4\u65b0（\u907f\u514d setState \u89e6\u53d1 React \u91cd\u6e32\u67d3\u628a\u591a\u9009\u62d6\u52a8\u7684 Konva \u7ec4\u5458\u8282\u70b9\u56de\u62c9）
     const snapGuideVRef = useRef(null);
     const snapGuideHRef = useRef(null);
+    const snapGuideVDomRef = useRef(null);
+    const snapGuideHDomRef = useRef(null);
+    const selectionRectDomRef = useRef(null);
     const updateSnapGuides = (guideData) => {
         const v = snapGuideVRef.current;
         const h = snapGuideHRef.current;
+        const stage = stageRef.current;
+        const sx = stage && typeof stage.scaleX === 'function' ? (stage.scaleX() || 1) : 1;
+        const sy = stage && typeof stage.scaleY === 'function' ? (stage.scaleY() || 1) : 1;
         if (v) {
             const g = guideData && guideData.vertical;
             if (g) {
@@ -1286,6 +1342,22 @@ function DesignerApp() {
             const layer = v.getLayer && v.getLayer();
             if (layer) layer.batchDraw();
         }
+        if (snapGuideVDomRef.current) {
+            const g = guideData && guideData.vertical;
+            const el = snapGuideVDomRef.current;
+            if (g) {
+                const top = Math.min(g.y1, g.y2) * sy;
+                const height = Math.abs(g.y2 - g.y1) * sy;
+                const color = g.isStageGuide ? '#fa8c16' : '#148cf1';
+                el.style.display = 'block';
+                el.style.left = `${g.x * sx}px`;
+                el.style.top = `${top}px`;
+                el.style.height = `${height}px`;
+                el.style.borderLeft = `${g.isStageGuide ? 2 : 1}px dashed ${color}`;
+            } else {
+                el.style.display = 'none';
+            }
+        }
         if (h) {
             const g = guideData && guideData.horizontal;
             if (g) {
@@ -1303,6 +1375,22 @@ function DesignerApp() {
             }
             const layer = h.getLayer && h.getLayer();
             if (layer) layer.batchDraw();
+        }
+        if (snapGuideHDomRef.current) {
+            const g = guideData && guideData.horizontal;
+            const el = snapGuideHDomRef.current;
+            if (g) {
+                const left = Math.min(g.x1, g.x2) * sx;
+                const width = Math.abs(g.x2 - g.x1) * sx;
+                const color = g.isStageGuide ? '#fa8c16' : '#148cf1';
+                el.style.display = 'block';
+                el.style.left = `${left}px`;
+                el.style.top = `${g.y * sy}px`;
+                el.style.width = `${width}px`;
+                el.style.borderTop = `${g.isStageGuide ? 2 : 1}px dashed ${color}`;
+            } else {
+                el.style.display = 'none';
+            }
         }
     };
     const clearSnapGuides = () => updateSnapGuides(null);
@@ -1950,7 +2038,11 @@ function DesignerApp() {
             pasteClipboardSelection();
         } else if (e.ctrlKey && e.key === 'ArrowUp') {
             handleToolChange('up');
-        } else if (e.ctrlKey && (e.key === 'Z' || e.key === 'z')) {
+        } else if ((e.ctrlKey || e.metaKey) && ((e.shiftKey && (e.key === 'Z' || e.key === 'z')) || e.key === 'Y' || e.key === 'y')) {
+            e.preventDefault();
+            handleToolChange('redo');
+        } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'Z' || e.key === 'z')) {
+            e.preventDefault();
             handleToolChange('undo');
         } else if (e.ctrlKey && e.key === 'ArrowDown') {
             handleToolChange('down');
@@ -2175,6 +2267,10 @@ function DesignerApp() {
     // Comment translated to English.
     const updateSelectionRect = (type) => {
         const node = selectionRectRef.current;
+        const domNode = selectionRectDomRef.current;
+        const stage = stageRef.current;
+        const sx = stage && typeof stage.scaleX === 'function' ? (stage.scaleX() || 1) : 1;
+        const sy = stage && typeof stage.scaleY === 'function' ? (stage.scaleY() || 1) : 1;
         if (type) {
             node.setAttrs({
                 visible: false,
@@ -2188,15 +2284,31 @@ function DesignerApp() {
             selection.current.x2 = 0;
             selection.current.y1 = 0;
             selection.current.y2 = 0;
+            if (domNode) domNode.style.display = 'none';
         } else {
+            const rx = Math.min(selection.current.x1, selection.current.x2);
+            const ry = Math.min(selection.current.y1, selection.current.y2);
+            const rw = Math.abs(selection.current.x1 - selection.current.x2);
+            const rh = Math.abs(selection.current.y1 - selection.current.y2);
             node.setAttrs({
                 visible: selection.current.visible,
-                x: Math.min(selection.current.x1, selection.current.x2),
-                y: Math.min(selection.current.y1, selection.current.y2),
-                width: Math.abs(selection.current.x1 - selection.current.x2),
-                height: Math.abs(selection.current.y1 - selection.current.y2),
+                x: rx,
+                y: ry,
+                width: rw,
+                height: rh,
                 fill: "rgba(0, 161, 255, 0.3)"
             });
+            if (domNode) {
+                if (selection.current.visible && (rw > 0 || rh > 0)) {
+                    domNode.style.display = 'block';
+                    domNode.style.left = `${rx * sx}px`;
+                    domNode.style.top = `${ry * sy}px`;
+                    domNode.style.width = `${rw * sx}px`;
+                    domNode.style.height = `${rh * sy}px`;
+                } else {
+                    domNode.style.display = 'none';
+                }
+            }
         }
         node.getLayer().batchDraw();
     };
@@ -2316,12 +2428,18 @@ function DesignerApp() {
                     && conres.data[0]
                     && typeof conres.data[0].moduleJson === 'string';
                 if (!hasPageData) {
+                    pageLoadFailedRef.current = true;
+                    message.error((conres && conres.msg) || t('http.requestFailed'));
                     setDragAttrs('');
                     dealStringPage('');
+                    pageLoadFailedRef.current = true;
                 } else {
                     setDragAttrs(conres.data[0].moduleJson);
                     dealStringPage(conres.data[0].moduleJson);
                 }
+            } else {
+                pageLoadFailedRef.current = true;
+                message.error(t('http.requestFailed'));
             }
         } else {
             setDragAttrs(dragAttrs);
@@ -2349,7 +2467,9 @@ function DesignerApp() {
             dargJson = dragAttrs;
         }
 
+        const hasRawContent = typeof dragAttrs === 'string' && dragAttrs.trim() !== '';
         if (dargJson && dargJson.children && dargJson.children[0] && dargJson.children[0].children) {
+            pageLoadFailedRef.current = false;
             const logicalStageSize = resolveLogicalStageSize(dargJson);
             setstageWidth(logicalStageSize.width);
             setstageHeight(logicalStageSize.height);
@@ -2383,6 +2503,11 @@ function DesignerApp() {
                     }
                 }
             });
+        } else if (hasRawContent) {
+            pageLoadFailedRef.current = true;
+            message.error(t('http.requestFailed'));
+        } else {
+            pageLoadFailedRef.current = false;
         }
         // F5 \u5207\u6362\u6a21\u677f/\u9875\u9762\u524d\u5148\u6e05\u7406\u591a\u62d6 / \u78c1\u5438 / \u9009\u62e9 / hover \u72b6\u6001
         multiDragRef.current = {
@@ -2403,7 +2528,11 @@ function DesignerApp() {
         imagesRef.current = tplimages;
         setChart(JSON.parse(JSON.stringify(imagesRef.current)), null, null);
         history = [];
+        redoHistory = [];
+        metaHistory = [];
+        redoMetaHistory = [];
         history.push(JSON.parse(JSON.stringify(imagesRef.current)));
+        metaHistory.push(getCurrentStageMeta());
         // F11b \u7cbe\u7b80\u7248：\u521a\u52a0\u8f7d\u5b8c\u9875\u9762，\u628a dirty \u72b6\u6001\u538b\u56de\u53bb（\u907f\u514d\u968f\u4e4b\u800c\u6765\u7684 setImages \u628a\u521a\u52a0\u8f7d\u7684\u5185\u5bb9\u5224\u810f）
         markPageLoaded();
         // \u5207\u6362\u9875\u9762 → \u6362\u65b0 token（\u7528\u4e8e\u8de8\u9875\u9762\u590d\u5236\u7c98\u8d34\u5224\u5b9a）
@@ -2540,9 +2669,11 @@ function DesignerApp() {
         const findIndex = imagesToUpdate.findIndex((img) => img && img.id === newShapeProps.id);
         if (findIndex === -1) return;
         imagesToUpdate[findIndex] = JSON.parse(JSON.stringify(newShapeProps));
-        setImages(JSON.parse(JSON.stringify(imagesToUpdate)));
-        imagesRef.current = JSON.parse(JSON.stringify(imagesToUpdate));
+        setImages(imagesToUpdate);
+        imagesRef.current = imagesToUpdate;
         history.push(JSON.parse(JSON.stringify(imagesToUpdate)));
+        if (history.length > 60) history.splice(0, history.length - 60);
+        if (typeof syncHistoryBoundsAndMeta === 'function') syncHistoryBoundsAndMeta();
         setChart(imagesRef.current, selectedIdRef.current, null);
         if (selectedIdsRef.current.length === 0) {
             if (refreshInspector === true) {
@@ -2787,6 +2918,8 @@ function DesignerApp() {
                     y: (Number(newShapeProps.y) || 0) + 5,
                     id: eleId,
                 });
+                // Detach single-item duplicates from the source group.
+                delete shape.groupId;
                 const nextImages = JSON.parse(JSON.stringify(imagesRef.current || []));
                 nextImages.push(shape);
                 setImages(JSON.parse(JSON.stringify(nextImages)));
@@ -2805,8 +2938,8 @@ function DesignerApp() {
                 break;
             }
             case 'del': {
-                const delIds = new Set(getExpandedSelectionIds(newShapeProps.id));
-                if (delIds.size === 0) delIds.add(newShapeProps.id);
+                // Single-item delete only removes the selected node, not its entire group.
+                const delIds = new Set([newShapeProps.id]);
                 const delImageToUpdate = (imagesRef.current || []).filter((img) => !delIds.has(img.id) || img.draggable === false);
                 const cloned = JSON.parse(JSON.stringify(delImageToUpdate));
                 setImages(cloned);
@@ -3066,10 +3199,37 @@ function DesignerApp() {
             if (history.length <= 1) {
                 return;
             }
+            const poppedShapes = history[history.length - 1];
+            const poppedMeta = metaHistory.length === history.length ? metaHistory[metaHistory.length - 1] : getCurrentStageMeta();
             history = history.slice(0, -1);
+            if (metaHistory.length > history.length) metaHistory = metaHistory.slice(0, history.length);
+            redoHistory.push(JSON.parse(JSON.stringify(poppedShapes)));
+            redoMetaHistory.push(poppedMeta);
+            if (redoHistory.length > MAX_HISTORY_STEPS) {
+                redoHistory.shift();
+                redoMetaHistory.shift();
+            }
             const previous = JSON.parse(JSON.stringify(history[history.length - 1]));
+            const previousMeta = metaHistory.length > 0 ? metaHistory[metaHistory.length - 1] : null;
             setImages(previous);
             imagesRef.current = previous;
+            if (previousMeta) applyStageMetaSnapshot(previousMeta);
+            onClickTap('handle');
+            setChart(imagesRef.current, selectedIdRef.current, null);
+        } else if (type === 'redo') {
+            if (redoHistory.length === 0) {
+                return;
+            }
+            const nextShapes = redoHistory.pop();
+            const nextMeta = redoMetaHistory.pop() || null;
+            history.push(JSON.parse(JSON.stringify(nextShapes)));
+            if (nextMeta) metaHistory.push(nextMeta);
+            while (history.length > MAX_HISTORY_STEPS) history.shift();
+            while (metaHistory.length > history.length) metaHistory.shift();
+            const clonedNext = JSON.parse(JSON.stringify(nextShapes));
+            setImages(clonedNext);
+            imagesRef.current = clonedNext;
+            if (nextMeta) applyStageMetaSnapshot(nextMeta);
             onClickTap('handle');
             setChart(imagesRef.current, selectedIdRef.current, null);
         } else if (LAYER_DIRECTIONS.has(type)) {
@@ -3101,6 +3261,8 @@ function DesignerApp() {
     // Comment translated to English.
     const addToBackground = (backgroundUrl) => {
         setBackgroundImage(backgroundUrl);
+        history.push(JSON.parse(JSON.stringify(imagesRef.current || [])));
+        syncHistoryBoundsAndMeta({ backgroundImage: backgroundUrl });
     };
     // Comment translated to English.
     const savePage = async (type) => {
@@ -3144,8 +3306,13 @@ function DesignerApp() {
         }
         stagejson = JSON.stringify(newjson);
         if (type === 'preview') {// Comment translated to English.
-            localStorage.setItem('stageJson', JSON.stringify(stagejson));
-            window.open(httpsend.viewURL() + 'preview.html?type=preview');
+            try {
+                localStorage.setItem('stageJson', JSON.stringify(stagejson));
+            } catch (storageErr) {
+                message.error(t('auto.k0444'));
+                return false;
+            }
+            window.open(httpsend.mainURL() + 'index.html?type=preview');
         }
         if (type === 'tpl') {// Comment translated to English.
             if (!saveTplName) {
@@ -3156,6 +3323,10 @@ function DesignerApp() {
         }
 
         if (type === 'page') {// Comment translated to English.
+            if (pageLoadFailedRef.current) {
+                message.error(t('auto.k0444'));
+                return false;
+            }
             if (!savePageId || savePageId === '0') {
                 message.error(t('auto.k0442'));
                 return false;
@@ -3165,6 +3336,10 @@ function DesignerApp() {
         }
         if (type === 'editpage') {// Comment translated to English.
             if (savePageId && savePageId !== '0') {// Comment translated to English.
+                if (pageLoadFailedRef.current) {
+                    message.error(t('auto.k0444'));
+                    return false;
+                }
                 setIsModalOpen(true);
                 seteditModalOpen(true);
             } else {
@@ -3177,6 +3352,9 @@ function DesignerApp() {
 
     // Comment translated to English.
     const newPage = () => {
+        pageLoadFailedRef.current = false;
+        redoHistory = [];
+        redoMetaHistory = [];
         setsavePageId('0');
         setsavePageType();
         setsavePageTxt();
@@ -3199,7 +3377,10 @@ function DesignerApp() {
     }
     // Comment translated to English.
     const loginOut = () => {
-        localStorage.clear();
+        ['wl', 'token', 'videoToken'].forEach((key) => {
+            try { localStorage.removeItem(key); } catch (err) { /* ignore */ }
+            try { sessionStorage.removeItem(key); } catch (err) { /* ignore */ }
+        });
         window.location.href = './login.html';
     }
     // Comment translated to English.
@@ -3373,6 +3554,12 @@ function DesignerApp() {
         onChange: handleShapeChange,
     });
     // Comment translated to English.
+    const cabinetBatchContextMemo = useMemo(() => ({
+        stageWidth: safeStageWidth,
+        stageHeight: safeStageHeight,
+        existingCabinetIds: cabinetBatchBindings(images),
+    }), [safeStageWidth, safeStageHeight, images]);
+
     return (
         <>
             {!isPreview &&
@@ -3395,6 +3582,7 @@ function DesignerApp() {
                         commandHandlers={{
                             hasPersistedPage: savePageId !== '0' && savePageType === '1',
                             undo: () => handleToolChange('undo'),
+                            redo: () => handleToolChange('redo'),
                             copy: () => handleToolChange('copy'),
                             findShape: () => startTool('search'),
                             paintStyle: () => startTool('brush'),
@@ -3461,7 +3649,21 @@ function DesignerApp() {
                     </div>
                     <ItemBox
                         onChangeDragUrl={handleItemDragUrl}
-                        isChanged={savePageId} />
+                        selectedShape={dragShape}
+                        isChanged={savePageId}
+                        onPageDeleted={(deletedPage) => {
+                            if (!deletedPage) return;
+                            const deletedId = deletedPage.id !== undefined && deletedPage.id !== null ? String(deletedPage.id) : '';
+                            const deletedTxt = deletedPage.txt ? String(deletedPage.txt) : '';
+                            if ((deletedId && String(savePageId) === deletedId) || (deletedTxt && savePageTxt === deletedTxt)) {
+                                pageLoadFailedRef.current = false;
+                                setsavePageId('0');
+                                setsavePageTxt('');
+                                setsavePageName('');
+                                setsavePageType('');
+                                setsavePageLink('');
+                            }
+                        }} />
                     <InspectorPanel tab={showIndex} onTabChange={setshowIndex} tabFlash={tabFlash}>
                         {showIndex === 1 && <SelectedComponentHeader shape={dragShape} count={selectedIds.length} />}
                         {showIndex === 1 &&
@@ -3475,7 +3677,7 @@ function DesignerApp() {
                                 selectedShapes={selectedShapesForAttrPanel}
                                 onBatchHostBindingChange={handleBatchHostBindingChange}
                                 onBatchCommonAttributeChange={handleBatchCommonAttributeChange}
-                                cabinetBatchContext={{stageWidth: safeStageWidth, stageHeight: safeStageHeight, existingCabinetIds: cabinetBatchBindings(images)}}
+                                cabinetBatchContext={cabinetBatchContextMemo}
                                 onCreateCabinets={handleCreateCabinets}
                                 isSimulationMode={simulationEnabled}
                                 onOpenMicroModuleEditor={openMicroModuleEditor}
@@ -3716,6 +3918,11 @@ function DesignerApp() {
                                     rotateEnabled={false}
                                     boundBoxFunc={(oldBox, newBox) => getBoundedTransformerBox(oldBox, newBox)} />
                                 <Rect fill="rgba(0,0,255,0.5)" ref={selectionRectRef} />
+                                <Html transform={false} divProps={{ style: { pointerEvents: 'none', position: 'absolute', inset: 0, zIndex: 55000 } }}>
+                                    <div ref={snapGuideVDomRef} style={{ position: 'absolute', display: 'none', width: 0, pointerEvents: 'none' }} />
+                                    <div ref={snapGuideHDomRef} style={{ position: 'absolute', display: 'none', height: 0, pointerEvents: 'none' }} />
+                                    <div ref={selectionRectDomRef} style={{ position: 'absolute', display: 'none', backgroundColor: 'rgba(0, 161, 255, 0.18)', border: '1px solid #00a1ff', boxSizing: 'border-box', pointerEvents: 'none' }} />
+                                </Html>
                             </Layer>
                         </Stage> : <Stage
                             className="canvasStage canvasStage2"
@@ -3986,6 +4193,12 @@ function DesignerApp() {
                         </span>
                         <div className="layui-layer-btn">
                             <Button type="primary" onClick={async () => {
+                                if (savingPageRef.current) return;
+                                if (pageLoadFailedRef.current) {
+                                    message.error(t('auto.k0444'));
+                                    return;
+                                }
+                                savingPageRef.current = true;
                                 let saveSucceeded = false;
                                 try {
                                     const freshStageJson = buildPageJson() || stagejson;
@@ -4002,20 +4215,22 @@ function DesignerApp() {
                                                     message.success(t('auto.k0443')); setSavedStatus(savedStatus); dirtyRef.current = false;
                                                     saveSucceeded = true;
                                                 } else {
-                                                    message.error(t('auto.k0444'));
+                                                    message.error((res2 && res2.msg) || t('auto.k0444'));
                                                 }
                                             } else {
                                                 message.success(t('auto.k0443')); setSavedStatus(savedStatus); dirtyRef.current = false;
                                                 saveSucceeded = true;
                                             }
                                         } else {
-                                            message.error(t('auto.k0445'));
+                                            message.error((res && res.msg) || t('auto.k0445'));
                                         }
                                     } else {
                                         message.error(t('auto.k0446'));
                                     }
                                 } catch (error) {
                                     message.error(t('auto.k0444'));
+                                } finally {
+                                    savingPageRef.current = false;
                                 }
                                 if (saveSucceeded) {
                                     if (editModalOpen) {
@@ -4154,6 +4369,11 @@ function DesignerApp() {
                             <Button type="primary" onClick={async () => {
                                 // Save-and-switch: run the same blocking save path as the "save page" modal.
                                 // On any failure, surface the real backend message and DO NOT switch — the user can retry or pick "discard".
+                                if (savingPageRef.current) return;
+                                if (pageLoadFailedRef.current) {
+                                    message.error(t('auto.k0444'));
+                                    return;
+                                }
                                 const pending = pendingSwitchRef.current;
                                 if (!savePageId || savePageId === '0' || !savePageTxt || savePageType !== '1') {
                                     message.error(t('auto.k0442'));
@@ -4167,32 +4387,40 @@ function DesignerApp() {
                                 // dealStringPage uses JSON.parse(JSON.parse(...)), so we must double-stringify
                                 // to match the format the "save page" confirm button writes.
                                 const savejson = JSON.stringify(savejsonRaw);
-                                let res;
+                                savingPageRef.current = true;
                                 try {
-                                    res = await httpsend.getData('ChangeDmpageKey', { id: savePageId });
-                                } catch (e) {
-                                    return;
-                                }
-                                if (!res || res.code !== 100) {
-                                    return;
-                                }
-                                let res2;
-                                try {
-                                    res2 = await httpsend.getDataLocal('savePage', { name: savePageTxt, pagecon: savejson });
-                                } catch (e) {
-                                    return;
-                                }
-                                if (!res2 || res2.code !== 100) {
-                                    message.error(t('auto.k0444'));
-                                    return;
-                                }
-                                setSavedStatus(savedStatus);
-                                dirtyRef.current = false;
-                                lastSavedStageJsonRef.current = savejson;
-                                pendingSwitchRef.current = null;
-                                setSwitchConfirmBox(false);
-                                if (pending) {
-                                    await performItemDragUrl(pending.dragUrl, pending.dragAttrs, pending.type);
+                                    let res;
+                                    try {
+                                        res = await httpsend.getData('ChangeDmpageKey', { id: savePageId });
+                                    } catch (e) {
+                                        message.error(t('auto.k0445'));
+                                        return;
+                                    }
+                                    if (!res || res.code !== 100) {
+                                        message.error((res && res.msg) || t('auto.k0445'));
+                                        return;
+                                    }
+                                    let res2;
+                                    try {
+                                        res2 = await httpsend.getDataLocal('savePage', { name: savePageTxt, pagecon: savejson });
+                                    } catch (e) {
+                                        message.error(t('auto.k0444'));
+                                        return;
+                                    }
+                                    if (!res2 || res2.code !== 100) {
+                                        message.error((res2 && res2.msg) || t('auto.k0444'));
+                                        return;
+                                    }
+                                    setSavedStatus(savedStatus);
+                                    dirtyRef.current = false;
+                                    lastSavedStageJsonRef.current = savejson;
+                                    pendingSwitchRef.current = null;
+                                    setSwitchConfirmBox(false);
+                                    if (pending) {
+                                        await performItemDragUrl(pending.dragUrl, pending.dragAttrs, pending.type);
+                                    }
+                                } finally {
+                                    savingPageRef.current = false;
                                 }
                             }}>{t('designer.saveAndSwitch')}</Button>
                             <Button onClick={async () => {

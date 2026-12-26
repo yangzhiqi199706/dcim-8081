@@ -1,4 +1,5 @@
 import httpsend from '../Assets/httpsend';
+import { doorCollectorBase } from '../config/endpoints';
 import { filterDoorEvents } from './doorAttendance';
 
 export const attendanceSession = () => localStorage.getItem('token') || localStorage.getItem('wl') || '';
@@ -28,10 +29,7 @@ const getDoorCollectorBase = () => {
     if (runtime && runtime.doorCollectorBase) {
         return String(runtime.doorCollectorBase).replace(/\/+$/, '');
     }
-    if (typeof window !== 'undefined' && window.location && window.location.hostname) {
-        return `${window.location.protocol}//${window.location.hostname}:8089`;
-    }
-    return '';
+    return String(doorCollectorBase || '').replace(/\/+$/, '');
 };
 
 const isViDoorEndpointEnabled = () => {
@@ -454,10 +452,20 @@ export async function readDoorStatsRecords({ deviceIds, range = 'today', autoSyn
 }
 
 const delay = (ms, signal) => new Promise((resolve, reject) => {
-    const timer = setTimeout(resolve, ms);
+    if (signal && signal.aborted) {
+        reject(new Error('aborted'));
+        return;
+    }
+    let timer = null;
+    const onAbort = () => {
+        if (timer !== null) clearTimeout(timer);
+        reject(new Error('aborted'));
+    };
+    timer = setTimeout(() => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        resolve();
+    }, ms);
     if (signal) {
-        const onAbort = () => { clearTimeout(timer); reject(new Error('aborted')); };
-        if (signal.aborted) { clearTimeout(timer); reject(new Error('aborted')); return; }
         signal.addEventListener('abort', onAbort, { once: true });
     }
 });
@@ -467,7 +475,8 @@ const randomRequestKey = () => `vi-${Date.now()}-${Math.random().toString(16).sl
 export async function sendDoorRemoteCommand({ device, action = 'open', token, signal }) {
     if (!token || token !== attendanceSession()) throw new Error('auth');
     if (!device || !device.id) throw new Error('invalidDevice');
-    const protocol = String(device.protocol || (device.brand === 'hik' ? '14001' : '14002'));
+    const cachedDev = deviceCatalogCache.devices.find((d) => String(d.id) === String(device.id));
+    const protocol = String(device.protocol || (cachedDev && cachedDev.protocol) || (device.brand === 'hik' ? '14001' : '14002'));
 
     if (protocol === '14002') {
         const res = await httpsend.getData('DoorRemoteControlKey', {
@@ -546,7 +555,8 @@ export async function sendDoorRemoteCommand({ device, action = 'open', token, si
 export async function readDoorRemoteHistory({ device, size = 5, token, signal }) {
     if (!token || token !== attendanceSession()) throw new Error('auth');
     if (!device || !device.id) return [];
-    const protocol = String(device.protocol || (device.brand === 'hik' ? '14001' : '14002'));
+    const cachedDev = deviceCatalogCache.devices.find((d) => String(d.id) === String(device.id));
+    const protocol = String(device.protocol || (cachedDev && cachedDev.protocol) || (device.brand === 'hik' ? '14001' : '14002'));
     const route = protocol === '14002' ? 'DoorRemoteControlKey' : 'GetDoorZktCmdListKey';
     const params = protocol === '14002'
         ? { token, action: 'list', DevId: device.id, pageNo: 1, pageSize: size }

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../../i18n';
 import {
     ALARM_LEVEL_VISUALS,
@@ -150,15 +150,26 @@ export function CockpitPointBindingEditor({
         ? Array.from({ length: fixedCount }, (_, i) => (bindings[i] || { label: '', deviceId: '', deviceName: '', pointKey: '', pointLabel: '', unit: '' }))
         : (Array.isArray(bindings) ? bindings : []);
 
+    const inFlightDevIdsRef = useRef(new Set());
     const ensurePointsLoaded = (devId) => {
-        if (!devId || (pointsByDevId[devId] && pointsByDevId[devId].length > 0)) return;
-        fetchTelemetryDevicePoints('', devId)
+        const key = String(devId || '').trim();
+        if (!key) return;
+        if (Object.prototype.hasOwnProperty.call(pointsByDevId, key)) return;
+        if (inFlightDevIdsRef.current.has(key)) return;
+        inFlightDevIdsRef.current.add(key);
+        fetchTelemetryDevicePoints('', key)
             .then((pts) => {
-                if (Array.isArray(pts) && pts.length > 0) {
-                    setPointsByDevId((prev) => ({ ...prev, [devId]: pts }));
-                }
+                setPointsByDevId((prev) => ({
+                    ...prev,
+                    [key]: Array.isArray(pts) ? pts : [],
+                }));
             })
-            .catch(() => {});
+            .catch(() => {
+                // Keep uncached on network failure so manual retry can recover
+            })
+            .finally(() => {
+                inFlightDevIdsRef.current.delete(key);
+            });
     };
 
     useEffect(() => {
@@ -296,7 +307,7 @@ export function DcimKpiStrip({
     );
 
     const alarmAccent = summary.alarmCount > 0 ? '#f42e2e' : '#44d560';
-    const tempAccent = summary.avgTemp !== null && summary.avgTemp > 27 ? '#f3af2c' : '#38bdf8';
+    const tempAccent = '#38bdf8';
     const stats = (layout && layout.stats) || { it: 0, cooling: 0, power: 0 };
 
     if (topKind === 'moduleTitle') {

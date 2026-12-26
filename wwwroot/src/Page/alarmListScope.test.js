@@ -1,4 +1,4 @@
-import { expandAlarmAreaIds, filterAlarmListRows, normalizeAlarmListScope, selectAlarmDevices } from './alarmListScope';
+import { expandAlarmAreaIds, filterAlarmListRows, hasBindingLiveAlarm, normalizeAlarmListScope, selectAlarmDevices } from './alarmListScope';
 import { collectPreviewDataSourceGroups, groupPreviewSourcesByDataSource } from '../Assets/dataSource';
 import { applyGlobalDataSourceToShapes } from '../Assets/globalDataSource';
 
@@ -45,4 +45,19 @@ test('registers an alarm-only remote source and applies the global source overri
     const overridden = applyGlobalDataSourceToShapes([shape], '192.168.0.23');
     expect(overridden[0].moduleJson.attrs.alarmListFilter).toMatchObject({ areaIds: ['1'], deviceIds: ['11'], sourceHost: '192.168.0.23:8086' });
     expect(shape.moduleJson.attrs.alarmListFilter.sourceHost).toBe('192.168.0.22');
+});
+
+test('hasBindingLiveAlarm matches linked DCIM live alarms strictly by device id and metric/event identity', () => {
+    const liveAlarms = {
+        data: [
+            { DevId: '17', AlarmName: 'QF24 Fault', TypeName: '', TextMessage: '[Srv]Zone,PDU2,QF24 Fault,Minor,12-24 15:52:26' },
+            { DevId: '1', AlarmName: 'Fan1 Speed Low', TypeName: 'Low', TextMessage: '[Srv]Zone,AC1,Fan1 SpeedLow,Low,12-25 12:00:00', NotifyModeID: '901' },
+        ],
+    };
+    expect(hasBindingLiveAlarm({ key: '17', name: 'QF24 Fault' }, liveAlarms)).toBe(true);
+    expect(hasBindingLiveAlarm({ key: '16', name: 'QF24 Fault' }, liveAlarms)).toBe(false);
+    expect(hasBindingLiveAlarm({ key: '1', name: 'Fan1 Speed' }, liveAlarms)).toBe(true);
+    expect(hasBindingLiveAlarm({ key: '1', name: 'Fan2 Speed' }, liveAlarms)).toBe(false);
+    expect(hasBindingLiveAlarm({ eventskey: '901', eventsdevkey: '1', name: 'Any' }, liveAlarms)).toBe(true);
+    expect(hasBindingLiveAlarm({ key: '1', name: 'Fan1 Speed' }, { data: [] })).toBe(false);
 });

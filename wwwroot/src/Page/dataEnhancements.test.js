@@ -61,6 +61,8 @@ test('computeAggregateValue handles sum, max, avg, min, and countEq', () => {
     expect(computeAggregateValue([42, 68, 55], 'min')).toBe(42);
     expect(computeAggregateValue([10, 20, 30], 'avg')).toBe(20);
     expect(computeAggregateValue([0, 1, 1, 0], 'countEq', '1')).toBe(2);
+    expect(computeAggregateValue(['Closed', 'Open', 'Closed'], 'countEq', '1', ['1', '0', '1'])).toBe(2);
+    expect(computeAggregateValue(['Closed', 'Open', 'Closed'], 'countEq', 'Closed', ['1', '0', '1'])).toBe(2);
 });
 
 test('resolveChartPointLabel and applyBarThresholdColors customize chart display', () => {

@@ -15,6 +15,7 @@ const ignoredDirs = [
 const cjkRegex = /[\u3400-\u9fff\uf900-\ufaff]/;
 const replacementCharRegex = /\uFFFD/;
 const suspiciousMojibakeRegex = /[\u0400-\u04ff]/;
+const bomCharRegex = /\uFEFF/;
 
 const findings = [];
 
@@ -53,6 +54,9 @@ function scanFile(filePath) {
     }
     if (suspiciousMojibakeRegex.test(line)) {
       pushFinding('SUSPECT_MOJIBAKE', filePath, lineNumber, line);
+    }
+    if (bomCharRegex.test(line)) {
+      pushFinding('BOM', filePath, lineNumber, line);
     }
   });
 }
