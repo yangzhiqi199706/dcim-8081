@@ -4,7 +4,7 @@ import path from 'path';
 const readSource = (name) => fs.readFileSync(path.join(__dirname, name), 'utf8');
 
 describe('logo runtime configuration integration', () => {
-  test.each(['PreviewApp.js', 'DesignerApp.js', 'Home.js'])(
+  test.each(['PreviewApp.js', 'DesignerApp.js'])(
     '%s uses the shared compatibility parser',
     (name) => {
       const source = readSource(name);

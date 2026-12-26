@@ -1,4 +1,5 @@
 import { createMetricReader, isLiveMetric, metricBindings, renderLiveMetric } from './liveMetrics';
+import { safeNormalizeDataSourceHost } from '../Assets/dataSource';
 import { bubbleAlarm } from './bubble';
 import { applyConnection, connectionIssue } from './deviceConnection';
 import { readSamples } from './thermal/model.js';
@@ -193,6 +194,7 @@ export const createProtocolNormalizer = (normalize = normalizeProtocol) => {
     };
 };
 
+const parsedCommandCache = new WeakMap();
 const parsedHistoryCache = new WeakMap();
 
 const parseHistoryTimestampMs = (raw) => {
@@ -495,10 +497,22 @@ export default {
         // console.log(newProcotol);
 
 
-        // Comment translated to English.
-        const dealParam = (val, type = '') => {
+        const protocolCodeByDevId = new Map();
+        if (Array.isArray(allDevcom && allDevcom.data)) {
+            allDevcom.data.forEach((row) => {
+                if (!row) return;
+                const devKey = normalizeValue(row.DevID);
+                if (devKey && row.ProtocolCode !== undefined && row.ProtocolCode !== null && !protocolCodeByDevId.has(devKey)) {
+                    protocolCodeByDevId.set(devKey, row.ProtocolCode);
+                }
+            });
+        }
+
+        const dealParam = (val, type = '', preParsedRaw = null) => {
             let jsonarr;
-            if (val.LastReceiveData || val.Data) {
+            if (preParsedRaw && typeof preParsedRaw === 'object') {
+                jsonarr = { ...preParsedRaw };
+            } else if (val.LastReceiveData || val.Data) {
                 jsonarr = parseRawParamObject(val);
             }
             jsonarr = toObjectRecord(jsonarr);
@@ -513,11 +527,6 @@ export default {
             }
         }
 
-        // Comment translated to English.
-        // Comment translated to English.
-        // Comment translated to English.
-        // Comment translated to English.
-        // Comment translated to English.
         const setDataNewVal = (CommandType, ProtocolCode, jsonarr, DevID = '') => {
             jsonarr = toObjectRecord(jsonarr);
             if (String(CommandType) === '3') {
@@ -541,17 +550,12 @@ export default {
                     }
                 }
             } else {
-                let findcodeIndex = -1;
-                if (DevID) {// Comment translated to English.
-                    findcodeIndex = allDevcom.data.findIndex(v => sameId(v.DevID, DevID))
-                    if (findcodeIndex !== -1) ProtocolCode = allDevcom.data[findcodeIndex]['ProtocolCode'];
+                if (DevID) {
+                    const mappedCode = protocolCodeByDevId.get(normalizeValue(DevID));
+                    if (mappedCode !== undefined) ProtocolCode = mappedCode;
                 }
                 for (let key in jsonarr) {
                     let findtxtArr = getProcotol(CommandType, ProtocolCode, key);
-                    // console.log(CommandType)
-                    // console.log(ProtocolCode)
-                    // console.log(key)
-                    // Comment translated to English.
                     if (findtxtArr) {
                         let findtxt = '';
                         let valueStr = normalizeValue(jsonarr[key]);
@@ -579,29 +583,9 @@ export default {
             return jsonarr;
         }
 
-        // Comment translated to English.
-        // Comment translated to English.
-        // Comment translated to English.
-        // Comment translated to English.
-        // Comment translated to English.
-        // Comment translated to English.
-        //     'ProtocolData':value.ProtocolCode,
-        // Comment translated to English.
-        // Comment translated to English.
-        // Comment translated to English.
-        // Comment translated to English.
-        // }
         const getProcotol = (recvType, ProtocolCode, keyName) => {
             if (!newProcotol) return false;
-            // console.log(newProcotol)
-            // Comment translated to English.
-            //     console.log(recvType)
-            //     console.log(ProtocolCode)
-            //     console.log(keyName)
-            // }
             let findkey = newProcotol.find(v => normalizeValue(v.ProtocolCode) === normalizeValue(ProtocolCode) && normalizeValue(v.comType) === normalizeValue(recvType) && normalizeValue(v.keyName) === normalizeValue(keyName));
-            // console.log(newProcotol);
-            // Comment translated to English.
             return findkey;
         }
 
@@ -617,21 +601,73 @@ export default {
             }
         };
 
-        // Comment translated to English.
+        // Memoize parsed command rows and index by DevID without mutating allDevcom.data in place.
         const dealCommandData = () => {
-            if (!Array.isArray(allDevcom && allDevcom.data)) return [];
-            allDevcom.data.forEach((value) => {
-                value.rawCollectData = parseRawParamObject(value);
-                value.collectData = dealParam(value, value.CommandType)// Comment translated to English.
-            })
-            return allDevcom.data;
-        }
-        let newCommandData = dealCommandData();
-
-        // Memoize parsed history rows and index by DevID to avoid re-cloning on every 5s poll.
-        const dealHistoryData = () => {
-            if (!histroydata || !Array.isArray(histroydata.data) || histroydata.data.length === 0) {
+            if (!allDevcom || !Array.isArray(allDevcom.data) || allDevcom.data.length === 0) {
                 return { rows: [], byDevId: new Map() };
+            }
+            const cached = parsedCommandCache.get(allDevcom);
+            if (
+                cached
+                && cached.dataRef === allDevcom.data
+                && cached.length === allDevcom.data.length
+                && cached.protocol === newProcotol
+                && cached.snmp === snmplist
+                && allDevcom.data.every((item, idx) => (
+                    item === cached.itemRefs[idx]
+                    && (item ? item.LastReceiveData : undefined) === cached.lastReceiveRefs[idx]
+                    && (item ? item.Data : undefined) === cached.dataStrRefs[idx]
+                ))
+            ) {
+                return cached.result;
+            }
+            const byDevId = new Map();
+            const itemRefs = new Array(allDevcom.data.length);
+            const lastReceiveRefs = new Array(allDevcom.data.length);
+            const dataStrRefs = new Array(allDevcom.data.length);
+            const rows = allDevcom.data.map((value, idx) => {
+                itemRefs[idx] = value;
+                lastReceiveRefs[idx] = value ? value.LastReceiveData : undefined;
+                dataStrRefs[idx] = value ? value.Data : undefined;
+                if (!value || typeof value !== 'object') return value;
+                const rawCollectData = parseRawParamObject(value);
+                const collectData = dealParam(value, value.CommandType, rawCollectData);
+                const cloned = {
+                    ...value,
+                    rawCollectData,
+                    collectData,
+                };
+                const devKey = normalizeValue(cloned.DevID);
+                if (devKey) {
+                    if (!byDevId.has(devKey)) byDevId.set(devKey, []);
+                    byDevId.get(devKey).push(cloned);
+                }
+                return cloned;
+            });
+            const result = { rows, byDevId };
+            parsedCommandCache.set(allDevcom, {
+                dataRef: allDevcom.data,
+                length: allDevcom.data.length,
+                protocol: newProcotol,
+                snmp: snmplist,
+                itemRefs,
+                lastReceiveRefs,
+                dataStrRefs,
+                result,
+            });
+            return result;
+        };
+        const parsedCommands = dealCommandData();
+        let newCommandData = parsedCommands.rows;
+        const commandByDevId = parsedCommands.byDevId;
+
+        // Memoize parsed history rows and index by DevID lazily (skipped when readerOnly or no history widgets run).
+        let lazyParsedHistory = null;
+        const getParsedHistory = () => {
+            if (lazyParsedHistory) return lazyParsedHistory;
+            if (!histroydata || !Array.isArray(histroydata.data) || histroydata.data.length === 0) {
+                lazyParsedHistory = { rows: [], byDevId: new Map() };
+                return lazyParsedHistory;
             }
             const cached = parsedHistoryCache.get(histroydata);
             if (
@@ -641,7 +677,8 @@ export default {
                 && cached.protocol === newProcotol
                 && cached.snmp === snmplist
             ) {
-                return cached.result;
+                lazyParsedHistory = cached.result;
+                return lazyParsedHistory;
             }
             const byDevId = new Map();
             const rows = histroydata.data.map((value) => {
@@ -650,7 +687,7 @@ export default {
                     ? value.CommandType
                     : (value.CommType !== undefined ? value.CommType : '');
                 const rawCollectData = parseRawParamObject(value);
-                const collectData = dealParam(value, cmdType === '0' ? '3' : cmdType);
+                const collectData = dealParam(value, cmdType === '0' ? '3' : cmdType, rawCollectData);
                 const cloned = {
                     ...value,
                     rawCollectData,
@@ -671,11 +708,9 @@ export default {
                 snmp: snmplist,
                 result,
             });
-            return result;
+            lazyParsedHistory = result;
+            return lazyParsedHistory;
         };
-        const parsedHistory = dealHistoryData();
-        let newHistoryData = parsedHistory.rows;
-        const historyByDevId = parsedHistory.byDevId;
 
 
         // Comment translated to English.
@@ -748,18 +783,21 @@ export default {
             return (nowMs - sampleMs) > timeoutSeconds * 1000;
         };
         const findCommandRecord = (element) => {
-            if (!Array.isArray(newCommandData)) return null;
-            const hasCmdType = element && normalizeValue(element.cmdtype) !== '';
-            const matchesDevice = (v) => v && sameId(v.DevID, element.key) && (!hasCmdType || sameId(v.CommandType, element.cmdtype));
-            const withOwnCollect = newCommandData.find((v) => matchesDevice(v) && hasOwnValue(v.collectData, element.name));
+            if (!element) return null;
+            const devKey = normalizeValue(element.key !== undefined ? element.key : element.devkey);
+            const devRows = commandByDevId.get(devKey);
+            if (!devRows || devRows.length === 0) return null;
+            const hasCmdType = normalizeValue(element.cmdtype) !== '';
+            const matchesCmd = (v) => v && (!hasCmdType || sameId(v.CommandType, element.cmdtype));
+            const withOwnCollect = devRows.find((v) => matchesCmd(v) && hasOwnValue(v.collectData, element.name));
             if (withOwnCollect) return withOwnCollect;
-            const withOwnRaw = newCommandData.find((v) => (
-                matchesDevice(v)
+            const withOwnRaw = devRows.find((v) => (
+                matchesCmd(v)
                 && v.rawCollectData
                 && Object.prototype.hasOwnProperty.call(v.rawCollectData, element.name)
             ));
             if (withOwnRaw) return withOwnRaw;
-            return newCommandData.find(matchesDevice) || null;
+            return devRows.find(matchesCmd) || null;
         };
 
         // Comment translated to English.
@@ -934,12 +972,130 @@ export default {
         // console.log(newCommandData)
         // console.log(newHistoryData)
 
+        const paramById = new Map();
+        if (paramdata && Array.isArray(paramdata.data)) {
+            paramdata.data.forEach((row) => {
+                if (row && row.id !== undefined && row.id !== null) {
+                    paramById.set(normalizeValue(row.id), row);
+                }
+            });
+        }
+
+        const readLocalField = (binding, fieldName) => {
+            if (!binding || typeof binding !== 'object') return null;
+            if (binding.parkey) {
+                const foundParam = paramById.get(normalizeValue(binding.parkey));
+                return foundParam ? stripUnitText(foundParam.Result) : null;
+            }
+            const devId = binding.key !== undefined ? binding.key : binding.devkey;
+            if (devId === undefined || devId === null) return null;
+            const devRows = commandByDevId.get(normalizeValue(devId));
+            if (!devRows || devRows.length === 0) return null;
+            const wantedCmd = normalizeValue(binding.cmdtype);
+            let matchedRow = null;
+            if (wantedCmd) {
+                matchedRow = devRows.find((v) => v && sameId(v.CommandType, wantedCmd) && hasOwnValue(v[fieldName], binding.name)) || null;
+            }
+            if (!matchedRow) {
+                matchedRow = devRows.find((v) => v && hasOwnValue(v[fieldName], binding.name)) || null;
+            }
+            if (!matchedRow) return null;
+            return stripUnitText(matchedRow[fieldName][binding.name]);
+        };
+
+        const readLocalHistorySeries = (binding, range = 'hour') => {
+            if (!binding || typeof binding !== 'object') return [];
+            const normalizedRange = range === 'day' || range === 'month' ? range : 'hour';
+            const nowMs = Number.isFinite(previewContext.now) ? previewContext.now : Date.now();
+            const windowMs = normalizedRange === 'month'
+                ? 30 * 86400000
+                : (normalizedRange === 'day' ? 7 * 86400000 : 24 * 3600000);
+            const allSamples = [];
+
+            const paramId = binding.paramskey !== undefined ? binding.paramskey : binding.parkey;
+            if (paramId !== undefined && paramId !== null && String(paramId).trim() !== '') {
+                const paramRows = historyparamdata && Array.isArray(historyparamdata.data) ? historyparamdata.data : [];
+                paramRows.forEach((row) => {
+                    if (!row || !sameId(row.ParamId, paramId)) return;
+                    const ts = parseHistoryTimestampMs(row.Day || row.create_time);
+                    if (ts === null) return;
+                    const num = parseFloat(stripUnitText(row.Result));
+                    if (!Number.isFinite(num)) return;
+                    allSamples.push({ ts, value: num });
+                });
+            } else {
+                const devId = binding.key !== undefined ? binding.key : binding.devkey;
+                const metricName = binding.name;
+                if (devId === undefined || devId === null || !metricName) return [];
+                const devRows = getParsedHistory().byDevId.get(normalizeValue(devId)) || [];
+                if (devRows.length === 0) return [];
+                const wantedCmd = normalizeValue(binding.cmdtype);
+                const extractRowSamples = (rows) => {
+                    const out = [];
+                    rows.forEach((row) => {
+                        if (!row) return;
+                        const dataObj = hasOwnValue(row.collectData, metricName)
+                            ? row.collectData
+                            : (hasOwnValue(row.rawCollectData, metricName) ? row.rawCollectData : null);
+                        if (!dataObj) return;
+                        const ts = parseHistoryTimestampMs(row.create_time || row.CollectTime || row.ReceiveTime);
+                        if (ts === null) return;
+                        const num = parseFloat(stripUnitText(dataObj[metricName]));
+                        if (!Number.isFinite(num)) return;
+                        out.push({ ts, value: num });
+                    });
+                    return out;
+                };
+                let matchedRows = devRows;
+                if (wantedCmd) {
+                    const cmdFiltered = devRows.filter((row) => {
+                        const rowCmd = normalizeValue(row.CommType !== undefined ? row.CommType : row.CommandType);
+                        return rowCmd === wantedCmd || (wantedCmd === '3' && rowCmd === '0');
+                    });
+                    const cmdSamples = extractRowSamples(cmdFiltered);
+                    if (cmdSamples.length > 0) {
+                        cmdSamples.forEach((s) => allSamples.push(s));
+                        matchedRows = null;
+                    }
+                }
+                if (matchedRows) {
+                    extractRowSamples(matchedRows).forEach((s) => allSamples.push(s));
+                }
+            }
+
+            if (allSamples.length === 0) return [];
+            allSamples.sort((a, b) => a.ts - b.ts);
+            const lowerBound = nowMs - windowMs - (normalizedRange === 'hour' ? 3600000 : 0);
+            const upperBound = nowMs + 2 * 3600000;
+            let windowed = allSamples.filter((s) => s.ts >= lowerBound && s.ts <= upperBound);
+            if (windowed.length === 0) {
+                const latestTs = allSamples[allSamples.length - 1].ts;
+                windowed = allSamples.filter((s) => s.ts >= latestTs - windowMs);
+            }
+            if (windowed.length === 0) return [];
+
+            if (normalizedRange === 'hour') {
+                const hourly = aggregateSamplesIntoBuckets(windowed, 'hour', 24);
+                if (hourly.length >= 4 || windowed.length < 2) return hourly;
+                return aggregateSamplesIntoBuckets(windowed, 'tenMin', 24);
+            }
+            const maxDays = normalizedRange === 'month' ? 30 : 7;
+            const daily = aggregateSamplesIntoBuckets(windowed, 'day', maxDays);
+            if (daily.length >= 2 || windowed.length < 2) return daily;
+            return aggregateSamplesIntoBuckets(windowed, 'hour', 24);
+        };
+
         let reader;
         const getReader = () => {
-            if (!reader) reader = createMetricReader(newCommandData, paramdata && paramdata.data, previewContext);
+            if (!reader) {
+                reader = createMetricReader(newCommandData, paramdata && paramdata.data, previewContext);
+                reader.readFromField = readLocalField;
+                reader.readHistorySeries = readLocalHistorySeries;
+            }
             return reader;
         };
         if (previewContext.readerOnly) return getReader();
+        const currentHostNorm = safeNormalizeDataSourceHost(previewContext.sourceHost);
         let newimages = [];
         iamges.forEach((shapeProps) => {
             if (shapeProps.moduleJson) {
@@ -976,15 +1132,7 @@ export default {
                 const dataKey = moduleAttrs.dataKey;// Comment translated to English.
                 if (firstChild.className === 'Echart' && firstChild.attrs && firstChild.attrs.secondaryDataKey) {
                     const secBinding = firstChild.attrs.secondaryDataKey;
-                    const secDevId = secBinding.key !== undefined ? secBinding.key : secBinding.devkey;
-                    let secVal = null;
-                    if (secBinding.parkey && paramdata && Array.isArray(paramdata.data)) {
-                        const fp = paramdata.data.find((v) => sameId(v.id, secBinding.parkey));
-                        if (fp) secVal = stripUnitText(fp.Result);
-                    } else if (newCommandData && secDevId !== undefined) {
-                        const idx = newCommandData.findIndex((v) => sameId(v.DevID, secDevId) && hasOwnValue(v.collectData, secBinding.name));
-                        if (idx > -1) secVal = stripUnitText(newCommandData[idx].collectData[secBinding.name]);
-                    }
+                    const secVal = readLocalField(secBinding, 'collectData');
                     if (secVal !== null && secVal !== undefined && String(secVal).trim() !== '') {
                         const secUnit = firstChild.attrs.secondaryUnit ? ` ${firstChild.attrs.secondaryUnit}` : '';
                         firstChild.attrs.subtitleText = `${secVal}${secUnit}`;
@@ -993,98 +1141,34 @@ export default {
                 if (isIndustrialWidgetClass(firstChild.className)) {
                     const readFromField = (binding, fieldName) => {
                         if (!binding || typeof binding !== 'object') return null;
-                        if (binding.parkey && paramdata && Array.isArray(paramdata.data)) {
-                            const foundParam = paramdata.data.find((v) => sameId(v.id, binding.parkey));
-                            return foundParam ? stripUnitText(foundParam.Result) : null;
+                        if (binding.sourceHost !== undefined && typeof previewContext.readerFor === 'function') {
+                            const targetHost = safeNormalizeDataSourceHost(binding.sourceHost);
+                            if (targetHost !== currentHostNorm) {
+                                const remoteReader = previewContext.readerFor(targetHost);
+                                if (!remoteReader) return null;
+                                if (typeof remoteReader.readFromField === 'function') {
+                                    return remoteReader.readFromField(binding, fieldName);
+                                }
+                                const sample = remoteReader(binding);
+                                return sample ? (fieldName === 'rawCollectData' ? sample.raw : sample.value) : null;
+                            }
                         }
-                        const devId = binding.key !== undefined ? binding.key : binding.devkey;
-                        if (!newCommandData || devId === undefined) return null;
-                        const idx = newCommandData.findIndex((v) => sameId(v.DevID, devId) && hasOwnValue(v[fieldName], binding.name));
-                        if (idx === -1) return null;
-                        return stripUnitText(newCommandData[idx][fieldName][binding.name]);
+                        return readLocalField(binding, fieldName);
                     };
                     const readBindingValue = (binding) => readFromField(binding, 'collectData');
                     const readRawBindingValue = (binding) => readFromField(binding, 'rawCollectData');
                     const readHistorySeries = (binding, range = 'hour') => {
                         if (!binding || typeof binding !== 'object') return [];
-                        const normalizedRange = range === 'day' || range === 'month' ? range : 'hour';
-                        const nowMs = Number.isFinite(previewContext.now) ? previewContext.now : Date.now();
-                        const windowMs = normalizedRange === 'month'
-                            ? 30 * 86400000
-                            : (normalizedRange === 'day' ? 7 * 86400000 : 24 * 3600000);
-                        const allSamples = [];
-
-                        const paramId = binding.paramskey !== undefined ? binding.paramskey : binding.parkey;
-                        if (paramId !== undefined && paramId !== null && String(paramId).trim() !== '') {
-                            const paramRows = historyparamdata && Array.isArray(historyparamdata.data) ? historyparamdata.data : [];
-                            paramRows.forEach((row) => {
-                                if (!row || !sameId(row.ParamId, paramId)) return;
-                                const ts = parseHistoryTimestampMs(row.Day || row.create_time);
-                                if (ts === null) return;
-                                const num = parseFloat(stripUnitText(row.Result));
-                                if (!Number.isFinite(num)) return;
-                                allSamples.push({ ts, value: num });
-                            });
-                        } else {
-                            const devId = binding.key !== undefined ? binding.key : binding.devkey;
-                            const metricName = binding.name;
-                            if (devId === undefined || devId === null || !metricName) return [];
-                            const devRows = historyByDevId.get(normalizeValue(devId)) || [];
-                            if (devRows.length === 0) return [];
-                            const wantedCmd = normalizeValue(binding.cmdtype);
-                            const extractRowSamples = (rows) => {
-                                const out = [];
-                                rows.forEach((row) => {
-                                    if (!row) return;
-                                    const dataObj = hasOwnValue(row.collectData, metricName)
-                                        ? row.collectData
-                                        : (hasOwnValue(row.rawCollectData, metricName) ? row.rawCollectData : null);
-                                    if (!dataObj) return;
-                                    const ts = parseHistoryTimestampMs(row.create_time || row.CollectTime || row.ReceiveTime);
-                                    if (ts === null) return;
-                                    const num = parseFloat(stripUnitText(dataObj[metricName]));
-                                    if (!Number.isFinite(num)) return;
-                                    out.push({ ts, value: num });
-                                });
-                                return out;
-                            };
-                            let matchedRows = devRows;
-                            if (wantedCmd) {
-                                const cmdFiltered = devRows.filter((row) => {
-                                    const rowCmd = normalizeValue(row.CommType !== undefined ? row.CommType : row.CommandType);
-                                    return rowCmd === wantedCmd || (wantedCmd === '3' && rowCmd === '0');
-                                });
-                                const cmdSamples = extractRowSamples(cmdFiltered);
-                                if (cmdSamples.length > 0) {
-                                    cmdSamples.forEach((s) => allSamples.push(s));
-                                    matchedRows = null;
-                                }
-                            }
-                            if (matchedRows) {
-                                extractRowSamples(matchedRows).forEach((s) => allSamples.push(s));
+                        if (binding.sourceHost !== undefined && typeof previewContext.readerFor === 'function') {
+                            const targetHost = safeNormalizeDataSourceHost(binding.sourceHost);
+                            if (targetHost !== currentHostNorm) {
+                                const remoteReader = previewContext.readerFor(targetHost);
+                                return remoteReader && typeof remoteReader.readHistorySeries === 'function'
+                                    ? remoteReader.readHistorySeries(binding, range)
+                                    : [];
                             }
                         }
-
-                        if (allSamples.length === 0) return [];
-                        allSamples.sort((a, b) => a.ts - b.ts);
-                        const lowerBound = nowMs - windowMs - (normalizedRange === 'hour' ? 3600000 : 0);
-                        const upperBound = nowMs + 2 * 3600000;
-                        let windowed = allSamples.filter((s) => s.ts >= lowerBound && s.ts <= upperBound);
-                        if (windowed.length === 0) {
-                            const latestTs = allSamples[allSamples.length - 1].ts;
-                            windowed = allSamples.filter((s) => s.ts >= latestTs - windowMs);
-                        }
-                        if (windowed.length === 0) return [];
-
-                        if (normalizedRange === 'hour') {
-                            const hourly = aggregateSamplesIntoBuckets(windowed, 'hour', 24);
-                            if (hourly.length >= 4 || windowed.length < 2) return hourly;
-                            return aggregateSamplesIntoBuckets(windowed, 'tenMin', 24);
-                        }
-                        const maxDays = normalizedRange === 'month' ? 30 : 7;
-                        const daily = aggregateSamplesIntoBuckets(windowed, 'day', maxDays);
-                        if (daily.length >= 2 || windowed.length < 2) return daily;
-                        return aggregateSamplesIntoBuckets(windowed, 'hour', 24);
+                        return readLocalHistorySeries(binding, range);
                     };
                     newimages.push(resolveIndustrialWidgetPreview(newshapeProps, readBindingValue, readRawBindingValue, alarmdata, readHistorySeries));
                     return;
@@ -1112,21 +1196,8 @@ export default {
                     switch (dataType) {
                         case 'dataKey':// Comment translated to English.
                             if (dataKey.length > 1 && moduleAttrs.dataFormat && moduleAttrs.dataFormat.aggregateMode && moduleAttrs.dataFormat.aggregateMode !== 'single') {
-                                const displayVals = dataKey.map((dk) => {
-                                    if (dk.parkey && paramdata && Array.isArray(paramdata.data)) {
-                                        const fp = paramdata.data.find((v) => sameId(v.id, dk.parkey));
-                                        return fp ? stripUnitText(fp.Result) : null;
-                                    }
-                                    const did = dk.key !== undefined ? dk.key : dk.devkey;
-                                    const idx = newCommandData ? newCommandData.findIndex((v) => sameId(v.DevID, did) && hasOwnValue(v.collectData, dk.name)) : -1;
-                                    return idx > -1 ? stripUnitText(newCommandData[idx].collectData[dk.name]) : null;
-                                });
-                                const rawVals = dataKey.map((dk) => {
-                                    if (dk.parkey) return null;
-                                    const did = dk.key !== undefined ? dk.key : dk.devkey;
-                                    const idx = newCommandData ? newCommandData.findIndex((v) => sameId(v.DevID, did) && hasOwnValue(v.rawCollectData, dk.name)) : -1;
-                                    return idx > -1 ? stripUnitText(newCommandData[idx].rawCollectData[dk.name]) : null;
-                                });
+                                const displayVals = dataKey.map((dk) => readLocalField(dk, 'collectData'));
+                                const rawVals = dataKey.map((dk) => (dk && dk.parkey ? null : readLocalField(dk, 'rawCollectData')));
                                 const agg = computeAggregateValue(displayVals, moduleAttrs.dataFormat.aggregateMode, moduleAttrs.dataFormat.countTarget, rawVals);
                                 if (firstChild.className === 'Echart') {
                                     firstChild.attrs.data = agg;
@@ -1189,6 +1260,7 @@ export default {
                                     }
                                 }
                                 datatime = datatime.reverse();
+                                const historyDevMap = type === 'cusparam' ? null : getParsedHistory().byDevId;
                                 dataKey.forEach((el, pointIdx) => {
                                     const chartAliases = newshapeProps.moduleJson.children[0].attrs.chartAliases;
                                     const defaultLineLabel = el.dev ? `${el.dev}=${el.name}` : el.name;
@@ -1198,7 +1270,7 @@ export default {
                                     if (type === 'cusparam') {
                                         res.data = historyparamdata.data.filter(v => v && sameId(v.ParamId, el.paramskey));
                                     } else {
-                                        res.data = newHistoryData.filter(v => v && sameId(v.DevID, el.devkey));
+                                        res.data = historyDevMap.get(normalizeValue(el.devkey)) || [];
                                     }
                                     let linethis = {
                                         "name": resolveChartPointLabel(el, pointIdx, defaultLineLabel, chartAliases),
@@ -1267,7 +1339,6 @@ export default {
                                 newshapeProps.moduleJson.children[0].attrs.xdata = datatime;
                                 newimages.push(newshapeProps);
                             }
-                            // Comment translated to English.
                             if (newshapeProps.moduleJson.children[0].className === 'Echart' && newshapeProps.moduleJson.children[0].attrs.cat === 'bar') {
                                 const chartAliases = newshapeProps.moduleJson.children[0].attrs.chartAliases;
                                 const barEntries = [];
@@ -1279,13 +1350,12 @@ export default {
                                     let defaultLabel = element.dev ? element.dev + '-' + element.name : element.name;
                                     let issue = '';
                                     if (type === 'cusparam') {
-                                        const row = paramdata && Array.isArray(paramdata.data)
-                                            && paramdata.data.find(v => v && sameId(v.id, element.paramskey));
+                                        const row = paramById.get(normalizeValue(element.paramskey));
                                         if (row) val = parseFloat(row.Result);
                                     } else {
                                         issue = connectionIssue(previewContext.connection, element, 'bar', ttl);
-                                        const row = newCommandData.find(v => sameId(v.DevID, element.devkey || element.key)
-                                            && (!element.cmdtype || sameId(v.CommandType, element.cmdtype))
+                                        const devRows = commandByDevId.get(normalizeValue(element.devkey || element.key)) || [];
+                                        const row = devRows.find(v => (!element.cmdtype || sameId(v.CommandType, element.cmdtype))
                                             && (!element.commandId || sameId(v.id, element.commandId))
                                             && hasOwnValue(v.collectData, element.name));
                                         if (row && row.DeviceName) defaultLabel = row.DeviceName + '-' + element.name;
@@ -1305,18 +1375,12 @@ export default {
                                     issues.has(name) ? name + ' [' + issues.get(name) + ']' : name);
                                 newimages.push(newshapeProps);
                             }
-                            // Comment translated to English.
                             break;
                         case 'dataDevKey':// Comment translated to English.
                             let element = dataKey[0];
-                            // let res = await httpsend.getData('GetDeviceCommandListKey', {
-                            //     DevID: element.key,
-                            //     ComboBox: '1'
-                            // })
                             let res = {
-                                data: []
+                                data: commandByDevId.get(normalizeValue(element.key)) || []
                             };
-                            res.data = newCommandData.filter(v => sameId(v.DevID, element.key));
                             if (res.data) {
                                 // Comment translated to English.
                                 if (newshapeProps.moduleJson.children[0].className === 'wetHtml') {// Comment translated to English.

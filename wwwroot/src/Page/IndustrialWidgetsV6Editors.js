@@ -273,6 +273,23 @@ export function EnvRadarCardEditor({ shape, onChange }) {
                         <input type="number" min="0" max="100" value={ax.score} onChange={(e) => updateAxis(idx, { score: Number(e.target.value) })} />
                     </div>
                     <div className="attrBox">
+                        <label>{t('industrialWidgetsV6.idealRange')}</label>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                            <input
+                                type="number"
+                                style={{ width: '50%' }}
+                                value={ax.idealMin}
+                                onChange={(e) => updateAxis(idx, { idealMin: Number(e.target.value) })}
+                            />
+                            <input
+                                type="number"
+                                style={{ width: '50%' }}
+                                value={ax.idealMax}
+                                onChange={(e) => updateAxis(idx, { idealMax: Number(e.target.value) })}
+                            />
+                        </div>
+                    </div>
+                    <div className="attrBox">
                         <label>{t('industrialWidgetsV6.bindPoint')}</label>
                         <PointBindControl
                             compact

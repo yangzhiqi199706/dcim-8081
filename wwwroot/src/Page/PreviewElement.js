@@ -1123,7 +1123,14 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
                     } else if (Ele === 'thermalMap') {
-                        return <ThermalMap key={i} shape={shapeProps} prepared={prepared} />;
+                        return <ThermalMap
+                            key={i}
+                            shape={shapeProps}
+                            prepared={prepared}
+                            aboveHtmlOverlay={aboveHtmlOverlay}
+                            HtmlContainer={aboveHtmlOverlay ? Html : null}
+                            htmlDivProps={htmlLayerProps}
+                        />;
                     } else if (Ele === 'pageCarousel') {
                         return <Fragment key={i}>
                             <Html divProps={htmlLayerProps}>

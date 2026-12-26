@@ -630,6 +630,7 @@ const enUS = {
     preview: 'Preview',
     resetView: 'Reset View',
     close: 'Close',
+    listSeparator: ', ',
   },
   dataSource: {
     title: 'Data Source Settings',
@@ -1835,6 +1836,7 @@ const enUS = {
     neighborFrontOnly: "Rear of {front}",
     neighborSingle: "Only device in row",
     locateInside: "Locate Inside",
+    close: "Close",
     closeCard: "Close Details",
     frontDoorTitle: "Front End Door",
     rearDoorTitle: "Rear End Door",
@@ -2351,6 +2353,7 @@ const enUS = {
     accentColor: "Accent Color",
     axisLabel: "Dimension Label",
     baseScore: "Base Score",
+    idealRange: "Ideal Range (Min / Max)",
     addAxis: "Add Dimension",
     mapImage: "Upload 3D / Floorplan Image",
     showZoneFilter: "Show Zone Filter",

@@ -449,6 +449,21 @@ export const resolveV6IndustrialWidgetPreview = (cls, shapeProps, mAttrs, bindin
         cfg.axes = cfg.axes.map((ax) => {
             const next = { ...ax };
             const keys = ax.dataKey ? [ax.dataKey] : [];
+            if (ax.dataKey) {
+                const rawVal = readPointValue(ax.dataKey);
+                const num = parseNumericCandidate(rawVal);
+                if (num !== null) {
+                    next.liveValue = num;
+                    next.liveDisplayValue = formatDataTextValue(num, {
+                        suffix: ax.unit || '',
+                        decimals: ax.decimals !== undefined ? ax.decimals : 1,
+                        emptyText: '--',
+                    }).text;
+                } else if (rawVal !== null && rawVal !== undefined && String(rawVal).trim() !== '') {
+                    next.liveDisplayValue = String(rawVal).trim();
+                }
+            }
+            // Rule #15: axis score and alarm state drop strictly on DCIM live alarms
             next.activeAlarm = hasBindingLiveAlarm(keys, alarmData);
             if (next.activeAlarm) {
                 next.score = ax.alarmScore;

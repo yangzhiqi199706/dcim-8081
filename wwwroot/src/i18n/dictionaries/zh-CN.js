@@ -630,6 +630,7 @@ const zhCN = {
     preview: '预览',
     resetView: '返回原点',
     close: '关闭',
+    listSeparator: '、',
   },
   dataSource: {
     title: '数据源设置',
@@ -1835,6 +1836,7 @@ const zhCN = {
     neighborFrontOnly: "紧邻 {front} 后端",
     neighborSingle: "该排唯一设备",
     locateInside: "内部定位",
+    close: "关闭",
     closeCard: "关闭详情",
     frontDoorTitle: "前端门配置",
     rearDoorTitle: "后端门配置",
@@ -2351,6 +2353,7 @@ const zhCN = {
     accentColor: "主题色",
     axisLabel: "维度名称",
     baseScore: "基准健康分",
+    idealRange: "理想区间（最小 / 最大）",
     addAxis: "新增评估维度",
     mapImage: "上传机房3D/平面底图",
     showZoneFilter: "显示区域筛选栏",

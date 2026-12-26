@@ -21,6 +21,7 @@ export default function OutlineEditor({ surface, failure, c, points, save, close
     // Hide the old grid and contour so the new outline can follow the floor plan.
     const alpha = node.opacity();
     node.opacity(0);
+    if (typeof surface.setHidden === 'function') surface.setHidden(true);
     function update() {
       const stage = node.getStage();
       if (!stage) return close();
@@ -34,6 +35,7 @@ export default function OutlineEditor({ surface, failure, c, points, save, close
     window.addEventListener('resize', update);
     return () => {
       node.opacity(alpha);
+      if (typeof surface.setHidden === 'function') surface.setHidden(false);
       window.removeEventListener('resize', update);
     };
   }, [node]);

@@ -1,6 +1,6 @@
 import { tr } from '../../i18n/dictionaries/thermal.js';
 import { boundary, surfaces } from './outline.js';
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { Image, Label, Tag, Text } from 'react-konva';
 import { planes, rectZone, zone, clamp, config, position, quality, indexOf, center, colorOpacity, useAisles } from './model.js';
 import { createFieldJob, makeField, sample, rgb, perimeter } from './field.js';
@@ -251,13 +251,24 @@ export function prepareThermalField(shape) {
   };
 }
 
-export default function ThermalMap({ shape, editing = false, active = false, prepared }) {
+export default function ThermalMap({
+  shape,
+  editing = false,
+  active = false,
+  prepared,
+  aboveHtmlOverlay = false,
+  HtmlContainer = null,
+  htmlDivProps = null,
+}) {
   const { attrs, w, h, c, bar, aspect } = dimensions(shape);
   const [selected, select] = useState(() => selectedCell(shape.id)),
-    [tip, showTip] = useState(null);
+    [tip, showTip] = useState(null),
+    [outlineHidden, setOutlineHidden] = useState(false);
   const [layer, change] = useState(c.plane),
     [mode, switchMode] = useState(c.mode);
   const [now, tick] = useState(Date.now);
+  const htmlCanvasRef = useRef(null);
+  const isPromoted = Boolean(aboveHtmlOverlay && HtmlContainer);
   if (!editing) {
     c.plane = layer;
     c.mode = mode;
@@ -299,6 +310,17 @@ export default function ThermalMap({ shape, editing = false, active = false, pre
     [signature],
   );
   useEffect(() => {
+    if (!isPromoted || !htmlCanvasRef.current || !canvas) return;
+    const target = htmlCanvasRef.current;
+    if (target.width !== canvas.width) target.width = canvas.width;
+    if (target.height !== canvas.height) target.height = canvas.height;
+    const ctx = target.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, target.width, target.height);
+      ctx.drawImage(canvas, 0, 0);
+    }
+  }, [isPromoted, canvas]);
+  useEffect(() => {
     if (editing) return;
     tick(Date.now());
     const timer = setInterval(() => tick(Date.now()), 5000);
@@ -313,15 +335,28 @@ export default function ThermalMap({ shape, editing = false, active = false, pre
     return () => window.removeEventListener('vi-thermal-cell', listener);
   }, [editing, shape.id]);
   useEffect(() => showTip(null), [signature]);
-  function pointer(e) {
-    const pos = e.target.getRelativePointerPosition();
+  function toCellPoint(pos) {
     if (!pos) return null;
     const u = clamp(pos.x / w, 0, 0.999999),
       v = clamp((pos.y - bar) / (h - bar), 0, 0.999999);
     return { ...pos, u, v, index: indexOf({ u, v }, c) };
   }
-  function click(e) {
-    const p = pointer(e);
+  function pointer(e) {
+    const pos = e && e.target && typeof e.target.getRelativePointerPosition === 'function'
+      ? e.target.getRelativePointerPosition()
+      : null;
+    return toCellPoint(pos);
+  }
+  function domPointer(e) {
+    const el = e && e.currentTarget;
+    if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+    const rect = el.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const x = (e.clientX - rect.left) * (w / rect.width);
+    const y = (e.clientY - rect.top) * (h / rect.height);
+    return toCellPoint({ x, y });
+  }
+  function handlePointClick(p) {
     if (!p) return;
     if (editing && p.y >= bar) {
       pickCell(shape.id, p.index);
@@ -330,12 +365,11 @@ export default function ThermalMap({ shape, editing = false, active = false, pre
         const layers = [...new Set(bindings.map((b) => b.plane))].sort();
         if (layers.length) change(layers[(layers.indexOf(layer) + 1) % layers.length]);
       } else if (p.x < 152) switchMode(mode === 'cloud' ? 'measured' : 'cloud');
-    } else if (!editing) hover(e);
+    } else if (!editing) handlePointHover(p);
   }
-  function hover(e) {
+  function handlePointHover(p) {
     if (editing) return;
-    const p = pointer(e);
-    if (!p || p.y < bar || !zone(p,c)) return showTip(null);
+    if (!p || p.y < bar || !zone(p, c)) return showTip(null);
     const bound = points.find((q) => indexOf(q, c) === p.index);
     const value = field
       ? sample(
@@ -347,14 +381,14 @@ export default function ThermalMap({ shape, editing = false, active = false, pre
     let lines = [position(p.index, c)];
     if (bound) {
       lines.push(
-        bound.dev + ' · ' + bound.name,
-        bound.reason || tr('measured_208') + ' ' + bound.value.toFixed(1) + ' ℃',
+        bound.dev + ' \u00b7 ' + bound.name,
+        bound.reason || tr('measured_208') + ' ' + bound.value.toFixed(1) + ' \u2103',
       );
       if (bound.raw) lines.push(tr('raw_value') + ' ' + bound.raw);
       if (bound.time) lines.push(bound.timeLabel + ' ' + bound.time);
     } else if (value !== null && zone(p, c)) {
       const prefix = field.aisle && field.aisle.outer[p.index] ? tr('aisle_estimate') + ' ' : tr('estimated') + ' ';
-      lines.push(prefix + value.toFixed(1) + ' ℃');
+      lines.push(prefix + value.toFixed(1) + ' \u2103');
     }
     else return showTip(null);
     showTip({
@@ -363,20 +397,68 @@ export default function ThermalMap({ shape, editing = false, active = false, pre
       text: lines.join('\n'),
     });
   }
+  function click(e) {
+    handlePointClick(pointer(e));
+  }
+  function hover(e) {
+    handlePointHover(pointer(e));
+  }
   return (
     <>
+      {isPromoted && (
+        <HtmlContainer divProps={htmlDivProps}>
+          <div
+            style={{
+              position: 'relative',
+              width: w,
+              height: h,
+              display: outlineHidden ? 'none' : 'block',
+            }}
+          >
+            <canvas
+              ref={htmlCanvasRef}
+              style={{ width: w, height: h, display: 'block' }}
+              onClick={editing ? undefined : (e) => handlePointClick(domPointer(e))}
+              onMouseMove={editing ? undefined : (e) => handlePointHover(domPointer(e))}
+              onMouseLeave={editing ? undefined : () => showTip(null)}
+            />
+            {tip && !editing && (
+              <div
+                style={{
+                  position: 'absolute',
+                  left: tip.x,
+                  top: tip.y,
+                  width: 240,
+                  boxSizing: 'border-box',
+                  background: '#102a42',
+                  borderRadius: 5,
+                  padding: 9,
+                  fontSize: 13,
+                  lineHeight: 1.4,
+                  color: '#ffffff',
+                  whiteSpace: 'pre-wrap',
+                  pointerEvents: 'none',
+                }}
+              >
+                {tip.text}
+              </div>
+            )}
+          </div>
+        </HtmlContainer>
+      )}
       <Image
         ref={node=>{
           if(!editing || !c.freeform) return;
-          if(node) surfaces.set(shape.id,{node,w,h,bar});
+          if(node) surfaces.set(shape.id,{node,w,h,bar,setHidden:setOutlineHidden});
           else surfaces.delete(shape.id);
         }}
         image={canvas}
         width={w}
         height={h}
+        opacity={isPromoted ? 0.001 : 1}
         onClick={click}
         onTap={click}
-        onMouseMove={editing ? undefined : hover}
+        onMouseMove={editing || isPromoted ? undefined : hover}
         onMouseLeave={() => showTip(null)}
         hitFunc={
           editing
@@ -428,7 +510,7 @@ export default function ThermalMap({ shape, editing = false, active = false, pre
               }
         }
       />
-      {tip && !editing && (
+      {tip && !editing && !isPromoted && (
         <Label x={tip.x} y={tip.y} listening={false}>
           <Tag fill="#102a42" cornerRadius={5} />
           <Text width={240} text={tip.text} fontSize={13} padding={9} lineHeight={1.4} fill="white" />

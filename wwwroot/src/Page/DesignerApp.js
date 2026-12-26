@@ -582,7 +582,7 @@ function DesignerApp() {
             parameterReplacementKeywordTo
         );
         if (plan.missingNames.length > 0) {
-            message.warning(t('parameterReplacement.parameterNotFound').replace('{names}', plan.missingNames.join('、')));
+            message.warning(t('parameterReplacement.parameterNotFound').replace('{names}', plan.missingNames.join(t('common.listSeparator'))));
             return;
         }
         const mappings = plan.mappings;

@@ -313,6 +313,78 @@ const SEMANTIC_META = {
         layerSafety: 'foreground',
         notes: 'Offline ECharts visualization (gauge, pie, bar, line, rose, alarmpie, waterBall).',
     },
+    dualArcGauge: {
+        category: 'industrial',
+        aiRole: 'dual-arc-comfort-gauge',
+        interactive: false,
+        liveDataSource: 'protocol+alarmList',
+        supportsBatchBind: true,
+        templatePointPaths: [
+            'moduleJson.attrs.dualArcGauge.left.templatePoint',
+            'moduleJson.attrs.dualArcGauge.left.templatePoints[]',
+            'moduleJson.attrs.dualArcGauge.right.templatePoint',
+            'moduleJson.attrs.dualArcGauge.right.templatePoints[]',
+            'moduleJson.attrs.dualArcGauge.footerTemplatePoint',
+        ],
+        layerSafety: 'foreground',
+        notes: 'V6 dual semi-arc gauge card for paired environment or electrical metrics (e.g. temperature & humidity) with optional footer status.',
+    },
+    comboBarLine: {
+        category: 'industrial',
+        aiRole: 'zone-combo-bar-line',
+        interactive: true,
+        liveDataSource: 'protocol+alarmList',
+        supportsBatchBind: true,
+        templatePointPaths: [
+            'moduleJson.attrs.comboBarLine.items[].barTemplatePoint',
+            'moduleJson.attrs.comboBarLine.items[].lineTemplatePoint',
+        ],
+        layerSafety: 'foreground-interactive',
+        notes: 'V6 multi-zone bar + line combo chart with interactive chart/card view switcher.',
+    },
+    envRadarCard: {
+        category: 'industrial',
+        aiRole: 'env-health-radar',
+        interactive: false,
+        liveDataSource: 'protocol+alarmList',
+        supportsBatchBind: true,
+        templatePointPaths: ['moduleJson.attrs.envRadarCard.axes[].templatePoint'],
+        layerSafety: 'foreground',
+        notes: 'V6 multi-axis environment health radar polygon computing live score from idealMin/idealMax with DCIM-only alarm states.',
+    },
+    spatialZoneMap: {
+        category: 'industrial',
+        aiRole: 'spatial-zone-map',
+        interactive: true,
+        liveDataSource: 'protocol+alarmList',
+        supportsBatchBind: true,
+        templatePointPaths: [
+            'moduleJson.attrs.spatialZoneMap.pins[].metrics[].templatePoint',
+            'moduleJson.attrs.spatialZoneMap.pins[].metrics[].templatePoints[]',
+        ],
+        layerSafety: 'foreground-interactive',
+        notes: 'V6 2D/3D spatial room floorplan with interactive zone filter pills, floating multi-metric telemetry pins, and legend.',
+    },
+    thermalMap: {
+        category: 'monitoring',
+        aiRole: 'temperature-heatmap',
+        interactive: true,
+        liveDataSource: 'protocol',
+        supportsBatchBind: false,
+        templatePointPaths: [],
+        layerSafety: 'foreground-interactive',
+        notes: 'Regular and freeform multi-plane IDW temperature cloud map with aisle simulation, wall isolation, and hover inspection.',
+    },
+    pageCarousel: {
+        category: 'basic',
+        aiRole: 'embedded-page-carousel',
+        interactive: true,
+        liveDataSource: 'pageApi',
+        supportsBatchBind: false,
+        templatePointPaths: [],
+        layerSafety: 'foreground-interactive',
+        notes: 'Embedded multi-page carousel player with configurable interval and fullscreen switching.',
+    },
 };
 
 const inferCategory = (cls, childAttrs) => {
@@ -341,7 +413,7 @@ const buildCatalog = () => {
 
         return {
             index,
-            id: kind ? `${cls}:${kind}` : (nameKey && cls === 'Image' ? `${cls}:${nameKey}` : (nameKey && cls === 'Text' ? `${cls}:${nameKey}` : cls)),
+            id: kind ? `${cls}:${kind}` : (nameKey && (cls === 'Image' || cls === 'Text' || cls === 'thermalMap') ? `${cls}:${nameKey}` : cls),
             className: cls,
             childName: nameKey,
             kind,
@@ -366,10 +438,11 @@ const buildCatalog = () => {
     });
 
     return {
-        schemaVersion: '1.0.0',
+        schemaVersion: '1.1.0',
         generatedBy: 'wwwroot/scripts/export-ai-catalog.js',
         componentCount: components.length,
         v5Components: ['navBar', 'alarmSummaryBar', 'pueGaugeCard', 'envSensorStrip', 'leakDetectorBar', 'trendKpiCard'],
+        v6Components: ['dualArcGauge', 'comboBarLine', 'envRadarCard', 'spatialZoneMap'],
         designTokens: {
             theme: 'VIBuilder Deep Royal Blue V5',
             canvasBackground: {
@@ -413,10 +486,11 @@ const buildCatalog = () => {
             'Never include UTF-8 BOM (EF BB BF) in exported page .txt files.',
             'Always retrieve components by className + childName/kind, never by hardcoded BasicComponents.json index.',
             'Place headerBar and panelCard before foreground elements in layer children array.',
-            'Prefer single composite V5 widgets (navBar, alarmSummaryBar, pueGaugeCard, envSensorStrip, leakDetectorBar, trendKpiCard) over manual multi-node groups.',
+            'Prefer single composite V5/V6 widgets (navBar, alarmSummaryBar, pueGaugeCard, envSensorStrip, leakDetectorBar, trendKpiCard, dualArcGauge, comboBarLine, envRadarCard, spatialZoneMap) over manual multi-node groups.',
             'Populate templatePoint fields on all bound industrial widgets so users can finish device binding with 1 click in BatchBindDialog.',
             'Enforce designTokens.typographyScale on all screens (KPI 30px, panel title 16px, dataMatrix 15px, cellArray primary 20px, body/signal/topo >= 13px); never shrink fonts below 13px to cram extra points.',
             'When a device has too many parameters to display cleanly on one screen at standard font sizes, keep only core operational metrics on the main canvas and add a buttonRect bound to the native Data Details click event (mode: devices) so operators can open the full device telemetry modal on click.',
+            'Never compute or fake alarm states locally via numeric thresholds; all alarm states must come strictly from DCIM live alarms (GetAlarmListKey via hasBindingLiveAlarm).',
             'All assets and charts must remain 100% offline with zero external CDN or font URLs.',
         ],
         components,
@@ -424,7 +498,12 @@ const buildCatalog = () => {
 };
 
 if (require.main === module) {
-    const outPath = process.argv[2] ? path.resolve(process.argv[2]) : DEFAULT_OUT_PATH;
+    const cliArg = process.argv[2] ? String(process.argv[2]).trim() : '';
+    if (cliArg === '-h' || cliArg === '--help') {
+        console.log('Usage: node scripts/export-ai-catalog.js [outputPath]');
+        process.exit(0);
+    }
+    const outPath = cliArg && !cliArg.startsWith('-') ? path.resolve(cliArg) : DEFAULT_OUT_PATH;
     const catalog = buildCatalog();
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, `${JSON.stringify(catalog, null, 2)}\n`, 'utf8');

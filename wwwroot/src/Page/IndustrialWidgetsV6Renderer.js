@@ -423,6 +423,11 @@ export function EnvRadarCardView({ config, width, height }) {
                                 textAnchor={anchor}
                             >
                                 {ax.label}
+                                {ax.liveDisplayValue ? (
+                                    <tspan fill={ax.activeAlarm ? '#FF8598' : '#7EE8FF'} fontSize="11" fontWeight="600">
+                                        {` ${ax.liveDisplayValue}`}
+                                    </tspan>
+                                ) : null}
                             </text>
                         </g>
                     );

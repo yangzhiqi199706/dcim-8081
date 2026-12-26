@@ -83,6 +83,32 @@ import {
 import { initializeWetRows } from './wetRows';
 import { WET_HOVER_ANIMATIONS, WET_ALWAYS_ANIMATIONS } from './wetAnimations';
 import { createLatestDataSourceRequestGuard, normalizeDataSourceHost } from '../Assets/dataSource';
+import {
+    createInspectorBindingMaps,
+    encodeCustomMultiParamOptionValue,
+    encodeDeviceOptionValue,
+    encodeEventOptionValue,
+    encodeMultiParamOptionValue,
+    encodeOrderOptionValue,
+    encodePageOptionValue,
+    encodeSingleParamOptionValue,
+    registerCustomMultiParamOption,
+    registerDeviceOption,
+    registerEventOption,
+    registerMultiParamOption,
+    registerOrderOption,
+    registerPageOption,
+    registerSingleParamOption,
+    resolveCustomMultiParamBindingFromOption,
+    resolveDevEventBindingFromOption,
+    resolveDeviceBindingFromOption,
+    resolveEventBindingFromOption,
+    resolveMultiParamBindingFromOption,
+    resolveOrderBindingFromOption,
+    resolvePageBindingFromOption,
+    resolveSingleParamBindingFromOption,
+    seedInspectorBindingMapsFromShape,
+} from './inspectorBindingOptions';
 import { ensureChartAttributeControls } from './chartAttributeControls';
 // import { Select, Button, message } from 'antd';
 // import GifImages from './Data/GifImages';
@@ -595,10 +621,9 @@ const ElementAttr = memo((props) => {
         : [];
     const firstDataKey = safeDataKeys.length > 0 ? safeDataKeys[0] : null;
     if (firstDataKey && Object.prototype.hasOwnProperty.call(firstDataKey, 'key')) {
-        newparamDevId = firstDataKey.key + '&' + firstDataKey.type + '/' + firstDataKey.src
-        // Comment translated to English.
+        newparamDevId = encodeDeviceOptionValue(firstDataKey);
         if (Object.prototype.hasOwnProperty.call(firstDataKey, 'name')) {
-            newparam = firstDataKey.name + '~' + firstDataKey.type + '%' + firstDataKey.cmdtype + '|' + firstDataKey.src
+            newparam = encodeSingleParamOptionValue(firstDataKey);
         }
     }
     if (!hasAlarmScopeComponent && firstDataKey) {
@@ -610,48 +635,46 @@ const ElementAttr = memo((props) => {
     }
     const globalDataSourceHost = normalizeDataSourceHost(props.globalDataSourceHost || '');
     const dataSourceHost = globalDataSourceHost || initialDataSourceHost;
-    // Comment translated to English.
     let newparams = [];
     if (firstDataKey && Object.prototype.hasOwnProperty.call(firstDataKey, 'devkey')) {
         safeDataKeys.forEach(element => {
-            newparams.push(element.devkey + '&' + element.dev + '/' + element.name + '~' + element.type + '%' + element.cmdtype + '|' + element.src)
+            newparams.push(encodeMultiParamOptionValue(element));
         });
     }
-    // Comment translated to English.
     let newcusparams = [];
     if (firstDataKey && Object.prototype.hasOwnProperty.call(firstDataKey, 'paramskey')) {
         safeDataKeys.forEach(element => {
-            newcusparams.push(element.paramskey + '&' + element.name)
+            newcusparams.push(encodeCustomMultiParamOptionValue(element));
         });
     }
-    // Comment translated to English.
     let newpages = [];
     if (firstDataKey && Object.prototype.hasOwnProperty.call(firstDataKey, 'pagekey')) {
         safeDataKeys.forEach(element => {
-            newpages.push(element.pagekey + '-' + element.name)
+            newpages.push(encodePageOptionValue(element));
         });
     }
-    // Comment translated to English.
     let newevents = [];
     if (firstDataKey && Object.prototype.hasOwnProperty.call(firstDataKey, 'eventskey')) {
         safeDataKeys.forEach(element => {
-            newevents.push(element.eventsdevname + '&' + element.eventskey + '/' + element.name + '~' + element.eventsdevkey + '%' + element.src)
+            newevents.push(encodeEventOptionValue(element));
         });
     }
-    // Comment translated to English.
     let newdevevents = [];
     if (firstDataKey && Object.prototype.hasOwnProperty.call(firstDataKey, 'deveventskey')) {
         safeDataKeys.forEach(element => {
-            newdevevents.push(element.deveventskey + '&' + element.type + '/' + element.src)
+            newdevevents.push(encodeDeviceOptionValue({
+                key: element.deveventskey,
+                type: element.type,
+                src: element.src,
+            }));
         });
     }
-    // Comment translated to English.
     let newcommand = [];
     let newclicktype = 'order';
     if (dragShape.clickEvnt && dragShape.clickEvnt.length > 0) {
         if (dragShape.clickEvnt[0].hasOwnProperty('devkey')) {
             dragShape.clickEvnt.forEach(element => {
-                newcommand.push(element.devkey + '/' + element.command + '/' + element.devname + '/' + element.desc + '/' + element.src)
+                newcommand.push(encodeOrderOptionValue(element));
             });
             newclicktype = 'order';
         }
@@ -673,13 +696,13 @@ const ElementAttr = memo((props) => {
         if (isBackPageEvent(dragShape.clickEvnt[0])) {
             newclicktype = 'backPage';
         }
-        // if (dragShape.clickEvnt[0].hasOwnProperty('full')) {
-        //     newclicktype = 'full';
-        // }
-        // if (dragShape.clickEvnt[0].hasOwnProperty('exitfull')) {
-        //     newclicktype = 'exitfull';
-        // }
     }
+
+    const bindingMapsRef = useRef(null);
+    if (!bindingMapsRef.current) {
+        bindingMapsRef.current = createInspectorBindingMaps();
+    }
+    seedInspectorBindingMapsFromShape(bindingMapsRef.current, dragShape);
 
     let x, y, scaleX, scaleY, rotation;
     x = dragShape.x;// Comment translated to English.
@@ -1006,12 +1029,15 @@ const ElementAttr = memo((props) => {
         });
         if (res && Array.isArray(res.data)) {
             let eventsArr = [];
-            res.data.forEach((val, n) => {
-                eventsArr.push({
-                    'label': val.DeviceName + '/' + val.AlarmName,
-                    'value': val.DeviceName + '&' + val.id + '/' + val.AlarmName + '~' + val.DevId + '%' + getDeviceSrc(val, '')// Comment translated to English.
-                });
-            })
+            res.data.forEach((val) => {
+                eventsArr.push(registerEventOption(bindingMapsRef.current, {
+                    eventsdevname: val.DeviceName,
+                    eventskey: val.id,
+                    name: val.AlarmName,
+                    eventsdevkey: val.DevId,
+                    src: getDeviceSrc(val, ''),
+                }));
+            });
             seteventsList(eventsArr);
         }
     }
@@ -1050,10 +1076,10 @@ const ElementAttr = memo((props) => {
                     'label': element.ParamName,
                     'value': element.id
                 });
-                parsData.push({
-                    'label': element.ParamName,
-                    'value': element.id + '&' + element.ParamName,
-                });
+                parsData.push(registerCustomMultiParamOption(bindingMapsRef.current, {
+                    paramskey: element.id,
+                    name: element.ParamName,
+                }));
             });
         }
         setcusparamList(parData);
@@ -1070,36 +1096,46 @@ const ElementAttr = memo((props) => {
         if (res && Array.isArray(res.data)) {
             let paramsArr = [];
             let commandArr = [];
-            res.data.forEach((val, n) => {
+            const selectedDevMeta = paramDevId
+                ? resolveDeviceBindingFromOption(paramDevId, bindingMapsRef.current, dataSourceHost)
+                : null;
+            const selectedDevKey = selectedDevMeta ? String(selectedDevMeta.key) : splitToken(String(paramDevId || ''), '&', 0);
+            res.data.forEach((val) => {
                 const commandData = Array.isArray(val.CommandData) ? val.CommandData : [];
                 const lastDataArr = Array.isArray(val.DeviceLastDataArr) ? val.DeviceLastDataArr : [];
-                devList.push({
-                    value: val.id + '&' + val.LinkMode + '/' + getDeviceSrc(val, '1'),// Comment translated to English.
-                    label: val.DeviceName,
-                    param: val.DeviceLastDataArr
-                })
+                const devSrc = getDeviceSrc(val, '1');
+                devList.push(registerDeviceOption(
+                    bindingMapsRef.current,
+                    {
+                        key: val.id,
+                        type: val.LinkMode,
+                        src: devSrc,
+                        label: val.DeviceName,
+                    },
+                    { param: val.DeviceLastDataArr }
+                ));
                 if (commandData.length !== 0) {
                     for (var kes in commandData) {
-                        commandArr.push({
-                            value: val.id + '/' + commandData[kes].value + '/' + val.DeviceName + '/' + commandData[kes].label + '/' + getDeviceSrc(val, '1'),// Comment translated to English.
-                            label: val.DeviceName + '/' + commandData[kes].label
-                        })
+                        commandArr.push(registerOrderOption(bindingMapsRef.current, {
+                            devkey: val.id,
+                            command: commandData[kes].value,
+                            devname: val.DeviceName,
+                            desc: commandData[kes].label,
+                            src: devSrc,
+                        }));
                     }
                 }
 
-                // Comment translated to English.
                 if (!val.DeviceLastData) return true;
-                // let LastReceiveData = val.DeviceLastData.replace(/'/g, '"');
                 if (lastDataArr.length > 0) {
                     lastDataArr.forEach((item) => {
                         if (item) dealParamArr(val, item.data, paramsArr, item.cmdType);
-                    })
+                    });
                 } else {
                     dealParamArr(val, val.DeviceLastData, paramsArr);
                 }
 
-                // Comment translated to English.
-                if (paramDevId && String(val.id) === splitToken(String(paramDevId), '&', 0)) {
+                if (paramDevId && String(val.id) === selectedDevKey) {
                     let paramArr = [];
                     lastDataArr.forEach((item) => {
                         const rawStr = item && typeof item.data === 'string' ? item.data : '';
@@ -1116,17 +1152,19 @@ const ElementAttr = memo((props) => {
                         }
                         if (jsonarr2 && typeof jsonarr2 === 'object' && !Array.isArray(jsonarr2)) {
                             for (var keys in jsonarr2) {
-                                paramArr.push({
-                                    'label': keys,
-                                    'value': keys + '~' + val.LinkMode + '%' + item.cmdType + '|' + getDeviceSrc(val, '1'),// Comment translated to English.
-                                });
+                                paramArr.push(registerSingleParamOption(bindingMapsRef.current, {
+                                    key: val.id,
+                                    name: keys,
+                                    type: val.LinkMode,
+                                    cmdtype: item.cmdType,
+                                    src: devSrc,
+                                }));
                             }
                         }
-                    })
+                    });
                     setparamList(paramArr);
-
                 }
-            })
+            });
             const dedupMap = new Map();
             paramsArr.forEach((opt) => {
                 if (opt && opt.value && !dedupMap.has(opt.value)) {
@@ -1157,12 +1195,16 @@ const ElementAttr = memo((props) => {
         }
         if (!jsonarr || typeof jsonarr !== 'object' || Array.isArray(jsonarr)) return true;
         const devLabel = val.DeviceName !== undefined && val.DeviceName !== null ? String(val.DeviceName) : String(val.id || '');
+        const devSrc = getDeviceSrc(val, '1');
         for (var key in jsonarr) {
-            paramsArr.push({
-                'devId': String(val.id || ''),
-                'label': devLabel + '/' + key,
-                'value': val.id + '&' + devLabel + '/' + key + '~' + val.LinkMode + '%' + revDataType + '|' + getDeviceSrc(val, '1')// Comment translated to English.
-            });
+            paramsArr.push(registerMultiParamOption(bindingMapsRef.current, {
+                devkey: val.id,
+                dev: devLabel,
+                name: key,
+                type: val.LinkMode,
+                cmdtype: revDataType,
+                src: devSrc,
+            }));
         }
     }
     // Comment translated to English.
@@ -1181,33 +1223,33 @@ const ElementAttr = memo((props) => {
             res.data.forEach((el) => {
                 if (savePagePid !== null && savePagePid !== undefined && String(savePagePid) === String(el.id)) pname = el.PageName;
                 const firstChildren = Array.isArray(el.children) ? el.children : [];
-                let firstop = {
-                    value: el.id + '-' + el.PageName,
-                    label: el.PageName
-                }
+                let firstop = registerPageOption(bindingMapsRef.current, {
+                    pagekey: el.id,
+                    name: el.PageName,
+                });
                 if (firstChildren.length !== 0) {
                     firstChildren.forEach((y) => {
                         if (savePagePid !== null && savePagePid !== undefined && String(savePagePid) === String(y.id)) pname = y.PageName;
                         const secondChildren = Array.isArray(y.children) ? y.children : [];
-                        let secop = {
-                            value: y.id + '-' + y.PageName,
-                            label: y.PageName
-                        }
+                        let secop = registerPageOption(bindingMapsRef.current, {
+                            pagekey: y.id,
+                            name: y.PageName,
+                        });
                         if (secondChildren.length !== 0) {
                             secondChildren.forEach((m) => {
                                 if (savePagePid !== null && savePagePid !== undefined && String(savePagePid) === String(m.id)) pname = m.PageName;
-                                let throp = {
-                                    value: m.id + '-' + m.PageName,
-                                    label: m.PageName
-                                }
+                                let throp = registerPageOption(bindingMapsRef.current, {
+                                    pagekey: m.id,
+                                    name: m.PageName,
+                                });
                                 options.push(throp);
-                            })
+                            });
                         }
                         options.push(secop);
-                    })
+                    });
                 }
                 options.push(firstop);
-            })
+            });
         }
         setsavePagePidSel(options);
         setsavePagePname(pname);
@@ -1393,49 +1435,37 @@ const ElementAttr = memo((props) => {
         });
     };
 
-    // Comment translated to English.
-    // Comment translated to English.
     const ondataDevOptionChange = (value) => {
         setparamList([]);
         setparam(null);
         setparamDevId(value);
-        const valueTypeSrc = splitToken(value, '&', 1);
-        const valueType = splitToken(valueTypeSrc, '/', 0);
-        const valueSrc = splitToken(value, '/', 1);
-        const valueDevId = splitToken(value, '&', 0);
+        const resolvedDev = resolveDeviceBindingFromOption(value, bindingMapsRef.current, dataSourceHost);
+        const valueDevId = resolvedDev ? resolvedDev.key : splitToken(value, '&', 0);
+        const valueType = resolvedDev ? resolvedDev.type : splitToken(splitToken(value, '&', 1), '/', 0);
+        const valueSrc = resolvedDev ? resolvedDev.src : splitToken(value, '/', 1);
         if (devList.length > 0) {
             devList.forEach(val => {
                 if (val.value === value) {
-                    // let LastReceiveData = v.param.replace(/'/g, '"');
-                    // if (!LastReceiveData) return true;
-                    // let paramArr = [];
-                    // var jsonarr = [];
-                    // try {
-                    //     jsonarr = JSON.parse(LastReceiveData);
-                    //     for (var key in jsonarr) {
-                    //         paramArr.push({
-                    //             'label': key,
-                    //             'value': key
-                    //         });
-                    //     }
-                    // } catch (e) {
-                    //     if (e instanceof SyntaxError) {
-                    // Comment translated to English.
-                    //     }
-                    // }
-                    // setparamList(paramArr);
                     if (!Array.isArray(val.param)) return true;
                     let paramArr = [];
                     val.param.forEach((item) => {
                         try {
-                            let LastReceiveData = typeof item.data === 'string' ? item.data.replace(/'/g, '"') : '';
-                            if (!LastReceiveData) return true;
-                            let jsonarr = JSON.parse(LastReceiveData);
+                            const rawData = item && typeof item.data === 'string' ? item.data : '';
+                            if (!rawData) return true;
+                            let jsonarr = {};
+                            try {
+                                jsonarr = JSON.parse(rawData);
+                            } catch (parseErr) {
+                                jsonarr = JSON.parse(rawData.replace(/'/g, '"'));
+                            }
                             for (var keys in jsonarr) {
-                                paramArr.push({
-                                    'label': keys,
-                                    'value': keys + '~' + valueType + '%' + item.cmdType + '|' + valueSrc,
-                                });
+                                paramArr.push(registerSingleParamOption(bindingMapsRef.current, {
+                                    key: valueDevId,
+                                    name: keys,
+                                    type: valueType,
+                                    cmdtype: item.cmdType,
+                                    src: valueSrc,
+                                }));
                             }
                         } catch (e) {
                             if (e instanceof SyntaxError) {
@@ -1443,47 +1473,37 @@ const ElementAttr = memo((props) => {
                             }
                         }
                         setparamList(paramArr);
-                    })
+                    });
                 }
-            })
+            });
         }
     };
     const ondataDevOptionSearch = (value) => { };
-    // Comment translated to English.
     const onCommandOptionChange = (value) => { setcommand(value) };
     const onCommandOptionSearch = (value) => { };
-    // Comment translated to English.
     const onParamOptionChange = (value) => { setparam(value) };
     const onParamOptionSearch = (value) => { };
-    // Comment translated to English.
     const onCusParamOptionChange = (value) => { setcusparam(value) };
     const onCusParamOptionSearch = (value) => { };
-    // Comment translated to English.
     const onParamsOptionChange = (value) => { setparams(value) };
     const onParamsOptionSearch = (value) => { };
-    // Comment translated to English.
     const onCusParamsOptionChange = (value) => { setcusparams(value) };
     const onCusParamsOptionSearch = (value) => { };
-    // Comment translated to English.
     const onPagesOptionChange = (value) => { setpages(value) };
     const onPagesOptionSearch = (value) => { };
-    // Comment translated to English.
     const onDevEventsOptionChange = (value) => { setdevevents(value) };
     const onDevEventsOptionSearch = (value) => { };
-    // Comment translated to English.
     const onEventsOptionChange = (value) => { setevents(value) };
     const onEventsOptionSearch = (value) => { };
-    // Comment translated to English.
     const onLinkOptionChange = (value) => {
-        const raw = String(value || '');
-        const sepIdx = raw.indexOf('-');
-        if (sepIdx === -1) {
-            setsavePagePid(raw);
-            setsavePagePname('');
-        } else {
-            setsavePagePid(raw.slice(0, sepIdx));
-            setsavePagePname(raw.slice(sepIdx + 1));
+        const resolved = resolvePageBindingFromOption(value, bindingMapsRef.current);
+        if (resolved) {
+            setsavePagePid(resolved.pagekey);
+            setsavePagePname(resolved.name);
+            return;
         }
+        setsavePagePid(String(value || ''));
+        setsavePagePname('');
     };
     const onlinkOptionSearch = (value) => { };
     // Comment translated to English.
@@ -2241,7 +2261,7 @@ const ElementAttr = memo((props) => {
                         </select>
                     </div>)
                 }
-                // \u6392\u5e8f\u67f1\u72b6\u56fe：\u663e\u793a\u524d N \u4e2a\u67f1\u4f53（0 = \u663e\u793a\u5168\u90e8）
+                // Sorted bar chart: display top N bars (0 = display all)
                 if (a.attrType === 'sortTopN') {
                     attrList.push(<div className="attrBox" key={unikey}>
                         <label>{a.attrName}</label>
@@ -2601,13 +2621,10 @@ const ElementAttr = memo((props) => {
                     }
                     if (clickType === 'order') {
                         command.forEach(element => {
-                            desc.push({
-                                devkey: element.split('/')[0],
-                                command: element.split('/')[1],
-                                devname: element.split('/')[2],
-                                desc: element.split('/')[3],
-                                src: element.split('/')[4]
-                            })
+                            const resolvedOrder = resolveOrderBindingFromOption(element, bindingMapsRef.current);
+                            if (resolvedOrder) {
+                                desc.push(resolvedOrder);
+                            }
                         });
                     }
                     if (clickType === 'link') {
@@ -2777,18 +2794,11 @@ const ElementAttr = memo((props) => {
             </span>
             <div className="layui-layer-btn">
                 <Button type="primary" onClick={async () => {
-                    if (!paramDevId || !String(paramDevId).includes('&')) {
+                    const desc = resolveDeviceBindingFromOption(paramDevId, bindingMapsRef.current, dataSourceHost);
+                    if (!desc || !desc.key) {
                         setshowDevBox(0);
                         return;
                     }
-                    const parts = String(paramDevId).split('&');
-                    const detailParts = String(parts[1] || '').split('/');
-                    let desc = {
-                        key: parts[0],
-                        type: detailParts[0] || '',
-                        src: detailParts[1] || '',
-                        sourceHost: dataSourceHost,
-                    };
                     setparamData(JSON.stringify(desc));
                     shapeAttr.attrs.dataKey = [desc];
                     props.onChange({
@@ -2870,19 +2880,13 @@ const ElementAttr = memo((props) => {
                     let desc;
                     if ((ShowParaIndex === 0 && (!paramDevId || !param)) || (ShowParaIndex !== 0 && !cusparam)) return;
                     if (ShowParaIndex === 0) {
-                        desc = {
-                            key: paramDevId.split('&')[0],
-                            name: param.split('~')[0],
-                            type: param.split('~')[1].split('%')[0],
-                            cmdtype: param.split('~')[1].split('%')[1].split('|')[0],
-                            src: param.split('|')[1],
-                            sourceHost: dataSourceHost
-                        }
+                        desc = resolveSingleParamBindingFromOption(paramDevId, param, bindingMapsRef.current, dataSourceHost);
+                        if (!desc) return;
                     } else {
                         desc = {
                             parkey: cusparam,
                             sourceHost: dataSourceHost
-                        }
+                        };
                     }
                     setparamData(JSON.stringify(desc));
                     if (wetBindingRow !== null) {
@@ -2901,7 +2905,6 @@ const ElementAttr = memo((props) => {
             </div>
         </div>
     )
-    // Comment translated to English.
     const filteredParamsOptions = showParamsBox === 1
         ? (paramsDevFilter
             ? paramsList.filter((opt) => opt && String(opt.devId || '') === String(paramsDevFilter))
@@ -2909,7 +2912,7 @@ const ElementAttr = memo((props) => {
         : [];
     const paramsDevFilterOptions = showParamsBox === 1
         ? devList.map((d) => ({
-            value: splitToken(String(d.value || ''), '&', 0),
+            value: (d && d.meta && d.meta.key) ? String(d.meta.key) : splitToken(String((d && d.value) || ''), '&', 0),
             label: d.label,
         }))
         : [];
@@ -2989,58 +2992,20 @@ const ElementAttr = memo((props) => {
                     let desc = [];
                     if (ShowParasIndex === 0) {
                         params.forEach(element => {
-                            console.log(element)
-                            // \u5b89\u5168\u89e3\u6790：\u9632\u6b62\u8bbe\u5907\u540d/\u70b9\u4f4d\u540d\u4e2d\u5305\u542b\u5206\u9694\u7b26\u5bfc\u81f4\u5d29\u6e83
                             try {
-                                if (!element || typeof element !== 'string') return;
-
-                                // \u6309\u6700\u540e\u4e00\u4e2a | \u5206\u5272 src
-                                const lastPipeIndex = element.lastIndexOf('|');
-                                if (lastPipeIndex === -1) return;
-                                const src = element.substring(lastPipeIndex + 1);
-                                const beforeSrc = element.substring(0, lastPipeIndex);
-
-                                // \u6309\u7b2c\u4e00\u4e2a & \u5206\u5272 devkey
-                                const firstAmpIndex = beforeSrc.indexOf('&');
-                                if (firstAmpIndex === -1) return;
-                                const devkey = beforeSrc.substring(0, firstAmpIndex);
-                                const afterDevkey = beforeSrc.substring(firstAmpIndex + 1);
-
-                                // \u6309\u6700\u540e\u4e00\u4e2a ~ \u5206\u5272 type \u548c cmdtype（\u56e0\u4e3a name \u53ef\u80fd\u5305\u542b /）
-                                const lastTildeIndex = afterDevkey.lastIndexOf('~');
-                                if (lastTildeIndex === -1) return;
-                                const beforeType = afterDevkey.substring(0, lastTildeIndex);
-                                const afterType = afterDevkey.substring(lastTildeIndex + 1);
-
-                                // \u6309\u7b2c\u4e00\u4e2a / \u5206\u5272 dev \u548c name（\u5047\u8bbe dev \u4e0d\u542b /，name \u53ef\u80fd\u542b /）
-                                const firstSlashIndex = beforeType.indexOf('/');
-                                if (firstSlashIndex === -1) return;
-                                const dev = beforeType.substring(0, firstSlashIndex);
-                                const name = beforeType.substring(firstSlashIndex + 1);
-
-                                // \u6309\u7b2c\u4e00\u4e2a % \u5206\u5272 type \u548c cmdtype
-                                const firstPercentIndex = afterType.indexOf('%');
-                                if (firstPercentIndex === -1) return;
-                                const type = afterType.substring(0, firstPercentIndex);
-                                const cmdtype = afterType.substring(firstPercentIndex + 1);
-
-                                desc.push({ devkey, dev, name, type, cmdtype, src, sourceHost: dataSourceHost });
+                                const resolved = resolveMultiParamBindingFromOption(element, bindingMapsRef.current, dataSourceHost);
+                                if (resolved) desc.push(resolved);
                             } catch (err) {
-                                console.error('\u89e3\u6790\u53c2\u6570\u5931\u8d25:', element, err);
+                                console.error('Failed to resolve device parameter binding:', element, err);
                             }
                         });
                     } else {
                         cusparams.forEach(element => {
-                            // \u5b89\u5168\u89e3\u6790：\u6309\u7b2c\u4e00\u4e2a & \u5206\u5272，\u5141\u8bb8 name \u5305\u542b &
                             try {
-                                if (!element || typeof element !== 'string') return;
-                                const firstAmpIndex = element.indexOf('&');
-                                if (firstAmpIndex === -1) return;
-                                const paramskey = element.substring(0, firstAmpIndex);
-                                const name = element.substring(firstAmpIndex + 1);
-                                desc.push({ paramskey, name, sourceHost: dataSourceHost });
+                                const resolved = resolveCustomMultiParamBindingFromOption(element, bindingMapsRef.current, dataSourceHost);
+                                if (resolved) desc.push(resolved);
                             } catch (err) {
-                                console.error('\u89e3\u6790\u81ea\u5b9a\u4e49\u53c2\u6570\u5931\u8d25:', element, err);
+                                console.error('Failed to resolve custom parameter binding:', element, err);
                             }
                         });
                     }
@@ -3055,7 +3020,6 @@ const ElementAttr = memo((props) => {
             </div>
         </div>
     )
-    // Comment translated to English.
     attrList.push(
         <div className="layui-layer" key={shapeId + '0008'} id="choosePage" ref={(node) => { dialogRefs.current.choosePage = node; }} style={getDialogStyle('choosePage', showPagesBox === 1)}>
             <div className="layui-layer-title" onMouseDown={(e) => handleDialogMouseDown('choosePage', e)}>{t('auto.k0502')}</div>
@@ -3082,16 +3046,11 @@ const ElementAttr = memo((props) => {
                 <Button type="primary" onClick={async () => {
                     let desc = [];
                     pages.forEach(element => {
-                        // \u5b89\u5168\u89e3\u6790：\u6309\u7b2c\u4e00\u4e2a - \u5206\u5272，\u5141\u8bb8 name \u5305\u542b -
                         try {
-                            if (!element || typeof element !== 'string') return;
-                            const firstDashIndex = element.indexOf('-');
-                            if (firstDashIndex === -1) return;
-                            const pagekey = element.substring(0, firstDashIndex);
-                            const name = element.substring(firstDashIndex + 1);
-                            desc.push({ pagekey, name });
+                            const resolved = resolvePageBindingFromOption(element, bindingMapsRef.current);
+                            if (resolved) desc.push(resolved);
                         } catch (err) {
-                            console.error('\u89e3\u6790\u9875\u9762\u5931\u8d25:', element, err);
+                            console.error('Failed to resolve page binding:', element, err);
                         }
                     });
                     setparamData(JSON.stringify(desc));
@@ -3104,7 +3063,6 @@ const ElementAttr = memo((props) => {
             </div>
         </div>
     )
-    // Comment translated to English.
     attrList.push(
         <div className="layui-layer" key={shapeId + '0009'} id="chooseEvents" ref={(node) => { dialogRefs.current.chooseEvents = node; }} style={getDialogStyle('chooseEvents', showEventsBox === 1)}>
             <div className="layui-layer-title" onMouseDown={(e) => handleDialogMouseDown('chooseEvents', e)}>{t('auto.k0504')}</div>
@@ -3164,62 +3122,23 @@ const ElementAttr = memo((props) => {
                     let desc = [];
                     if (ShowEventIndex === 0) {
                         devevents.forEach(element => {
-                            // \u5b89\u5168\u89e3\u6790：deveventskey & type / src
                             try {
-                                if (!element || typeof element !== 'string') return;
-                                const firstAmpIndex = element.indexOf('&');
-                                if (firstAmpIndex === -1) return;
-                                const deveventskey = element.substring(0, firstAmpIndex);
-                                const afterAmp = element.substring(firstAmpIndex + 1);
-
-                                const firstSlashIndex = afterAmp.indexOf('/');
-                                if (firstSlashIndex === -1) return;
-                                const type = afterAmp.substring(0, firstSlashIndex);
-                                const src = afterAmp.substring(firstSlashIndex + 1);
-
-                                desc.push({ deveventskey, type, src });
+                                const resolved = resolveDevEventBindingFromOption(element, bindingMapsRef.current);
+                                if (resolved) desc.push(resolved);
                             } catch (err) {
-                                console.error('\u89e3\u6790\u8bbe\u5907\u4e8b\u4ef6\u5931\u8d25:', element, err);
+                                console.error('Failed to resolve device event binding:', element, err);
                             }
-                        })
+                        });
                     } else {
                         events.forEach(element => {
-                            // \u5b89\u5168\u89e3\u6790：eventsdevname & eventskey / name ~ eventsdevkey % src
-                            // \u683c\u5f0f：eventsdevname & eventskey / name ~ ? % eventsdevkey % src
                             try {
-                                if (!element || typeof element !== 'string') return;
-
-                                // \u6309\u6700\u540e\u4e00\u4e2a % \u5206\u5272 src
-                                const lastPercentIndex = element.lastIndexOf('%');
-                                if (lastPercentIndex === -1) return;
-                                const src = element.substring(lastPercentIndex + 1);
-                                const beforeSrc = element.substring(0, lastPercentIndex);
-
-                                // Split eventsdevkey by the last ~ delimiter before %src
-                                const lastTildeIndex = beforeSrc.lastIndexOf('~');
-                                if (lastTildeIndex === -1) return;
-                                const eventsdevkey = beforeSrc.substring(lastTildeIndex + 1);
-                                const beforeEventsdevkey = beforeSrc.substring(0, lastTildeIndex);
-
-                                // Split eventsdevname by the first & delimiter
-                                const firstAmpIndex = beforeEventsdevkey.indexOf('&');
-                                if (firstAmpIndex === -1) return;
-                                const eventsdevname = beforeEventsdevkey.substring(0, firstAmpIndex);
-                                const afterAmp = beforeEventsdevkey.substring(firstAmpIndex + 1);
-
-                                // Split eventskey and AlarmName by the first / delimiter
-                                const firstSlashIndex = afterAmp.indexOf('/');
-                                if (firstSlashIndex === -1) return;
-                                const eventskey = afterAmp.substring(0, firstSlashIndex);
-                                const name = afterAmp.substring(firstSlashIndex + 1);
-
-                                desc.push({ eventsdevname, eventskey, name, eventsdevkey, src });
+                                const resolved = resolveEventBindingFromOption(element, bindingMapsRef.current);
+                                if (resolved) desc.push(resolved);
                             } catch (err) {
-                                console.error('\u89e3\u6790\u4e8b\u4ef6\u5931\u8d25:', element, err);
+                                console.error('Failed to resolve alarm event binding:', element, err);
                             }
                         });
                     }
-                    // console.log(desc)
                     setparamData(JSON.stringify(desc));
                     shapeAttr.attrs.dataKey = desc;
                     props.onChange({

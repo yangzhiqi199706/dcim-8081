@@ -637,7 +637,15 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
                     } else if (Ele === 'thermalMap') {
-                        return <ThermalMap key={i} shape={shapeProps} editing active={isSelected} />;
+                        return <ThermalMap
+                            key={i}
+                            shape={shapeProps}
+                            editing
+                            active={isSelected}
+                            aboveHtmlOverlay={aboveHtmlOverlay}
+                            HtmlContainer={aboveHtmlOverlay ? Html : null}
+                            htmlDivProps={htmlOverlayDivProps}
+                        />;
                     } else if (Ele === 'pageCarousel') {
                         return <Fragment key={i}>
                             <Html divProps={htmlOverlayDivProps}>

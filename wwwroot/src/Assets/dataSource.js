@@ -1,7 +1,17 @@
 import { mainApiBase } from '../config/endpoints';
 import { collectIndustrialWidgetBindings } from '../Page/industrialWidgets';
 
-export const DATA_SOURCE_DEFAULT_PORT = '8086';
+export const resolveDefaultDataSourcePort = (baseUrl = mainApiBase) => {
+  const raw = String(baseUrl || '').trim();
+  const match = raw.match(/:(\d{1,5})(?:\/|$)/);
+  if (match) {
+    const portNum = Number(match[1]);
+    if (portNum >= 1 && portNum <= 65535) return String(portNum);
+  }
+  return '8086';
+};
+
+export const DATA_SOURCE_DEFAULT_PORT = resolveDefaultDataSourcePort();
 export const DATA_SOURCE_META_KEY = '__sourceHost';
 
 const INVALID_HOST_ERROR = 'invalidDataSourceHost';

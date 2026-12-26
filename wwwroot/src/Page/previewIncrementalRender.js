@@ -1,4 +1,5 @@
 import { metricBindings } from './liveMetrics';
+import { collectIndustrialWidgetBindings, isIndustrialWidgetClass } from './industrialWidgets';
 
 export const PREVIEW_REALTIME_INTERVAL_MS = 5000;
 
@@ -53,8 +54,22 @@ const getDependencies = (shape) => {
     if (firstChild && (firstChild.className === 'alarmList' || firstChild.className === 'alarmSummaryBar' || childAttrs.cat === 'alarmpie' || childAttrs.name === 'ipImage')) {
         return ALARM_DEPENDENCIES;
     }
+    if (firstChild && isIndustrialWidgetClass(firstChild.className)) {
+        const nested = dataKey.concat(collectIndustrialWidgetBindings(shape)).filter(Boolean);
+        if (nested.length > 0) {
+            const hasParam = nested.some(b => b && (b.parkey || b.paramskey));
+            const hasLive = nested.some(b => b && !b.parkey && !b.paramskey);
+            if (hasParam && hasLive) return ['param', 'realtime', 'alarm'];
+            return hasParam ? ['param', 'alarm'] : LIVE_DEPENDENCIES;
+        }
+    }
     if (!bindingType) return ['all'];
-    if (bindingType === 'dataKey') return dataKey[0] && dataKey[0].parkey ? PARAM_DEPENDENCIES : LIVE_DEPENDENCIES;
+    if (bindingType === 'dataKey') {
+        const hasParam = dataKey.some(b => b && b.parkey);
+        const hasLive = dataKey.some(b => b && !b.parkey);
+        if (hasParam && hasLive) return ['param', 'realtime', 'alarm'];
+        return hasParam ? PARAM_DEPENDENCIES : LIVE_DEPENDENCIES;
+    }
     if (bindingType === 'eventKey') return ALARM_DEPENDENCIES;
     if (bindingType === 'pageKey') return ['initial'];
     if (bindingType === 'dataDevKey') return LIVE_DEPENDENCIES;

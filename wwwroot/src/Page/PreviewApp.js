@@ -25,7 +25,7 @@ import { computePreviewStageDimensions, normalizeStageSize } from './previewView
 import PreviewDeal from './PreviewDeal';
 import SvgBackground from './SvgBackground';
 import setChart, { disposeChartElement } from './SetChart';
-import { isIndustrialWidgetClass } from './industrialWidgets';
+import { collectIndustrialWidgetBindings, isIndustrialWidgetClass } from './industrialWidgets';
 import {
     DEFAULT_MODAL_HEIGHT,
     DEFAULT_MODAL_WIDTH,
@@ -441,7 +441,13 @@ function PreviewApp() {
         const pendingLive = new Set();
         let thermalOnly = false;
         const cancelThermal = () => {
-            if (thermalJob.current) thermalJob.current.stop();
+            if (thermalJob.current) {
+                if (typeof thermalJob.current.forEach === 'function') {
+                    thermalJob.current.forEach((job) => { if (job && typeof job.stop === 'function') job.stop(); });
+                } else if (typeof thermalJob.current.stop === 'function') {
+                    thermalJob.current.stop();
+                }
+            }
             thermalJob.current = null;
         };
         let pendingPreviewChartIds = [];
@@ -1075,13 +1081,22 @@ function PreviewApp() {
                     const maps = dynamicSources.filter(shape => shape.moduleJson.children[0].className === 'thermalMap');
                     // Thermal bindings use raw command data, never protocol display mappings.
                     thermalOnly = maps.length > 0 && maps.length === dynamicSources.length;
-                    if (maps.length) thermalJob.current = prepareThermalField(maps[0]);
+                    if (maps.length) {
+                        const jobMap = new Map();
+                        maps.forEach((m) => {
+                            const job = prepareThermalField(m);
+                            if (job) jobMap.set(m.id, job);
+                        });
+                        thermalJob.current = jobMap;
+                    }
                     preparedPreviewModel.entries.forEach(entry => {
                         const hosts = Object.keys(groupPreviewSourcesByDataSource(splitPreviewShapeByDataSource(entry.source)));
-                        metricBindings(entry.source.moduleJson).forEach(binding => {
-                            const host = safeNormalizeDataSourceHost(binding.sourceHost);
-                            if (!hosts.includes(host)) hosts.push(host);
-                        });
+                        metricBindings(entry.source.moduleJson)
+                            .concat(collectIndustrialWidgetBindings(entry.source))
+                            .forEach(binding => {
+                                const host = safeNormalizeDataSourceHost(binding && binding.sourceHost);
+                                if (!hosts.includes(host)) hosts.push(host);
+                            });
                         entries.set(entry.id, {
                             hosts, isChart: entry.isChart,
                             needsAlarm: entry.source.moduleJson.children[0].className === 'paoHtml'
@@ -1210,7 +1225,9 @@ function PreviewApp() {
                             const shape = item.shape;
                             return (
                                 <PreviewElement
-                                    prepared={!item.isStatic && thermalJob.current && thermalJob.current.id === shape.id ? thermalJob.current : null}
+                                    prepared={!item.isStatic && thermalJob.current && typeof thermalJob.current.get === 'function'
+                                        ? (thermalJob.current.get(shape.id) || null)
+                                        : null}
                                     id={shape.id}
                                     key={`${currentTitle}:${shape.id}`}
                                     layerIndex={shape.__layerIndex}

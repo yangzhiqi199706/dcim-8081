@@ -268,12 +268,12 @@ PUBLIC 根固定为 `wwwroot/public`，所有目录在缺失时会 `fs.mkdirSync
 2. **`localhost_8086/` 目录**：根目录下旧版本副本，untracked，不要误改。
 3. **副本/* 中文目录**：已 `D` 标记待提交清理。
 4. **react-scripts 2.x**：升级到 5.x 风险大（大量 webpack 5 适配），暂时维持。
-5. **Home.js 3631 行**：拆分计划尚未启动。
+5. **`Home.js` 历史入口已收敛**：主入口 `src/index.js` 按运行模式按需加载 `DesignerApp.js` 与 `PreviewApp.js`，`Home.js` 已精简为指向 `DesignerApp` 的兼容重导出，核心设计器与图表/属性面板按职责模块化拆分。
 6. **图片地址混用**：有 `mainApiBase` 拼接，也有 `Images/...` 相对路径，预览时注意拼装规则。
 7. **`auto.js` 字典 5.5MB**：自动生成的翻译字典，不要手编辑，改 `zh-CN.js / en-US.js` 即可。
 8. **导入页面 TXT 严禁含 UTF-8 BOM（`EF BB BF`）**：`Home.js` 双层 `JSON.parse` 遇首字符 `\uFEFF` 会抛异常并静默返回空画布；已在 `server/local-api-routes.js` 加入 `stripUtf8Bom()` 覆盖导入/读取/保存/导出，生成 ZIP 脚本仍须使用纯净无 BOM UTF-8。
-9. **PreviewApp.js 双队列渲染遮挡红线**：`PreviewApp.js` 先渲染 `imagesstatic`（静态 `Text/Rect/Image`、`curTime`、按钮、全屏、未绑点徽章、`cabinetAssets`、`assetCapacityChart`、`doorAttendance`），后渲染 `imagesdata`（`headerBar`、`panelCard` 等工业组件）。严禁把 `headerBar` 放于时钟/按钮之下、或把 `panelCard` 放于 `cabinetAssets`/`assetCapacityChart`/`doorAttendance` 之下，否则预览态会被完全遮挡；外框须用静态 SVG `Image` 或 Konva `Rect` 置于数组最前。
-10. **资产容量四色阶统一为 VIBuilder v2 标准**：`0–25% #44d560`（绿）/ `25–50% #17b8f4`（蓝）/ `50–75% #f3af2c`（黄）/ `75–100% #f42e2e`（红）/ `待核对 #64748b`，须显式写 `capacityScaleVersion: 2`，且主图例、弹窗图例、机柜卡、排行榜四处保持一致；`BasicComponents.json` 已扩容至 59 项（含工业组件 V5 6 件套），禁止硬编码下标，须按 `className + name/kind` 检索。
+9. **PreviewApp.js 统一层级与 HTML 覆盖层提升红线**：`PreviewApp.js` 已统一按原始画布顺序 `__layerIndex` 合并排序，并通过 `layerOrder.js` 将位于首个 HTML 覆盖层之上的 Konva 基础图元及 `thermalMap` 标记 `aboveHtmlOverlay` 提升至 HTML 层；生成工程包时仍须把 `headerBar`、`panelCard` 及背景外框置于前景元素之前，确保设计态与预览态层级一致、零遮挡。
+10. **资产容量四色阶统一为 VIBuilder v2 标准**：`0–25% #44d560`（绿）/ `25–50% #17b8f4`（蓝）/ `50–75% #f3af2c`（黄）/ `75–100% #f42e2e`（红）/ `待核对 #64748b`，须显式写 `capacityScaleVersion: 2`，且主图例、弹窗图例、机柜卡、排行榜四处保持一致；`BasicComponents.json` 已扩容至 63 项（含工业组件 V5 6 件套与 V6 4 件套），禁止硬编码下标，须按 `className + name/kind` 检索。
 11. **离线 HTML 小屏适配、防内卡溢出 & 预览构建前缀**：离线 HTML `#stage` 必须 `position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(s)`（避免 flex 压窄裁切）并实测 `1366×768` 截图；所有 `.panel-body` 须采用 `display: flex; flex-direction: column; min-height: 0;`，内部子卡区（如 `.r3-left-split`、`.alarm-list`）严禁写死固定像素高度，须用 `flex: 1; min-height: 0;` 自适应，保证与外框底边至少留 `12px` 安全内距且经 Chrome 边界框审计零溢出；工况切换条置于 `#stage` 内右下角（`right: 36px; bottom: 28px`）严禁跨压外框底边；当前 `wwwroot/build` 为 `PUBLIC_URL=/VIBuilder`，无头浏览器验收须剥离 `/^\/VIBuilder(\/|$)/` 前缀且按 `multipart/form-data` 解析 `httpsend.getData` 请求。
 12. **大屏标准字号 & 超多参数用「数据详情」按钮承接（强制）**：
     - **后续所有界面统一执行大屏远距可读字号标准（禁止压到 10–11px）**：KPI 主值 `30~31px Bold`（标题 `14~14.5px`、副指标 `13~13.5px`）、卡片区块主标题 `16px Bold`（徽章 `12px`）、数据矩阵（`dataMatrix`）`15px`、分路/单体卡（`cellArray`）编号 `13.5px` / 主值 `20~21px Bold` / 副值 `13px`、拓扑与遥信（`topoNode` / `signalGrid`）`13~14px`、告警统计条与图表数值 `13~15px`。
