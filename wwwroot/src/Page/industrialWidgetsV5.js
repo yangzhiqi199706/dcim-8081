@@ -56,12 +56,15 @@ export const normalizeNavBarConfig = (input = {}) => {
             badgeCount: item && item.badgeCount !== undefined ? String(item.badgeCount) : '',
             badgeDisplay: item && item.badgeDisplay !== undefined ? String(item.badgeDisplay) : undefined,
             badgeTemplatePoint: item && item.badgeTemplatePoint ? String(item.badgeTemplatePoint) : '',
+            ...(item && item.templateDevice ? { templateDevice: String(item.templateDevice) } : {}),
+            ...(item && item.badgeTemplateDevice ? { badgeTemplateDevice: String(item.badgeTemplateDevice) } : {}),
             badgeDataKey: item && item.badgeDataKey ? item.badgeDataKey : null,
             badgeColor: item && item.badgeColor ? String(item.badgeColor) : '#FF5A79',
         }))
         : defaultItems;
 
     return {
+        ...(raw.templateDevice ? { templateDevice: String(raw.templateDevice) } : {}),
         orientation: raw.orientation === 'vertical' ? 'vertical' : 'horizontal',
         variant: ['dock', 'pills', 'tabs'].includes(raw.variant) ? raw.variant : 'dock',
         activeItemId: raw.activeItemId !== undefined ? String(raw.activeItemId) : (items[0] ? items[0].id : ''),
@@ -127,6 +130,7 @@ export const normalizePueGaugeCardConfig = (input = {}) => {
     };
     return {
         title: raw.title !== undefined ? String(raw.title) : 'PUE',
+        ...(raw.templateDevice ? { templateDevice: String(raw.templateDevice) } : {}),
         subtitle: raw.subtitle !== undefined ? String(raw.subtitle) : '',
         pueValue: toNum(raw.pueValue, 1.28),
         pueDisplayValue: raw.pueDisplayValue !== undefined ? String(raw.pueDisplayValue) : undefined,
@@ -147,14 +151,19 @@ export const normalizePueGaugeCardConfig = (input = {}) => {
         lossLabel: raw.lossLabel !== undefined ? String(raw.lossLabel) : '',
         showBreakdown: raw.showBreakdown !== false,
         pueTemplatePoint: raw.pueTemplatePoint ? String(raw.pueTemplatePoint) : '',
+        ...(raw.pueTemplateDevice ? { pueTemplateDevice: String(raw.pueTemplateDevice) } : {}),
         pueDataKey: raw.pueDataKey || null,
         itPowerTemplatePoint: raw.itPowerTemplatePoint ? String(raw.itPowerTemplatePoint) : '',
+        ...(raw.itPowerTemplateDevice ? { itPowerTemplateDevice: String(raw.itPowerTemplateDevice) } : {}),
         itPowerDataKey: raw.itPowerDataKey || null,
         coolingPowerTemplatePoint: raw.coolingPowerTemplatePoint ? String(raw.coolingPowerTemplatePoint) : '',
+        ...(raw.coolingPowerTemplateDevice ? { coolingPowerTemplateDevice: String(raw.coolingPowerTemplateDevice) } : {}),
         coolingPowerDataKey: raw.coolingPowerDataKey || null,
         powerLossTemplatePoint: raw.powerLossTemplatePoint ? String(raw.powerLossTemplatePoint) : '',
+        ...(raw.powerLossTemplateDevice ? { powerLossTemplateDevice: String(raw.powerLossTemplateDevice) } : {}),
         powerLossDataKey: raw.powerLossDataKey || null,
         yesterdayPueTemplatePoint: raw.yesterdayPueTemplatePoint ? String(raw.yesterdayPueTemplatePoint) : '',
+        ...(raw.yesterdayPueTemplateDevice ? { yesterdayPueTemplateDevice: String(raw.yesterdayPueTemplateDevice) } : {}),
         yesterdayPueDataKey: raw.yesterdayPueDataKey || null,
         bgColor: raw.bgColor || 'rgba(13, 30, 79, 0.88)',
         borderColor: raw.borderColor || 'rgba(71, 220, 255, 0.30)',
@@ -178,6 +187,7 @@ export const normalizeEnvSensorStripConfig = (input = {}) => {
         ? raw.zones.map((z, idx) => ({
             id: z && z.id ? String(z.id) : `zone_${idx + 1}`,
             name: z && z.name !== undefined ? String(z.name) : `Zone ${idx + 1}`,
+            ...(z && z.templateDevice ? { templateDevice: String(z.templateDevice) } : {}),
             aisle: z && z.aisle === 'hot' ? 'hot' : 'cold',
             tempValue: z && z.tempValue !== undefined ? String(z.tempValue) : '22.0',
             tempDisplayValue: z && z.tempDisplayValue !== undefined ? String(z.tempDisplayValue) : undefined,
@@ -195,6 +205,7 @@ export const normalizeEnvSensorStripConfig = (input = {}) => {
 
     return {
         title: raw.title !== undefined ? String(raw.title) : '',
+        ...(raw.templateDevice ? { templateDevice: String(raw.templateDevice) } : {}),
         columns: Math.max(1, Math.min(6, Number(raw.columns) || Math.min(4, zones.length))),
         showDeltaT: raw.showDeltaT !== false,
         showHumidity: raw.showHumidity !== false,
@@ -228,6 +239,7 @@ export const normalizeLeakDetectorBarConfig = (input = {}) => {
         ? raw.auxItems.map((item, idx) => ({
             id: item && item.id ? String(item.id) : `aux_${idx + 1}`,
             label: item && item.label !== undefined ? String(item.label) : `Sensor ${idx + 1}`,
+            ...(item && item.templateDevice ? { templateDevice: String(item.templateDevice) } : {}),
             normalText: item && item.normalText !== undefined ? String(item.normalText) : 'OK',
             alarmText: item && item.alarmText !== undefined ? String(item.alarmText) : 'ALARM',
             activeAlarm: Boolean(item && item.activeAlarm),
@@ -242,6 +254,7 @@ export const normalizeLeakDetectorBarConfig = (input = {}) => {
     const leakDistanceRaw = parseNumericCandidate(raw.leakDistance);
     return {
         title: raw.title !== undefined ? String(raw.title) : 'Water Leak Rope',
+        ...(raw.templateDevice ? { templateDevice: String(raw.templateDevice) } : {}),
         totalLength,
         unit: raw.unit !== undefined ? String(raw.unit) : 'm',
         leakDetected: Boolean(raw.leakDetected),
@@ -277,6 +290,7 @@ export const normalizeTrendKpiCardConfig = (input = {}) => {
     const historyRange = ['hour', 'day', 'month'].includes(raw.historyRange) ? raw.historyRange : 'hour';
     return {
         title: raw.title !== undefined ? String(raw.title) : 'IT Load',
+        ...(raw.templateDevice ? { templateDevice: String(raw.templateDevice) } : {}),
         subtitle: raw.subtitle !== undefined ? String(raw.subtitle) : '24h Trend',
         value: raw.value !== undefined ? String(raw.value) : '47.6',
         displayValue: raw.displayValue !== undefined ? String(raw.displayValue) : undefined,
@@ -294,6 +308,8 @@ export const normalizeTrendKpiCardConfig = (input = {}) => {
         secondaryUnit: raw.secondaryUnit !== undefined ? String(raw.secondaryUnit) : '',
         secondaryDecimals: Math.max(0, Math.min(3, Number.isFinite(Number(raw.secondaryDecimals)) ? Number(raw.secondaryDecimals) : 1)),
         secondaryTemplatePoint: raw.secondaryTemplatePoint ? String(raw.secondaryTemplatePoint) : '',
+        ...(Array.isArray(raw.secondaryTemplatePoints) && raw.secondaryTemplatePoints.length ? { secondaryTemplatePoints: raw.secondaryTemplatePoints.filter(Boolean).map(String) } : {}),
+        ...(raw.secondaryTemplateDevice ? { secondaryTemplateDevice: String(raw.secondaryTemplateDevice) } : {}),
         secondaryDataKey: raw.secondaryDataKey || null,
         secondaryDataKeys: Array.isArray(raw.secondaryDataKeys) ? raw.secondaryDataKeys.filter(Boolean) : [],
         secondaryAggregateMode: raw.secondaryAggregateMode || 'avg',

@@ -176,6 +176,7 @@ export const normalizeFlowLineConfig = (config) => {
         reverse: Boolean(src.reverse),
         logicMode: src.logicMode === 'all' ? 'all' : 'any',
         templatePoints: Array.isArray(src.templatePoints) ? src.templatePoints : [],
+        ...(src.templateDevice ? { templateDevice: String(src.templateDevice) } : {}),
         rules: Array.isArray(src.rules) ? src.rules.map((r, idx) => ({
             id: r.id || `fl_${idx + 1}`,
             pointIndex: Math.max(0, Number(r.pointIndex) || 0),
@@ -277,11 +278,13 @@ export const normalizeDataMatrixConfig = (config) => {
         ? src.rows.map((row, rIdx) => ({
             id: row.id || `row_${rIdx + 1}`,
             label: row.label || `Row ${rIdx + 1}`,
+            ...(row && row.templateDevice ? { templateDevice: String(row.templateDevice) } : {}),
             cells: columns.map((col, cIdx) => {
                 const rawCell = Array.isArray(row.cells) ? row.cells[cIdx] : null;
                 return {
                     id: (rawCell && rawCell.id) || `${row.id || `r${rIdx + 1}`}_${col.id}`,
                     templatePoint: (rawCell && rawCell.templatePoint) || '',
+                    ...(rawCell && rawCell.templateDevice ? { templateDevice: String(rawCell.templateDevice) } : {}),
                     dataKey: (rawCell && rawCell.dataKey) || null,
                     value: rawCell && rawCell.value !== undefined ? rawCell.value : '--',
                     ...(rawCell && rawCell.displayValue !== undefined ? { displayValue: rawCell.displayValue } : {}),
@@ -324,6 +327,7 @@ export const normalizeDataMatrixConfig = (config) => {
         ];
     return {
         title: src.title || '',
+        ...(src.templateDevice ? { templateDevice: String(src.templateDevice) } : {}),
         labelHeader: src.labelHeader || 'Item',
         headerBg: src.headerBg || '#122966',
         headerColor: src.headerColor || '#8FBEFF',
@@ -349,12 +353,14 @@ export const normalizeSignalGridConfig = (config) => {
             id: item.id || `sig_${idx + 1}`,
             label: item.label || `Signal ${idx + 1}`,
             templatePoint: item.templatePoint || '',
+            ...(item && item.templateDevice ? { templateDevice: String(item.templateDevice) } : {}),
             dataKey: item.dataKey || null,
             operator: RULE_OPERATORS.includes(item.operator) ? item.operator : 'eq',
             triggerValue: item.triggerValue === undefined || item.triggerValue === null ? '1' : String(item.triggerValue),
             normalText: item.normalText || 'OK',
             alarmText: item.alarmText || 'ALARM',
             subTemplatePoint: item.subTemplatePoint || '',
+            ...(item && item.subTemplateDevice ? { subTemplateDevice: String(item.subTemplateDevice) } : {}),
             subDataKey: item.subDataKey || null,
             subUnit: item.subUnit || '',
             subValue: item.subValue === undefined ? '' : String(item.subValue),
@@ -373,6 +379,8 @@ export const normalizeSignalGridConfig = (config) => {
     const semanticMode = src.semanticMode === 'running' ? 'running' : 'alarm';
     const isRunning = semanticMode === 'running';
     return {
+        ...(src.title !== undefined ? { title: String(src.title) } : {}),
+        ...(src.templateDevice ? { templateDevice: String(src.templateDevice) } : {}),
         semanticMode,
         columns: Math.max(1, Math.min(8, Number(src.columns) || 3)),
         gap: Math.max(4, Math.min(24, Number(src.gap) || 8)),
@@ -408,6 +416,7 @@ export const normalizeKpiCardConfig = (config) => {
         theme,
         icon: ['bolt', 'battery', 'gauge', 'cpu', 'shield', 'activity', 'server', 'thermometer'].includes(src.icon) ? src.icon : 'bolt',
         title: src.title || 'KPI Metric',
+        ...(src.templateDevice ? { templateDevice: String(src.templateDevice) } : {}),
         value: src.value === undefined ? '64.2' : String(src.value),
         unit: src.unit === undefined ? '%' : String(src.unit),
         decimals: src.decimals === '' || src.decimals === null || src.decimals === undefined ? 1 : Math.max(0, Math.min(4, Number(src.decimals))),
@@ -424,6 +433,7 @@ export const normalizeKpiCardConfig = (config) => {
             : Math.max(0, Math.min(4, Number(src.secondaryDecimals))),
         secondaryWhere: Array.isArray(src.secondaryWhere) ? src.secondaryWhere : [],
         secondaryTemplatePoint: src.secondaryTemplatePoint || '',
+        ...(src.secondaryTemplateDevice ? { secondaryTemplateDevice: String(src.secondaryTemplateDevice) } : {}),
         secondaryDataKey: src.secondaryDataKey || null,
         showTopBar: src.showTopBar !== false,
         valueColor: src.valueColor || '',
@@ -443,6 +453,7 @@ export const normalizeProgressBarConfig = (config) => {
         orientation: src.orientation === 'vertical' ? 'vertical' : 'horizontal',
         variant: src.variant === 'segmented' ? 'segmented' : 'smooth',
         label: src.label || 'Load',
+        ...(src.templateDevice ? { templateDevice: String(src.templateDevice) } : {}),
         value: rawVal === null || Number.isFinite(rawVal) ? rawVal : null,
         min: minVal,
         max: maxVal,
@@ -515,11 +526,13 @@ export const normalizePanelCardConfig = (config) => {
     return {
         skin: ['techTopBar', 'cornerBrackets', 'glassFrame'].includes(src.skin) ? src.skin : 'techTopBar',
         title: src.title || 'Panel Title',
+        ...(src.templateDevice ? { templateDevice: String(src.templateDevice) } : {}),
         subtitle: typeof src.subtitle === 'string' ? src.subtitle : '',
         headerBgColor: typeof src.headerBgColor === 'string' ? src.headerBgColor : '#122866',
         badgeText: src.badgeText || '',
         badgeColor: src.badgeColor || '#34E5B8',
         badgeTemplatePoint: src.badgeTemplatePoint || '',
+        ...(src.badgeTemplateDevice ? { badgeTemplateDevice: String(src.badgeTemplateDevice) } : {}),
         badgeDataKey: src.badgeDataKey || null,
         badgeWhere: Array.isArray(src.badgeWhere) ? src.badgeWhere : [],
         accentColor: src.accentColor || '#47DCFF',
@@ -541,6 +554,7 @@ export const normalizeCellArrayConfig = (config) => {
             id: item.id || `cell_${idx + 1}`,
             code: item.code || String(idx + 1).padStart(2, '0') + '#',
             label: item.label || `Unit ${idx + 1}`,
+            ...(item && item.templateDevice ? { templateDevice: String(item.templateDevice) } : {}),
             primaryLabel: item.primaryLabel || 'V',
             primaryValue: item.primaryValue === undefined ? '13.20' : String(item.primaryValue),
             primaryUnit: item.primaryUnit === undefined ? 'V' : String(item.primaryUnit),
@@ -571,6 +585,7 @@ export const normalizeCellArrayConfig = (config) => {
                 unit: m.unit || '',
                 decimals: m.decimals === undefined ? 1 : Number(m.decimals),
                 templatePoint: m.templatePoint || '',
+                ...(m && m.templateDevice ? { templateDevice: String(m.templateDevice) } : {}),
                 dataKey: m.dataKey || null,
                 ...(m.displayValue !== undefined ? { displayValue: m.displayValue } : {}),
             })) : [],
@@ -602,6 +617,7 @@ export const normalizeCellArrayConfig = (config) => {
         }));
     return {
         title: src.title || '',
+        ...(src.templateDevice ? { templateDevice: String(src.templateDevice) } : {}),
         columns: Math.max(2, Math.min(8, Number(src.columns) || 4)),
         pageSize: Math.max(4, Math.min(64, Number(src.pageSize) || 12)),
         showToolbar: src.showToolbar !== false,
@@ -625,6 +641,7 @@ export const normalizeDeviceCardConfig = (config) => {
             unit: m.unit || '',
             decimals: m.decimals === undefined ? 1 : Number(m.decimals),
             templatePoint: m.templatePoint || '',
+            ...(m && m.templateDevice ? { templateDevice: String(m.templateDevice) } : {}),
             dataKey: m.dataKey || null,
             thresholds: Array.isArray(m.thresholds) ? m.thresholds : [],
             ...(m.displayValue !== undefined ? { displayValue: m.displayValue } : {}),
@@ -638,6 +655,7 @@ export const normalizeDeviceCardConfig = (config) => {
     return {
         deviceType: HEADER_EMBLEMS.includes(src.deviceType) ? src.deviceType : 'ups',
         title: src.title || '1# UPS',
+        ...(src.templateDevice ? { templateDevice: String(src.templateDevice) } : {}),
         subtitle: src.subtitle || 'Power Room A',
         statusText: src.statusText || 'ONLINE',
         statusColor: src.statusColor || '#34E5B8',
@@ -666,6 +684,7 @@ export const normalizeTopoNodeConfig = (config) => {
             unit: m.unit || '',
             decimals: m.decimals === undefined ? 1 : Number(m.decimals),
             templatePoint: m.templatePoint || '',
+            ...(m && m.templateDevice ? { templateDevice: String(m.templateDevice) } : {}),
             dataKey: m.dataKey || null,
             ...(m.displayValue !== undefined ? { displayValue: m.displayValue } : {}),
         }))
@@ -675,6 +694,7 @@ export const normalizeTopoNodeConfig = (config) => {
     return {
         icon: TOPO_NODE_ICONS.includes(src.icon) ? src.icon : 'inverter',
         title: src.title || 'Inverter',
+        ...(src.templateDevice ? { templateDevice: String(src.templateDevice) } : {}),
         statusText: src.statusText || 'RUN',
         statusColor: src.statusColor || '#34E5B8',
         statusTemplatePoint: src.statusTemplatePoint || '',
@@ -695,6 +715,7 @@ export const normalizeTabPanelConfig = (config) => {
         ? src.tabs.map((tab, idx) => ({
             id: tab.id || `tab_${idx + 1}`,
             label: tab.label || `Tab ${idx + 1}`,
+            ...(tab && tab.templateDevice ? { templateDevice: String(tab.templateDevice) } : {}),
             mode: ['matrix', 'signals'].includes(tab.mode) ? tab.mode : 'matrix',
             matrixConfig: tab.mode === 'signals' ? null : normalizeDataMatrixConfig(tab.matrixConfig),
             signalConfig: tab.mode === 'signals' ? normalizeSignalGridConfig(tab.signalConfig) : null,
@@ -718,6 +739,7 @@ export const normalizeTabPanelConfig = (config) => {
     const activeTabIndex = Math.max(0, Math.min(tabs.length - 1, Number(src.activeTabIndex) || 0));
     return {
         title: src.title || '',
+        ...(src.templateDevice ? { templateDevice: String(src.templateDevice) } : {}),
         accentColor: src.accentColor || '#47DCFF',
         bgColor: src.bgColor || '#0D1E52',
         borderColor: src.borderColor || 'rgba(71, 220, 255, 0.3)',

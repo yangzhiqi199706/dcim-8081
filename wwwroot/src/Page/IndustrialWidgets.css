@@ -620,8 +620,8 @@
 }
 
 .iw-batch-modal {
-  width: min(680px, 92vw);
-  max-height: 84vh;
+  width: min(880px, 94vw);
+  max-height: 86vh;
   display: flex;
   flex-direction: column;
   background: #1B232D;
@@ -686,6 +686,227 @@
   border: 1px solid #2B3644;
   font-size: 12px;
   line-height: 1.6;
+}
+
+.iw-batch-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #141C25;
+  border: 1px solid #2B3746;
+}
+
+.iw-batch-options-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-top: 8px;
+}
+
+.iw-batch-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 8px;
+}
+
+.iw-batch-filter-input {
+  flex: 1;
+  min-width: 180px;
+  background: #141C26;
+  color: #E8EDF3;
+  border: 1px solid #344355;
+  border-radius: 5px;
+  padding: 4px 10px;
+  font-size: 12px;
+  outline: none;
+}
+
+.iw-batch-filter-input:focus {
+  border-color: #2DD4BF;
+}
+
+.iw-batch-filter-pills {
+  display: flex;
+  gap: 6px;
+}
+
+.iw-batch-pill-btn {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #364556;
+  background: #1B2531;
+  color: #A9BDD3;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.iw-batch-pill-btn.is-active {
+  background: rgba(45, 212, 191, 0.16);
+  border-color: #2DD4BF;
+  color: #5EEAD4;
+}
+
+.iw-batch-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  max-height: 44vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.iw-batch-group-card {
+  border: 1px solid #2C3949;
+  border-radius: 7px;
+  background: #161F2A;
+  padding: 8px 10px;
+}
+
+.iw-batch-group-card.has-custom-device {
+  border-color: rgba(45, 212, 191, 0.45);
+}
+
+.iw-batch-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(56, 73, 94, 0.55);
+}
+
+.iw-batch-group-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 180px;
+  flex: 1;
+}
+
+.iw-batch-group-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #EAF4FF;
+}
+
+.iw-batch-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.iw-batch-chip.is-hint {
+  background: rgba(71, 220, 255, 0.14);
+  border: 1px solid rgba(71, 220, 255, 0.35);
+  color: #7CE8FF;
+}
+
+.iw-batch-chip.is-bound {
+  background: rgba(90, 156, 255, 0.14);
+  border: 1px solid rgba(90, 156, 255, 0.35);
+  color: #9BC2FF;
+}
+
+.iw-batch-group-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.iw-batch-agg-toggle {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid #3A4B5E;
+  background: #1E2936;
+  color: #9DBCE8;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.iw-batch-agg-toggle.is-active {
+  background: rgba(45, 212, 191, 0.18);
+  border-color: #2DD4BF;
+  color: #5EEAD4;
+}
+
+.iw-batch-slot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.iw-batch-slot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  padding: 3px 4px;
+  border-radius: 4px;
+  background: rgba(15, 22, 30, 0.55);
+}
+
+.iw-batch-slot-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 160px;
+  flex: 1;
+}
+
+.iw-batch-slot-label {
+  color: #DCEBFF;
+  font-weight: 500;
+}
+
+.iw-batch-slot-point {
+  color: #8BA5C4;
+  font-size: 11px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: rgba(43, 57, 74, 0.55);
+}
+
+.iw-batch-slot-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.iw-batch-slot-dev-btn {
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid #334355;
+  background: transparent;
+  color: #8AA4C2;
+  font-size: 10.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.iw-batch-slot-dev-btn.is-active {
+  border-color: #47DCFF;
+  color: #7CE8FF;
+  background: rgba(71, 220, 255, 0.12);
 }
 
 /* V4 Matrix scrollable + sticky header */

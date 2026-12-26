@@ -47,6 +47,7 @@ const normalizeGaugeDial = (raw, defaults) => {
         colorEnd: src.colorEnd || defaults.colorEnd,
         templatePoint: src.templatePoint ? String(src.templatePoint) : '',
         templatePoints: Array.isArray(src.templatePoints) ? src.templatePoints.filter(Boolean).map(String) : [],
+        ...(src.templateDevice ? { templateDevice: String(src.templateDevice) } : {}),
         dataKey: src.dataKey || null,
         dataKeys: Array.isArray(src.dataKeys) ? src.dataKeys.filter(Boolean) : [],
         activeAlarm: Boolean(src.activeAlarm),
@@ -77,6 +78,8 @@ export const normalizeDualArcGaugeConfig = (input = {}) => {
         colorEnd: '#34E5B8',
     });
     return {
+        ...(raw.title !== undefined ? { title: String(raw.title) } : {}),
+        ...(raw.templateDevice ? { templateDevice: String(raw.templateDevice) } : {}),
         left,
         right,
         showFooter: raw.showFooter !== false,
@@ -86,6 +89,7 @@ export const normalizeDualArcGaugeConfig = (input = {}) => {
         footerValue: raw.footerValue !== undefined ? String(raw.footerValue) : '22.8',
         footerDisplayValue: raw.footerDisplayValue !== undefined ? String(raw.footerDisplayValue) : undefined,
         footerTemplatePoint: raw.footerTemplatePoint ? String(raw.footerTemplatePoint) : '',
+        ...(raw.footerTemplateDevice ? { footerTemplateDevice: String(raw.footerTemplateDevice) } : {}),
         footerDataKey: raw.footerDataKey || null,
         footerColor: raw.footerColor || '#34E5B8',
         bgColor: raw.bgColor || 'rgba(9, 23, 62, 0.72)',
@@ -112,13 +116,16 @@ export const normalizeComboBarLineConfig = (input = {}) => {
             zone: item && item.zone !== undefined ? String(item.zone) : 'Zone A',
             label: item && item.label !== undefined ? String(item.label) : `#${idx + 1}`,
             subLabel: item && item.subLabel !== undefined ? String(item.subLabel) : '',
+            ...(item && item.templateDevice ? { templateDevice: String(item.templateDevice) } : {}),
             barValue: toSafeNum(item && item.barValue, 22.5),
             barDisplayValue: item && item.barDisplayValue !== undefined ? String(item.barDisplayValue) : undefined,
             barTemplatePoint: item && item.barTemplatePoint ? String(item.barTemplatePoint) : '',
+            ...(item && item.barTemplateDevice ? { barTemplateDevice: String(item.barTemplateDevice) } : {}),
             barDataKey: (item && item.barDataKey) || null,
             lineValue: toSafeNum(item && item.lineValue, 45.0),
             lineDisplayValue: item && item.lineDisplayValue !== undefined ? String(item.lineDisplayValue) : undefined,
             lineTemplatePoint: item && item.lineTemplatePoint ? String(item.lineTemplatePoint) : '',
+            ...(item && item.lineTemplateDevice ? { lineTemplateDevice: String(item.lineTemplateDevice) } : {}),
             lineDataKey: (item && item.lineDataKey) || null,
             activeAlarm: Boolean(item && item.activeAlarm),
         }))
@@ -139,6 +146,8 @@ export const normalizeComboBarLineConfig = (input = {}) => {
     const lineMax = lineMaxCandidate > lineMin ? lineMaxCandidate : lineMin + 60;
 
     return {
+        ...(raw.title !== undefined ? { title: String(raw.title) } : {}),
+        ...(raw.templateDevice ? { templateDevice: String(raw.templateDevice) } : {}),
         defaultView: raw.defaultView === 'cards' ? 'cards' : 'chart',
         showViewToggle: raw.showViewToggle !== false,
         barLegend: raw.barLegend !== undefined ? String(raw.barLegend) : 'Temp',
@@ -176,6 +185,7 @@ export const normalizeEnvRadarCardConfig = (input = {}) => {
         ? raw.axes.map((ax, idx) => ({
             id: ax && ax.id ? String(ax.id) : `ax_${idx + 1}`,
             label: ax && ax.label !== undefined ? String(ax.label) : `Dim ${idx + 1}`,
+            ...(ax && ax.templateDevice ? { templateDevice: String(ax.templateDevice) } : {}),
             score: Math.max(0, Math.min(100, toSafeNum(ax && ax.score, 92))),
             idealMin: toSafeNum(ax && ax.idealMin, 18),
             idealMax: toSafeNum(ax && ax.idealMax, 27),
@@ -187,6 +197,8 @@ export const normalizeEnvRadarCardConfig = (input = {}) => {
         : defaultAxes;
 
     return {
+        ...(raw.title !== undefined ? { title: String(raw.title) } : {}),
+        ...(raw.templateDevice ? { templateDevice: String(raw.templateDevice) } : {}),
         centerLabel: raw.centerLabel !== undefined ? String(raw.centerLabel) : 'Health Index',
         accentColor: raw.accentColor || '#47DCFF',
         dotColor: raw.dotColor || '#34E5B8',
@@ -236,6 +248,7 @@ export const normalizeSpatialZoneMapConfig = (input = {}) => {
             zone: pin && pin.zone !== undefined ? String(pin.zone) : 'Zone A',
             zoneColor: (pin && pin.zoneColor) || '#47DCFF',
             title: pin && pin.title !== undefined ? String(pin.title) : `Pin ${idx + 1}`,
+            ...(pin && pin.templateDevice ? { templateDevice: String(pin.templateDevice) } : {}),
             xPercent: Math.max(4, Math.min(96, toSafeNum(pin && pin.xPercent, 50))),
             yPercent: Math.max(6, Math.min(94, toSafeNum(pin && pin.yPercent, 50))),
             sampleValue: pin && pin.sampleValue !== undefined ? String(pin.sampleValue) : '--',
@@ -245,6 +258,8 @@ export const normalizeSpatialZoneMapConfig = (input = {}) => {
                 ? pin.metrics.map((m, mi) => ({
                     id: (m && m.id) || `pm_${idx}_${mi}`,
                     templatePoint: (m && m.templatePoint) ? String(m.templatePoint) : '',
+                    ...(Array.isArray(m && m.templatePoints) && m.templatePoints.length ? { templatePoints: m.templatePoints.filter(Boolean).map(String) } : {}),
+                    ...(m && m.templateDevice ? { templateDevice: String(m.templateDevice) } : {}),
                     dataKey: (m && m.dataKey) || null,
                     dataKeys: Array.isArray(m && m.dataKeys) ? m.dataKeys.filter(Boolean) : [],
                     aggregateMode: AGGREGATE_MODES.includes(m && m.aggregateMode) ? m.aggregateMode : 'avg',
@@ -274,6 +289,8 @@ export const normalizeSpatialZoneMapConfig = (input = {}) => {
         : [];
 
     return {
+        ...(raw.title !== undefined ? { title: String(raw.title) } : {}),
+        ...(raw.templateDevice ? { templateDevice: String(raw.templateDevice) } : {}),
         mapImage: raw.mapImage ? String(raw.mapImage) : '',
         showZoneFilter: raw.showZoneFilter !== false,
         showLegend: raw.showLegend !== false,
