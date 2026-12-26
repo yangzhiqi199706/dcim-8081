@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { PropertySection } from './PropertySection';
 import { PointBindControl } from './PointBindPicker';
@@ -31,12 +31,27 @@ export function CellArrayEditor({ shape, onChange }) {
     const [pageStart, setPageStart] = useState(0);
     const mAttrs = (shape && shape.moduleJson && shape.moduleJson.attrs) || {};
     const cfg = normalizeCellArrayConfig(mAttrs.cellArray);
+    const [countDraft, setCountDraft] = useState(String(cfg.items.length));
+    const stashedCellsRef = useRef({});
+    useEffect(() => {
+        setCountDraft(String(cfg.items.length));
+    }, [cfg.items.length]);
     const patch = (next) => updateModuleAttrs(shape, { cellArray: { ...cfg, ...next } }, onChange);
 
     const resizeItems = (nextCount) => {
-        const count = Math.max(1, Math.min(64, Number(nextCount) || 12));
+        const parsed = parseInt(String(nextCount || '').trim(), 10);
+        if (!Number.isFinite(parsed)) {
+            setCountDraft(String(cfg.items.length));
+            return;
+        }
+        const count = Math.max(1, Math.min(64, parsed));
+        if (count < cfg.items.length) {
+            for (let i = count; i < cfg.items.length; i += 1) {
+                stashedCellsRef.current[i] = cfg.items[i];
+            }
+        }
         const nextItems = Array.from({ length: count }).map((_, idx) => (
-            cfg.items[idx] || {
+            cfg.items[idx] || stashedCellsRef.current[idx] || {
                 id: `cell_${idx + 1}`,
                 code: String(idx + 1).padStart(2, '0') + '#',
                 label: `Unit ${idx + 1}`,
@@ -62,6 +77,7 @@ export function CellArrayEditor({ shape, onChange }) {
                 extraMetrics: [],
             }
         ));
+        setCountDraft(String(count));
         patch({ items: nextItems });
         if (pageStart >= count) setPageStart(0);
     };
@@ -83,7 +99,20 @@ export function CellArrayEditor({ shape, onChange }) {
             </div>
             <div className="attrBox">
                 <label>{t('industrialWidgets.unitCount')}</label>
-                <input type="number" min="1" max="64" value={cfg.items.length} onChange={(e) => resizeItems(e.target.value)} />
+                <input
+                    type="number"
+                    min="1"
+                    max="64"
+                    value={countDraft}
+                    onChange={(e) => setCountDraft(e.target.value)}
+                    onBlur={() => resizeItems(countDraft)}
+                    onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                            e.preventDefault();
+                            resizeItems(countDraft);
+                        }
+                    }}
+                />
             </div>
             <div className="attrBox">
                 <label>{t('industrialWidgets.columnsCount')}</label>

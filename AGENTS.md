@@ -273,8 +273,31 @@ PUBLIC 根固定为 `wwwroot/public`，所有目录在缺失时会 `fs.mkdirSync
 7. **`auto.js` 字典 5.5MB**：自动生成的翻译字典，不要手编辑，改 `zh-CN.js / en-US.js` 即可。
 8. **导入页面 TXT 严禁含 UTF-8 BOM（`EF BB BF`）**：`Home.js` 双层 `JSON.parse` 遇首字符 `\uFEFF` 会抛异常并静默返回空画布；已在 `server/local-api-routes.js` 加入 `stripUtf8Bom()` 覆盖导入/读取/保存/导出，生成 ZIP 脚本仍须使用纯净无 BOM UTF-8。
 9. **PreviewApp.js 双队列渲染遮挡红线**：`PreviewApp.js` 先渲染 `imagesstatic`（静态 `Text/Rect/Image`、`curTime`、按钮、全屏、未绑点徽章、`cabinetAssets`、`assetCapacityChart`、`doorAttendance`），后渲染 `imagesdata`（`headerBar`、`panelCard` 等工业组件）。严禁把 `headerBar` 放于时钟/按钮之下、或把 `panelCard` 放于 `cabinetAssets`/`assetCapacityChart`/`doorAttendance` 之下，否则预览态会被完全遮挡；外框须用静态 SVG `Image` 或 Konva `Rect` 置于数组最前。
-10. **资产容量四色阶统一为 VIBuilder v2 标准**：`0–25% #44d560`（绿）/ `25–50% #17b8f4`（蓝）/ `50–75% #f3af2c`（黄）/ `75–100% #f42e2e`（红）/ `待核对 #64748b`，须显式写 `capacityScaleVersion: 2`，且主图例、弹窗图例、机柜卡、排行榜四处保持一致；`BasicComponents.json` 已扩容至 48 项，禁止硬编码下标，须按 `className + name/kind` 检索。
-11. **离线 HTML 小屏适配 & 预览构建前缀**：离线 HTML `#stage` 必须 `position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(s)`（避免 flex 压窄裁切）并实测 `1366×768` 截图；当前 `wwwroot/build` 为 `PUBLIC_URL=/VIBuilder`，无头浏览器验收须剥离 `/^\/VIBuilder(\/|$)/` 前缀且按 `multipart/form-data` 解析 `httpsend.getData` 请求。
+10. **资产容量四色阶统一为 VIBuilder v2 标准**：`0–25% #44d560`（绿）/ `25–50% #17b8f4`（蓝）/ `50–75% #f3af2c`（黄）/ `75–100% #f42e2e`（红）/ `待核对 #64748b`，须显式写 `capacityScaleVersion: 2`，且主图例、弹窗图例、机柜卡、排行榜四处保持一致；`BasicComponents.json` 已扩容至 59 项（含工业组件 V5 6 件套），禁止硬编码下标，须按 `className + name/kind` 检索。
+11. **离线 HTML 小屏适配、防内卡溢出 & 预览构建前缀**：离线 HTML `#stage` 必须 `position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(s)`（避免 flex 压窄裁切）并实测 `1366×768` 截图；所有 `.panel-body` 须采用 `display: flex; flex-direction: column; min-height: 0;`，内部子卡区（如 `.r3-left-split`、`.alarm-list`）严禁写死固定像素高度，须用 `flex: 1; min-height: 0;` 自适应，保证与外框底边至少留 `12px` 安全内距且经 Chrome 边界框审计零溢出；工况切换条置于 `#stage` 内右下角（`right: 36px; bottom: 28px`）严禁跨压外框底边；当前 `wwwroot/build` 为 `PUBLIC_URL=/VIBuilder`，无头浏览器验收须剥离 `/^\/VIBuilder(\/|$)/` 前缀且按 `multipart/form-data` 解析 `httpsend.getData` 请求。
+12. **大屏标准字号 & 超多参数用「数据详情」按钮承接（强制）**：
+    - **后续所有界面统一执行大屏远距可读字号标准（禁止压到 10–11px）**：KPI 主值 `30~31px Bold`（标题 `14~14.5px`、副指标 `13~13.5px`）、卡片区块主标题 `16px Bold`（徽章 `12px`）、数据矩阵（`dataMatrix`）`15px`、分路/单体卡（`cellArray`）编号 `13.5px` / 主值 `20~21px Bold` / 副值 `13px`、拓扑与遥信（`topoNode` / `signalGrid`）`13~14px`、告警统计条与图表数值 `13~15px`。
+    - **参数过多严禁缩字硬塞**：当设备参数过多无法以标准字号在一张界面内完整展示时，主屏只聚焦核心态势与高频关键指标，并在页眉或区块右上角放置原生按钮（如「全部数据」/「更多参数」），配置原生点击事件 **「数据详情」（`dataDetails`，展示模式：`选择设备` / `选择参数`）**，点击后通过设备选项卡弹窗查看该设备的全部实时数据。
+13. **UPS 与精密空调界面必须优先呈现真实工艺运行拓扑图（强制）**：
+    - 严禁把 UPS 或精密空调的核心态势区做成机械平铺的 2×3 卡片网格，必须给出充裕画布宽度（`w ≥ 960px`）并用原生 `topoNode` + `flowLine`（`horizontal` / `vertical` / `custom` 折线与双向箭头）呈现真实工艺链路：
+      - **UPS 运行拓扑**：上支路 `市电 ↱ 静态旁路 ↴ 关键负载`（L 型折线动态切换）、中干线 `市电三相输入 → 整流单元 → [DC母线T点] → 逆变单元 → 关键负载输出`、下支路 `[DC母线T点] ⇅ 正负双极蓄电池组`（双向充放电动态能流）。
+      - **精密空调运行拓扑**：横向气路 `热通道/回风（橙红热风）→ 换热盘管/蒸发器（核心热交换）→ 室内风机阵列（冰蓝冷风）→ 送风/冷通道（青绿精密送风）` 与纵向冷源水路/制冷剂回路（冷冻水机型：`冷冻水供水&水阀 ↓ 换热盘管 ↓ 冷冻水回水&冷凝泵`；直膨机型：`压缩机/冷凝器 ↔ 蒸发盘管`）正交交叉呈现。
+    - **原生 `flowLine` & `topoNode` 实操避坑红线**：
+      - `flowLine` 必须使用 `pathPreset`（`'horizontal' | 'vertical' | 'lRightDown' | 'lDownRight' | 'zHorizontal' | 'zVertical' | 'custom'`）与相对坐标 `customPoints: "x1,y1; x2,y2; ..."`，禁止写 `mode: 'straight'`（会退化为水平直线）；支持 `arrowMode: 'none' | 'end' | 'start' | 'both'` 与 `rules[].reverse` 双向流向切换。
+      - 纵向 `flowLine` 高度须 **`h ≥ 46px`**（推荐 `48~50px`），水平连线宽须 **`w ≥ 44px`**，避免箭头过大吞掉流动虚线杆身。
+      - `topoNode` 宽 `194~232px` 时标题须控制在 **6~7 个中文字符以内**（因顶栏并排渲染图标 + 标题 + 状态胶囊，过长会触发 `…` 省略号截断），指标标签用 2~4 字短名确保双指标单行齐平。
+      - **数据详情弹窗（`DataDetailsDialog`）**已原生支持「智能卡片 / 专业表格」双视图与异常置顶，超多参数设备直接用按钮绑定 `dataDetails` 事件承接即可。
+14. **全站统一指挥舱页眉（`1920 × 88` · `标准页眉_1920x88.svg` · 强制规则）**：
+    - **所有 VIBuilder 工程包与离线 HTML 预览必须 100% 使用同一套标准指挥舱页眉**（禁止在离线 HTML 中另写普通扁平横条页眉），统一底图与结构见 `AI8081/标准页眉_1920x88.svg`：
+      - **矢量底图（`1920×88`）**：深蓝斜角指挥舱轮廓（`M0,0 H1920 V66 H1410 L1375,84 H545 L510,66 H0 Z`）、青色发光地平线、中央 `x=740..1180, y=81, h=3` 亮青聚光条、左右对称三道 45° 折线箭羽（左 `482..528` / 右 `1392..1438`）。
+      - **左翼（`x: 22..468`）**：`40×40` 圆角青框矢量图标 + 两行站点/型号文字 + 实时状态胶囊（严禁越过 `x=470` 压盖左侧箭羽）。
+      - **中央主冠（`x: 560..1360` 居中）**：`26px Bold #F5FAFF` 主标题 + `11.5px #6DC4FF` 大写英文副标题。
+      - **右翼（严格起于 `x=1448`，避开右侧箭羽 `1392..1438`）**：`全部数据 ▸` 按钮（`x=1448, w=102, h=34`，`#123A7A` 底 + `#34E5B8` 青绿框，绑定 `dataDetails`）+ 时钟胶囊（`x=1558, w=182, h=34`）+ `返回总览`（`x=1748, w=100, h=34`）+ `⛶` 全屏按钮（`x=1858, w=34, h=34`）。
+      - **离线 HTML 工况切换条禁入页眉**：任何离线预览的工况切换条必须悬浮在右下角（`bottom: 20px; right: 24px`），严禁塞入页眉遮挡左右箭羽。
+15. **界面严禁单独判定告警，所有告警状态仅由关联 DCIM 实时告警驱动（强制规则）**：
+    - 严禁前端/界面通过本地数值阈值（如风机转速 `= 0` / `<= 100 rpm`、温度 `>= 27℃`、漏水距离 `> 0`）或本地表达式（`statusOperator`/`statusTriggerValue`、`primaryThresholds` 标红、`signalGrid` 告警模式本地判等）自行判定或伪造告警。
+    - 所有组件的告警状态（`cellArray.activeAlarm`、`signalGrid` 非 `running` 模式的 `activeAlarm`、`envSensorStrip.zone.alarm`、`leakDetectorBar.leakDetected` / `auxItems[].activeAlarm`、`alarmSummaryBar`、`alarmList` 及原生 `Text`/`leakWater`/`paoHtml`）一律只以关联的 **DCIM 实时告警（`GetAlarmListKey` 返回的活动告警）** 为唯一依据，统一经 `alarmListScope.js` 的 `hasBindingLiveAlarm()` 精确匹配 `DevId` + 测点名/告警名/`NotifyModeID`。
+    - 仅展示运行工况（开机/关机、开启/关闭、交流/直流、备机/待机）时，直接展示 DCIM 协议返回的实时状态文字，无 DCIM 实时告警时严禁标红闪烁或显示「异常告警」；后续生成任何 VIBuilder 工程包时，`cellArray` 禁止写把停机/待机值标红的本地告警规则，`signalGrid` 用于纯运行状态展示时显式标注 `semanticMode: 'running'`，用于保护/告警状态展示时只绑点位由 DCIM 实时告警触发。
 
 ---
 
@@ -570,8 +593,31 @@ PUBLIC 根固定为 `wwwroot/public`，所有目录在缺失时会 `fs.mkdirSync
 7. **`auto.js` 字典 5.5MB**：自动生成的翻译字典，不要手编辑，改 `zh-CN.js / en-US.js` 即可。
 8. **导入页面 TXT 严禁含 UTF-8 BOM（`EF BB BF`）**：`Home.js` 双层 `JSON.parse` 遇首字符 `\uFEFF` 会抛异常并静默返回空画布；已在 `server/local-api-routes.js` 加入 `stripUtf8Bom()` 覆盖导入/读取/保存/导出，生成 ZIP 脚本仍须使用纯净无 BOM UTF-8。
 9. **PreviewApp.js 双队列渲染遮挡红线**：`PreviewApp.js` 先渲染 `imagesstatic`（静态 `Text/Rect/Image`、`curTime`、按钮、全屏、未绑点徽章、`cabinetAssets`、`assetCapacityChart`、`doorAttendance`），后渲染 `imagesdata`（`headerBar`、`panelCard` 等工业组件）。严禁把 `headerBar` 放于时钟/按钮之下、或把 `panelCard` 放于 `cabinetAssets`/`assetCapacityChart`/`doorAttendance` 之下，否则预览态会被完全遮挡；外框须用静态 SVG `Image` 或 Konva `Rect` 置于数组最前。
-10. **资产容量四色阶统一为 VIBuilder v2 标准**：`0–25% #44d560`（绿）/ `25–50% #17b8f4`（蓝）/ `50–75% #f3af2c`（黄）/ `75–100% #f42e2e`（红）/ `待核对 #64748b`，须显式写 `capacityScaleVersion: 2`，且主图例、弹窗图例、机柜卡、排行榜四处保持一致；`BasicComponents.json` 已扩容至 48 项，禁止硬编码下标，须按 `className + name/kind` 检索。
-11. **离线 HTML 小屏适配 & 预览构建前缀**：离线 HTML `#stage` 必须 `position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(s)`（避免 flex 压窄裁切）并实测 `1366×768` 截图；当前 `wwwroot/build` 为 `PUBLIC_URL=/VIBuilder`，无头浏览器验收须剥离 `/^\/VIBuilder(\/|$)/` 前缀且按 `multipart/form-data` 解析 `httpsend.getData` 请求。
+10. **资产容量四色阶统一为 VIBuilder v2 标准**：`0–25% #44d560`（绿）/ `25–50% #17b8f4`（蓝）/ `50–75% #f3af2c`（黄）/ `75–100% #f42e2e`（红）/ `待核对 #64748b`，须显式写 `capacityScaleVersion: 2`，且主图例、弹窗图例、机柜卡、排行榜四处保持一致；`BasicComponents.json` 已扩容至 59 项（含工业组件 V5 6 件套），禁止硬编码下标，须按 `className + name/kind` 检索。
+11. **离线 HTML 小屏适配、防内卡溢出 & 预览构建前缀**：离线 HTML `#stage` 必须 `position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(s)`（避免 flex 压窄裁切）并实测 `1366×768` 截图；所有 `.panel-body` 须采用 `display: flex; flex-direction: column; min-height: 0;`，内部子卡区（如 `.r3-left-split`、`.alarm-list`）严禁写死固定像素高度，须用 `flex: 1; min-height: 0;` 自适应，保证与外框底边至少留 `12px` 安全内距且经 Chrome 边界框审计零溢出；工况切换条置于 `#stage` 内右下角（`right: 36px; bottom: 28px`）严禁跨压外框底边；当前 `wwwroot/build` 为 `PUBLIC_URL=/VIBuilder`，无头浏览器验收须剥离 `/^\/VIBuilder(\/|$)/` 前缀且按 `multipart/form-data` 解析 `httpsend.getData` 请求。
+12. **大屏标准字号 & 超多参数用「数据详情」按钮承接（强制）**：
+    - **后续所有界面统一执行大屏远距可读字号标准（禁止压到 10–11px）**：KPI 主值 `30~31px Bold`（标题 `14~14.5px`、副指标 `13~13.5px`）、卡片区块主标题 `16px Bold`（徽章 `12px`）、数据矩阵（`dataMatrix`）`15px`、分路/单体卡（`cellArray`）编号 `13.5px` / 主值 `20~21px Bold` / 副值 `13px`、拓扑与遥信（`topoNode` / `signalGrid`）`13~14px`、告警统计条与图表数值 `13~15px`。
+    - **参数过多严禁缩字硬塞**：当设备参数过多无法以标准字号在一张界面内完整展示时，主屏只聚焦核心态势与高频关键指标，并在页眉或区块右上角放置原生按钮（如「全部数据」/「更多参数」），配置原生点击事件 **「数据详情」（`dataDetails`，展示模式：`选择设备` / `选择参数`）**，点击后通过设备选项卡弹窗查看该设备的全部实时数据。
+13. **UPS 与精密空调界面必须优先呈现真实工艺运行拓扑图（强制）**：
+    - 严禁把 UPS 或精密空调的核心态势区做成机械平铺的 2×3 卡片网格，必须给出充裕画布宽度（`w ≥ 960px`）并用原生 `topoNode` + `flowLine`（`horizontal` / `vertical` / `custom` 折线与双向箭头）呈现真实工艺链路：
+      - **UPS 运行拓扑**：上支路 `市电 ↱ 静态旁路 ↴ 关键负载`（L 型折线动态切换）、中干线 `市电三相输入 → 整流单元 → [DC母线T点] → 逆变单元 → 关键负载输出`、下支路 `[DC母线T点] ⇅ 正负双极蓄电池组`（双向充放电动态能流）。
+      - **精密空调运行拓扑**：横向气路 `热通道/回风（橙红热风）→ 换热盘管/蒸发器（核心热交换）→ 室内风机阵列（冰蓝冷风）→ 送风/冷通道（青绿精密送风）` 与纵向冷源水路/制冷剂回路（冷冻水机型：`冷冻水供水&水阀 ↓ 换热盘管 ↓ 冷冻水回水&冷凝泵`；直膨机型：`压缩机/冷凝器 ↔ 蒸发盘管`）正交交叉呈现。
+    - **原生 `flowLine` & `topoNode` 实操避坑红线**：
+      - `flowLine` 必须使用 `pathPreset`（`'horizontal' | 'vertical' | 'lRightDown' | 'lDownRight' | 'zHorizontal' | 'zVertical' | 'custom'`）与相对坐标 `customPoints: "x1,y1; x2,y2; ..."`，禁止写 `mode: 'straight'`（会退化为水平直线）；支持 `arrowMode: 'none' | 'end' | 'start' | 'both'` 与 `rules[].reverse` 双向流向切换。
+      - 纵向 `flowLine` 高度须 **`h ≥ 46px`**（推荐 `48~50px`），水平连线宽须 **`w ≥ 44px`**，避免箭头过大吞掉流动虚线杆身。
+      - `topoNode` 宽 `194~232px` 时标题须控制在 **6~7 个中文字符以内**（因顶栏并排渲染图标 + 标题 + 状态胶囊，过长会触发 `…` 省略号截断），指标标签用 2~4 字短名确保双指标单行齐平。
+      - **数据详情弹窗（`DataDetailsDialog`）**已原生支持「智能卡片 / 专业表格」双视图与异常置顶，超多参数设备直接用按钮绑定 `dataDetails` 事件承接即可。
+14. **全站统一指挥舱页眉（`1920 × 88` · `标准页眉_1920x88.svg` · 强制规则）**：
+    - **所有 VIBuilder 工程包与离线 HTML 预览必须 100% 使用同一套标准指挥舱页眉**（禁止在离线 HTML 中另写普通扁平横条页眉），统一底图与结构见 `AI8081/标准页眉_1920x88.svg`：
+      - **矢量底图（`1920×88`）**：深蓝斜角指挥舱轮廓（`M0,0 H1920 V66 H1410 L1375,84 H545 L510,66 H0 Z`）、青色发光地平线、中央 `x=740..1180, y=81, h=3` 亮青聚光条、左右对称三道 45° 折线箭羽（左 `482..528` / 右 `1392..1438`）。
+      - **左翼（`x: 22..468`）**：`40×40` 圆角青框矢量图标 + 两行站点/型号文字 + 实时状态胶囊（严禁越过 `x=470` 压盖左侧箭羽）。
+      - **中央主冠（`x: 560..1360` 居中）**：`26px Bold #F5FAFF` 主标题 + `11.5px #6DC4FF` 大写英文副标题。
+      - **右翼（严格起于 `x=1448`，避开右侧箭羽 `1392..1438`）**：`全部数据 ▸` 按钮（`x=1448, w=102, h=34`，`#123A7A` 底 + `#34E5B8` 青绿框，绑定 `dataDetails`）+ 时钟胶囊（`x=1558, w=182, h=34`）+ `返回总览`（`x=1748, w=100, h=34`）+ `⛶` 全屏按钮（`x=1858, w=34, h=34`）。
+      - **离线 HTML 工况切换条禁入页眉**：任何离线预览的工况切换条必须悬浮在右下角（`bottom: 20px; right: 24px`），严禁塞入页眉遮挡左右箭羽。
+15. **界面严禁单独判定告警，所有告警状态仅由关联 DCIM 实时告警驱动（强制规则）**：
+    - 严禁前端/界面通过本地数值阈值（如风机转速 `= 0` / `<= 100 rpm`、温度 `>= 27℃`、漏水距离 `> 0`）或本地表达式（`statusOperator`/`statusTriggerValue`、`primaryThresholds` 标红、`signalGrid` 告警模式本地判等）自行判定或伪造告警。
+    - 所有组件的告警状态（`cellArray.activeAlarm`、`signalGrid` 非 `running` 模式的 `activeAlarm`、`envSensorStrip.zone.alarm`、`leakDetectorBar.leakDetected` / `auxItems[].activeAlarm`、`alarmSummaryBar`、`alarmList` 及原生 `Text`/`leakWater`/`paoHtml`）一律只以关联的 **DCIM 实时告警（`GetAlarmListKey` 返回的活动告警）** 为唯一依据，统一经 `alarmListScope.js` 的 `hasBindingLiveAlarm()` 精确匹配 `DevId` + 测点名/告警名/`NotifyModeID`。
+    - 仅展示运行工况（开机/关机、开启/关闭、交流/直流、备机/待机）时，直接展示 DCIM 协议返回的实时状态文字，无 DCIM 实时告警时严禁标红闪烁或显示「异常告警」；后续生成任何 VIBuilder 工程包时，`cellArray` 禁止写把停机/待机值标红的本地告警规则，`signalGrid` 用于纯运行状态展示时显式标注 `semanticMode: 'running'`，用于保护/告警状态展示时只绑点位由 DCIM 实时告警触发。
 
 ---
 

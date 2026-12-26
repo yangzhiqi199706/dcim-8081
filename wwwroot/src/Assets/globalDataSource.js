@@ -46,7 +46,8 @@ const withHostOnModuleJson = (moduleJson, host) => {
   const attrs = moduleJson && moduleJson.attrs;
   const bindings = attrs && Array.isArray(attrs.dataKey) ? attrs.dataKey : null;
   const isAlarmList = moduleJson && Array.isArray(moduleJson.children)
-    && moduleJson.children[0] && moduleJson.children[0].className === 'alarmList';
+    && moduleJson.children[0]
+    && (moduleJson.children[0].className === 'alarmList' || moduleJson.children[0].className === 'alarmSummaryBar');
   const hasIndustrialBindings = collectIndustrialWidgetBindings({ moduleJson }).length > 0;
   if ((!bindings || bindings.length === 0) && !isAlarmList && !hasIndustrialBindings) return moduleJson;
   const baseModuleJson = hasIndustrialBindings ? JSON.parse(JSON.stringify(moduleJson)) : moduleJson;

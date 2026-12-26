@@ -149,9 +149,14 @@ function RuntimeDoorRemoteControl({ config, width, height }) {
     const [showConfirmDialog, setShowConfirmDialog] = useState(false);
     const abortRef = useRef(null);
     const refreshAbortRef = useRef(null);
+    const deviceRef = useRef(config.device);
+    deviceRef.current = config.device;
+    const deviceId = config.device ? String(config.device.id || '') : '';
+    const deviceProtocol = config.device ? String(config.device.protocol || '') : '';
 
     const refreshData = useCallback(async () => {
-        if (!token || !config.device) return;
+        const activeDevice = deviceRef.current;
+        if (!token || !activeDevice || !deviceId) return;
         if (refreshAbortRef.current) refreshAbortRef.current.abort();
         const controller = new AbortController();
         refreshAbortRef.current = controller;
@@ -159,20 +164,20 @@ function RuntimeDoorRemoteControl({ config, width, height }) {
             const [devices, history] = await Promise.all([
                 readDoorDevicesLive(token, controller.signal).catch(() => []),
                 config.showAuditLog
-                    ? readDoorRemoteHistory({ device: config.device, size: config.auditRows, token, signal: controller.signal }).catch(() => [])
+                    ? readDoorRemoteHistory({ device: activeDevice, size: config.auditRows, token, signal: controller.signal }).catch(() => [])
                     : Promise.resolve([]),
             ]);
             if (controller.signal.aborted) return;
-            const matched = devices.find(d => String(d.id) === String(config.device.id));
+            const matched = devices.find(d => String(d.id) === deviceId);
             if (matched) {
-                setLiveDevice({ ...config.device, ...matched });
+                setLiveDevice({ ...activeDevice, ...matched });
                 setOnline(matched.deviceStatus === '1' ? 'online' : (matched.deviceStatus === '0' ? 'offline' : 'unknown'));
             }
             if (config.showAuditLog) setAuditRows(history);
         } catch (e) {
             // Keep last known state
         }
-    }, [token, config.device, config.showAuditLog, config.auditRows]);
+    }, [token, deviceId, deviceProtocol, config.showAuditLog, config.auditRows]);
 
     useEffect(() => {
         void refreshData();
@@ -180,7 +185,6 @@ function RuntimeDoorRemoteControl({ config, width, height }) {
         if (!intervalSec) {
             return () => {
                 if (refreshAbortRef.current) refreshAbortRef.current.abort();
-                if (abortRef.current) abortRef.current.abort();
             };
         }
         const timer = setInterval(() => {
@@ -193,9 +197,13 @@ function RuntimeDoorRemoteControl({ config, width, height }) {
             clearInterval(timer);
             unsubscribeActivity();
             if (refreshAbortRef.current) refreshAbortRef.current.abort();
-            if (abortRef.current) abortRef.current.abort();
         };
     }, [refreshData, config.refresh]);
+
+    // Only abort an in-flight door command on component unmount, never on polling/prop re-renders.
+    useEffect(() => () => {
+        if (abortRef.current) abortRef.current.abort();
+    }, []);
 
     const executeAction = async (action) => {
         if (!token) {

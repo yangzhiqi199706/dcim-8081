@@ -8,6 +8,20 @@ import {
     renderDeviceEmblemSvg,
 } from './IndustrialWidgetsV4Renderer';
 import {
+    AlarmSummaryBarView,
+    EnvSensorStripView,
+    LeakDetectorBarView,
+    NavBarView,
+    PueGaugeCardView,
+    TrendKpiCardView,
+} from './IndustrialWidgetsV5Renderer';
+import {
+    ComboBarLineView,
+    DualArcGaugeView,
+    EnvRadarCardView,
+    SpatialZoneMapView,
+} from './IndustrialWidgetsV6Renderer';
+import {
     KPI_THEMES,
     buildFlowLinePoints,
     normalizeDataMatrixConfig,
@@ -325,6 +339,11 @@ function SignalGridView({ config, width, height, interactive = false }) {
                 const isAlarm = Boolean(item.activeAlarm);
                 const dotColor = isAlarm ? cfg.alarmColor : cfg.normalColor;
                 const subText = item.subDisplayValue !== undefined ? item.subDisplayValue : (item.subValue ? `${item.subValue}${item.subUnit ? ` ${item.subUnit}` : ''}` : '');
+                const rawCurr = item.currentValue === undefined || item.currentValue === null ? '' : String(item.currentValue).trim();
+                const hasTextState = rawCurr !== '' && !/^[+-]?\d+(?:\.\d+)?$/.test(rawCurr);
+                const stateText = isAlarm
+                    ? item.alarmText
+                    : (cfg.semanticMode !== 'running' && hasTextState ? rawCurr : item.normalText);
                 return (
                     <div
                         key={item.id}
@@ -349,7 +368,7 @@ function SignalGridView({ config, width, height, interactive = false }) {
                             {subText && <span className="iw-signal-subval">{subText}</span>}
                             {cfg.showStateText && (
                                 <span className="iw-signal-state" style={{ color: dotColor }}>
-                                    {isAlarm ? item.alarmText : item.normalText}
+                                    {stateText}
                                 </span>
                             )}
                         </div>
@@ -690,7 +709,19 @@ function PanelCardView({ config, width, height }) {
     );
 }
 
-export default function IndustrialWidgetView({ className, shapeProps, childAttrs, interactive = false }) {
+export default function IndustrialWidgetView({
+    className,
+    shapeProps,
+    childAttrs,
+    interactive = false,
+    onSwitchPage,
+    onNavigateBack,
+    onOpenPageModal,
+    currentPageTitle = '',
+    designEditable = false,
+    onUpdateConfig = null,
+    onSelectShape = null,
+}) {
     const mAttrs = (shapeProps && shapeProps.moduleJson && shapeProps.moduleJson.attrs) || {};
     const width = (childAttrs && childAttrs.width) || (shapeProps && shapeProps.width) || 260;
     const height = (childAttrs && childAttrs.height) || (shapeProps && shapeProps.height) || 120;
@@ -725,6 +756,56 @@ export default function IndustrialWidgetView({ className, shapeProps, childAttrs
                     height={height}
                     renderMatrix={(cfg, w, h) => <DataMatrixView config={cfg} width={w} height={h} />}
                     renderSignal={(cfg, w, h) => <SignalGridView config={cfg} width={w} height={h} interactive={interactive} />}
+                />
+            );
+        case 'navBar':
+            return (
+                <NavBarView
+                    config={mAttrs.navBar}
+                    width={width}
+                    height={height}
+                    interactive={interactive}
+                    onSwitchPage={onSwitchPage}
+                    onNavigateBack={onNavigateBack}
+                    onOpenPageModal={onOpenPageModal}
+                    currentPageTitle={currentPageTitle}
+                />
+            );
+        case 'alarmSummaryBar':
+            return (
+                <AlarmSummaryBarView
+                    config={mAttrs.alarmSummaryBar}
+                    width={width}
+                    height={height}
+                    interactive={interactive}
+                    onSwitchPage={onSwitchPage}
+                    onOpenPageModal={onOpenPageModal}
+                />
+            );
+        case 'pueGaugeCard':
+            return <PueGaugeCardView config={mAttrs.pueGaugeCard} width={width} height={height} id={id} />;
+        case 'envSensorStrip':
+            return <EnvSensorStripView config={mAttrs.envSensorStrip} width={width} height={height} />;
+        case 'leakDetectorBar':
+            return <LeakDetectorBarView config={mAttrs.leakDetectorBar} width={width} height={height} />;
+        case 'trendKpiCard':
+            return <TrendKpiCardView config={mAttrs.trendKpiCard} width={width} height={height} id={id} />;
+        case 'dualArcGauge':
+            return <DualArcGaugeView config={mAttrs.dualArcGauge} width={width} height={height} id={id} />;
+        case 'comboBarLine':
+            return <ComboBarLineView config={mAttrs.comboBarLine} width={width} height={height} id={id} interactive={interactive} />;
+        case 'envRadarCard':
+            return <EnvRadarCardView config={mAttrs.envRadarCard} width={width} height={height} />;
+        case 'spatialZoneMap':
+            return (
+                <SpatialZoneMapView
+                    config={mAttrs.spatialZoneMap}
+                    width={width}
+                    height={height}
+                    interactive={interactive}
+                    designEditable={designEditable}
+                    onUpdateConfig={onUpdateConfig}
+                    onSelectShape={onSelectShape}
                 />
             );
         default:

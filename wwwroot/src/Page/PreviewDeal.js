@@ -3,6 +3,7 @@ import { bubbleAlarm } from './bubble';
 import { applyConnection, connectionIssue } from './deviceConnection';
 import { readSamples } from './thermal/model.js';
 import { t } from '../i18n';
+import { hasBindingLiveAlarm } from './alarmListScope';
 import {
     buildGroupedBarSeriesData,
     computeAggregateValue,
@@ -190,6 +191,65 @@ export const createProtocolNormalizer = (normalize = normalizeProtocol) => {
         previousNormalized = normalize(protocol);
         return previousNormalized;
     };
+};
+
+const parsedHistoryCache = new WeakMap();
+
+const parseHistoryTimestampMs = (raw) => {
+    if (raw === undefined || raw === null || raw === '') return null;
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+        return raw < 1e12 ? raw * 1000 : raw;
+    }
+    const str = String(raw).trim();
+    if (!str) return null;
+    const match = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/);
+    if (match) {
+        const dt = new Date(
+            Number(match[1]),
+            Number(match[2]) - 1,
+            Number(match[3]),
+            match[4] !== undefined ? Number(match[4]) : 0,
+            match[5] !== undefined ? Number(match[5]) : 0,
+            match[6] !== undefined ? Number(match[6]) : 0
+        );
+        const ms = dt.getTime();
+        return Number.isFinite(ms) ? ms : null;
+    }
+    const parsed = Date.parse(str);
+    return Number.isFinite(parsed) ? parsed : null;
+};
+
+const formatHistoryBucketKey = (ts, granularity) => {
+    const d = new Date(ts);
+    const pad = (n) => (n < 10 ? `0${n}` : String(n));
+    const datePart = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    if (granularity === 'day') return datePart;
+    if (granularity === 'tenMin') {
+        const ten = Math.floor(d.getMinutes() / 10) * 10;
+        return `${datePart} ${pad(d.getHours())}:${pad(ten)}`;
+    }
+    return `${datePart} ${pad(d.getHours())}`;
+};
+
+const aggregateSamplesIntoBuckets = (samples, granularity, maxBuckets) => {
+    const map = new Map();
+    samples.forEach((sample) => {
+        const key = formatHistoryBucketKey(sample.ts, granularity);
+        let entry = map.get(key);
+        if (!entry) {
+            entry = { sum: 0, count: 0 };
+            map.set(key, entry);
+        }
+        entry.sum += sample.value;
+        entry.count += 1;
+    });
+    return Array.from(map.keys())
+        .sort()
+        .slice(-maxBuckets)
+        .map((bucket) => {
+            const entry = map.get(bucket);
+            return { bucket, value: entry.sum / entry.count };
+        });
 };
 
 export default {
@@ -568,22 +628,54 @@ export default {
         }
         let newCommandData = dealCommandData();
 
-        // Comment translated to English.
+        // Memoize parsed history rows and index by DevID to avoid re-cloning on every 5s poll.
         const dealHistoryData = () => {
-            // let startviewTime = new Date().getTime();
-            if (histroydata && histroydata.data) {
-                let histroydataInit = JSON.parse(JSON.stringify(histroydata)).data;
-                histroydataInit.forEach((value) => {
-                    value.collectData = dealParam(value, value.CommandType === '0' ? '3' : value.CommandType)// Comment translated to English.
-                })
-                // let endviewTime = new Date().getTime();
-                // Comment translated to English.
-                return histroydataInit;
-            } else {
-                return [];
+            if (!histroydata || !Array.isArray(histroydata.data) || histroydata.data.length === 0) {
+                return { rows: [], byDevId: new Map() };
             }
-        }
-        let newHistoryData = dealHistoryData();
+            const cached = parsedHistoryCache.get(histroydata);
+            if (
+                cached
+                && cached.dataRef === histroydata.data
+                && cached.length === histroydata.data.length
+                && cached.protocol === newProcotol
+                && cached.snmp === snmplist
+            ) {
+                return cached.result;
+            }
+            const byDevId = new Map();
+            const rows = histroydata.data.map((value) => {
+                if (!value || typeof value !== 'object') return value;
+                const cmdType = value.CommandType !== undefined && value.CommandType !== ''
+                    ? value.CommandType
+                    : (value.CommType !== undefined ? value.CommType : '');
+                const rawCollectData = parseRawParamObject(value);
+                const collectData = dealParam(value, cmdType === '0' ? '3' : cmdType);
+                const cloned = {
+                    ...value,
+                    rawCollectData,
+                    collectData,
+                };
+                const devKey = normalizeValue(cloned.DevID);
+                if (devKey) {
+                    if (!byDevId.has(devKey)) byDevId.set(devKey, []);
+                    byDevId.get(devKey).push(cloned);
+                }
+                return cloned;
+            });
+            const result = { rows, byDevId };
+            parsedHistoryCache.set(histroydata, {
+                dataRef: histroydata.data,
+                length: histroydata.data.length,
+                protocol: newProcotol,
+                snmp: snmplist,
+                result,
+            });
+            return result;
+        };
+        const parsedHistory = dealHistoryData();
+        let newHistoryData = parsedHistory.rows;
+        const historyByDevId = parsedHistory.byDevId;
 
 
         // Comment translated to English.
@@ -717,20 +809,19 @@ export default {
                     : null;
                 collectVal = stripUnitText(collectVal);// Comment translated to English.
                 if (newshapeProps.moduleJson.children[0].className === 'Text') {// Comment translated to English.
-                    let srcalarm = [];
-                    if (alarmdata && alarmdata.data) srcalarm = alarmdata.data.filter(v => sameId(v.DevId, element.key) && getAlarmMetricName(v.TextMessage, v.TypeName) === element.name); // Comment translated to English.
+                    const hasLiveAlarm = hasBindingLiveAlarm(element, alarmdata);
                     const moduleAttrsLocal = newshapeProps.moduleJson.attrs || {};
                     const matchedWhere = dataWhere ? matchWhereRule(rawCollectVal !== null ? rawCollectVal : collectVal, dataWhere, collectVal) : null;
                     if (matchedWhere) {
                         newshapeProps.moduleJson.children[0].attrs.text = matchedWhere.text;
                         if (matchedWhere.color) newshapeProps.moduleJson.children[0].attrs.fill = matchedWhere.color;
-                        if ((moduleAttrsLocal.statusBadge && moduleAttrsLocal.statusBadge.enabled) || matchedWhere.bgColor || matchedWhere.borderColor || matchedWhere.blink) {
+                        if ((moduleAttrsLocal.statusBadge && moduleAttrsLocal.statusBadge.enabled) || matchedWhere.bgColor || matchedWhere.borderColor || (matchedWhere.blink && hasLiveAlarm)) {
                             newshapeProps.moduleJson.attrs.statusBadgeRuntime = {
                                 ...(moduleAttrsLocal.statusBadge || {}),
                                 bgColor: matchedWhere.bgColor || (moduleAttrsLocal.statusBadge && moduleAttrsLocal.statusBadge.bgColor) || '',
                                 borderColor: matchedWhere.borderColor || matchedWhere.color || (moduleAttrsLocal.statusBadge && moduleAttrsLocal.statusBadge.borderColor) || '',
                                 dotColor: matchedWhere.dotColor || matchedWhere.color || '',
-                                blink: Boolean(matchedWhere.blink),
+                                blink: Boolean(matchedWhere.blink && hasLiveAlarm),
                             };
                         }
                     } else if (moduleAttrsLocal.dataFormat) {
@@ -738,10 +829,10 @@ export default {
                         newshapeProps.moduleJson.children[0].attrs.text = fmtRes.text;
                         newshapeProps.moduleJson.attrs.rawDataValue = collectVal;
                         if (fmtRes.color) newshapeProps.moduleJson.children[0].attrs.fill = fmtRes.color;
-                        if (srcalarm.length !== 0 && newshapeProps.moduleJson.children[0].attrs.name !== 'complexTextValue') newshapeProps.moduleJson.children[0].attrs.fill = '#ff2626';
+                        if (hasLiveAlarm && newshapeProps.moduleJson.children[0].attrs.name !== 'complexTextValue') newshapeProps.moduleJson.children[0].attrs.fill = '#ff2626';
                     } else {
                         newshapeProps.moduleJson.children[0].attrs.text = collectVal;
-                        if (srcalarm.length !== 0 && newshapeProps.moduleJson.children[0].attrs.name !== 'complexTextValue') newshapeProps.moduleJson.children[0].attrs.fill = '#ff2626';
+                        if (hasLiveAlarm && newshapeProps.moduleJson.children[0].attrs.name !== 'complexTextValue') newshapeProps.moduleJson.children[0].attrs.fill = '#ff2626';
                     }
                 }
                 if (newshapeProps.moduleJson.children[0].className === 'Image') {// Comment translated to English.
@@ -757,13 +848,7 @@ export default {
                 }
                 if (newshapeProps.moduleJson.children[0].className === 'leakWater') {// Comment translated to English.
                     newshapeProps.moduleJson.children[0].attrs.data = collectVal;
-                    let srcalarm = [];
-                    if (alarmdata && alarmdata.data) srcalarm = alarmdata.data.filter(v => sameId(v.DevId, element.key) && getAlarmMetricName(v.TextMessage, v.TypeName) === element.name); // Comment translated to English.
-                    if (srcalarm.length !== 0) {
-                        newshapeProps.moduleJson.children[0].attrs.haveAlarm = '1';
-                    } else {
-                        newshapeProps.moduleJson.children[0].attrs.haveAlarm = '0';
-                    }
+                    newshapeProps.moduleJson.children[0].attrs.haveAlarm = hasBindingLiveAlarm(element, alarmdata) ? '1' : '0';
                 }
                 return newshapeProps;
             } else {
@@ -920,7 +1005,88 @@ export default {
                     };
                     const readBindingValue = (binding) => readFromField(binding, 'collectData');
                     const readRawBindingValue = (binding) => readFromField(binding, 'rawCollectData');
-                    newimages.push(resolveIndustrialWidgetPreview(newshapeProps, readBindingValue, readRawBindingValue));
+                    const readHistorySeries = (binding, range = 'hour') => {
+                        if (!binding || typeof binding !== 'object') return [];
+                        const normalizedRange = range === 'day' || range === 'month' ? range : 'hour';
+                        const nowMs = Number.isFinite(previewContext.now) ? previewContext.now : Date.now();
+                        const windowMs = normalizedRange === 'month'
+                            ? 30 * 86400000
+                            : (normalizedRange === 'day' ? 7 * 86400000 : 24 * 3600000);
+                        const allSamples = [];
+
+                        const paramId = binding.paramskey !== undefined ? binding.paramskey : binding.parkey;
+                        if (paramId !== undefined && paramId !== null && String(paramId).trim() !== '') {
+                            const paramRows = historyparamdata && Array.isArray(historyparamdata.data) ? historyparamdata.data : [];
+                            paramRows.forEach((row) => {
+                                if (!row || !sameId(row.ParamId, paramId)) return;
+                                const ts = parseHistoryTimestampMs(row.Day || row.create_time);
+                                if (ts === null) return;
+                                const num = parseFloat(stripUnitText(row.Result));
+                                if (!Number.isFinite(num)) return;
+                                allSamples.push({ ts, value: num });
+                            });
+                        } else {
+                            const devId = binding.key !== undefined ? binding.key : binding.devkey;
+                            const metricName = binding.name;
+                            if (devId === undefined || devId === null || !metricName) return [];
+                            const devRows = historyByDevId.get(normalizeValue(devId)) || [];
+                            if (devRows.length === 0) return [];
+                            const wantedCmd = normalizeValue(binding.cmdtype);
+                            const extractRowSamples = (rows) => {
+                                const out = [];
+                                rows.forEach((row) => {
+                                    if (!row) return;
+                                    const dataObj = hasOwnValue(row.collectData, metricName)
+                                        ? row.collectData
+                                        : (hasOwnValue(row.rawCollectData, metricName) ? row.rawCollectData : null);
+                                    if (!dataObj) return;
+                                    const ts = parseHistoryTimestampMs(row.create_time || row.CollectTime || row.ReceiveTime);
+                                    if (ts === null) return;
+                                    const num = parseFloat(stripUnitText(dataObj[metricName]));
+                                    if (!Number.isFinite(num)) return;
+                                    out.push({ ts, value: num });
+                                });
+                                return out;
+                            };
+                            let matchedRows = devRows;
+                            if (wantedCmd) {
+                                const cmdFiltered = devRows.filter((row) => {
+                                    const rowCmd = normalizeValue(row.CommType !== undefined ? row.CommType : row.CommandType);
+                                    return rowCmd === wantedCmd || (wantedCmd === '3' && rowCmd === '0');
+                                });
+                                const cmdSamples = extractRowSamples(cmdFiltered);
+                                if (cmdSamples.length > 0) {
+                                    cmdSamples.forEach((s) => allSamples.push(s));
+                                    matchedRows = null;
+                                }
+                            }
+                            if (matchedRows) {
+                                extractRowSamples(matchedRows).forEach((s) => allSamples.push(s));
+                            }
+                        }
+
+                        if (allSamples.length === 0) return [];
+                        allSamples.sort((a, b) => a.ts - b.ts);
+                        const lowerBound = nowMs - windowMs - (normalizedRange === 'hour' ? 3600000 : 0);
+                        const upperBound = nowMs + 2 * 3600000;
+                        let windowed = allSamples.filter((s) => s.ts >= lowerBound && s.ts <= upperBound);
+                        if (windowed.length === 0) {
+                            const latestTs = allSamples[allSamples.length - 1].ts;
+                            windowed = allSamples.filter((s) => s.ts >= latestTs - windowMs);
+                        }
+                        if (windowed.length === 0) return [];
+
+                        if (normalizedRange === 'hour') {
+                            const hourly = aggregateSamplesIntoBuckets(windowed, 'hour', 24);
+                            if (hourly.length >= 4 || windowed.length < 2) return hourly;
+                            return aggregateSamplesIntoBuckets(windowed, 'tenMin', 24);
+                        }
+                        const maxDays = normalizedRange === 'month' ? 30 : 7;
+                        const daily = aggregateSamplesIntoBuckets(windowed, 'day', maxDays);
+                        if (daily.length >= 2 || windowed.length < 2) return daily;
+                        return aggregateSamplesIntoBuckets(windowed, 'hour', 24);
+                    };
+                    newimages.push(resolveIndustrialWidgetPreview(newshapeProps, readBindingValue, readRawBindingValue, alarmdata, readHistorySeries));
                     return;
                 }
                 if (firstChild.className === 'wetHtml' && firstChild.attrs.hoverOnly && Array.isArray(firstChild.attrs.rows)) {
@@ -946,7 +1112,7 @@ export default {
                     switch (dataType) {
                         case 'dataKey':// Comment translated to English.
                             if (dataKey.length > 1 && moduleAttrs.dataFormat && moduleAttrs.dataFormat.aggregateMode && moduleAttrs.dataFormat.aggregateMode !== 'single') {
-                                const rawVals = dataKey.map((dk) => {
+                                const displayVals = dataKey.map((dk) => {
                                     if (dk.parkey && paramdata && Array.isArray(paramdata.data)) {
                                         const fp = paramdata.data.find((v) => sameId(v.id, dk.parkey));
                                         return fp ? stripUnitText(fp.Result) : null;
@@ -955,7 +1121,13 @@ export default {
                                     const idx = newCommandData ? newCommandData.findIndex((v) => sameId(v.DevID, did) && hasOwnValue(v.collectData, dk.name)) : -1;
                                     return idx > -1 ? stripUnitText(newCommandData[idx].collectData[dk.name]) : null;
                                 });
-                                const agg = computeAggregateValue(rawVals, moduleAttrs.dataFormat.aggregateMode, moduleAttrs.dataFormat.countTarget);
+                                const rawVals = dataKey.map((dk) => {
+                                    if (dk.parkey) return null;
+                                    const did = dk.key !== undefined ? dk.key : dk.devkey;
+                                    const idx = newCommandData ? newCommandData.findIndex((v) => sameId(v.DevID, did) && hasOwnValue(v.rawCollectData, dk.name)) : -1;
+                                    return idx > -1 ? stripUnitText(newCommandData[idx].rawCollectData[dk.name]) : null;
+                                });
+                                const agg = computeAggregateValue(displayVals, moduleAttrs.dataFormat.aggregateMode, moduleAttrs.dataFormat.countTarget, rawVals);
                                 if (firstChild.className === 'Echart') {
                                     firstChild.attrs.data = agg;
                                 } else {
@@ -972,22 +1144,7 @@ export default {
                             newimages.push(JSON.parse(JSON.stringify(newshapeProps)));
                             break;
                         case 'eventKey':// Comment translated to English.
-                            let haveam = false;
-                            dataKey.forEach(async (el) => {
-                                let srcalarmevent = [];
-                                if (alarmdata && alarmdata.data) {
-                                    srcalarmevent = alarmdata.data.filter(v => el.eventskey ?
-                                        (v.NotifyModeID === el.eventskey || (sameId(v.DevId, el.eventsdevkey) && getAlarmMetricName(v.TextMessage, v.TypeName) === el.name)) :
-                                        (sameId(v.DevId, el.deveventskey))); // Comment translated to English.
-                                    // Comment translated to English.
-                                    // console.log(srcalarmevent);
-                                }
-                                if (srcalarmevent.length !== 0) {
-                                    haveam = true;
-                                    return false;
-                                }
-                            });
-                            if (haveam) {
+                            if (hasBindingLiveAlarm(dataKey, alarmdata)) {
                                 newshapeProps.moduleJson.children[0].attrs.fill = '#ff2626';// Comment translated to English.
                             }
                             newimages.push(newshapeProps);
@@ -1117,6 +1274,7 @@ export default {
                                 const issues = new Map();
                                 const ttl = Number((moduleAttrs.connectionStyle || {}).timeout) || 120;
                                 dataKey.forEach((element, pointIdx) => {
+                                    if (!element || typeof element !== 'object') return;
                                     let val = null;
                                     let defaultLabel = element.dev ? element.dev + '-' + element.name : element.name;
                                     let issue = '';

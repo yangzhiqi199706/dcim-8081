@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { nav } from './ItemNav';
 import BasicComponents from './Data/BasicComponents';
 import ScreenTemplate from './Data/ScreenTemplate';
@@ -18,6 +18,7 @@ import {
     writePaletteFavorites,
 } from './paletteLibrary';
 import {
+    findMatchingPaletteTarget,
     getCategoryPaletteItems,
     isAssetPaletteComponent,
     isBasicPaletteComponent,
@@ -53,7 +54,10 @@ function ItemBox(props) {
     const [selectedNav, setSelectedNav] = useState(0);
     const [selectedData, setSelectedData] = useState([]);
     const [paletteQuery, setPaletteQuery] = useState('');
+    const [highlightedFavoriteId, setHighlightedFavoriteId] = useState('');
     const [paletteFavorites, setPaletteFavorites] = useState(() => readPaletteFavorites());
+    const paletteListRef = useRef(null);
+    const lastSyncedShapeIdRef = useRef('');
     const [pagedata, setpagedata] = useState([]);
     const [savePagePidSel, setsavePagePidSel] = useState();
 
@@ -101,6 +105,55 @@ function ItemBox(props) {
     useEffect(() => {
         if (selectedNav === 8) setSelectedData(paletteFavorites);
     }, [paletteFavorites, selectedNav]);
+
+    // Auto-jump left component palette to the matching category and component when a canvas element is selected.
+    const selectedShape = props.selectedShape || null;
+    const selectedShapeId = selectedShape && selectedShape.id ? String(selectedShape.id) : '';
+    useEffect(() => {
+        if (!selectedShapeId) {
+            lastSyncedShapeIdRef.current = '';
+            setHighlightedFavoriteId('');
+            return;
+        }
+        if (lastSyncedShapeIdRef.current === selectedShapeId) {
+            return;
+        }
+        lastSyncedShapeIdRef.current = selectedShapeId;
+        const match = findMatchingPaletteTarget(selectedShape, localizedBasicComponents, localizedScreenTemplates);
+        if (!match) {
+            setHighlightedFavoriteId('');
+            return;
+        }
+        imgDataRequestIdRef.current += 1;
+        setSelectedNav(match.navId);
+        setPaletteQuery('');
+        setHoverPreviewImg('');
+        setHighlightedFavoriteId(match.favoriteId || '');
+    }, [selectedShapeId, selectedShape, localizedBasicComponents, localizedScreenTemplates]);
+
+    useEffect(() => {
+        if (!highlightedFavoriteId || !showingComponentCategory) return undefined;
+        const rafId = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+            ? window.requestAnimationFrame(() => {
+                const container = paletteListRef.current;
+                if (!container) return;
+                const rows = container.querySelectorAll('[data-palette-id]');
+                for (let i = 0; i < rows.length; i += 1) {
+                    if (rows[i].getAttribute('data-palette-id') === highlightedFavoriteId) {
+                        if (typeof rows[i].scrollIntoView === 'function') {
+                            rows[i].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+                        }
+                        break;
+                    }
+                }
+            })
+            : null;
+        return () => {
+            if (rafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+                window.cancelAnimationFrame(rafId);
+            }
+        };
+    }, [highlightedFavoriteId, selectedNav, showingComponentCategory, selectedShapeId]);
 
     const setPaletteData = (items, source) => {
         setSelectedData((Array.isArray(items) ? items : []).map((item) => createPaletteItem(item, source)));
@@ -478,6 +531,13 @@ function ItemBox(props) {
         if (type === 'tpl') {
             const protectedTplNames = [
                 'UPS',
+                '\u84c4\u7535\u6c60\u7ec4',
+                '\u73af\u5883\u76d1\u63a7',
+                '\u7cbe\u5bc6\u7a7a\u8c03',
+                '\u914d\u7535\u67dc-\u8fdb\u7ebf',
+                '\u914d\u7535\u67dc-\u652f\u8def',
+                '\u666e\u901a\u7a7a\u8c03',
+                '\u5fae\u6a21\u5757',
                 t('templates.batteryGroup'),
                 t('templates.environmentMonitor'),
                 t('templates.precisionAc'),
@@ -852,8 +912,9 @@ function ItemBox(props) {
                     </div>
                 )}
 
-                {(showingComponentCategory || selectedNav === 8) && <div className="paletteComponentList" role="list">
+                {(showingComponentCategory || selectedNav === 8) && <div className="paletteComponentList" role="list" ref={paletteListRef}>
                     {visiblePaletteData.map(v => <PaletteComponentRow key={v.favoriteId} item={v}
+                        highlighted={Boolean(highlightedFavoriteId && v.favoriteId === highlightedFavoriteId)}
                         favorite={isPaletteFavorite(v)} onFavorite={toggleFavorite} onDrag={props.onChangeDragUrl} />)}
                 </div>}
                 {selectedNav !== 0 && paletteQuery && visiblePaletteData.length === 0 && <div className="paletteEmptyState">{t('itemBox.noSearchResults')}</div>}
@@ -889,11 +950,20 @@ function ItemBox(props) {
                                 } else {
                                     message.success(t('itemBox.deleteSuccess'));
                                 }
+                                const deletedPageInfo = {
+                                    id: editPageId,
+                                    txt: editPageTxt,
+                                    name: editPageName,
+                                    type: editPageType,
+                                };
                                 seteditPageId(false);
                                 seteditPageName('');
                                 seteditPageTxt('');
                                 seteditPageType('');
                                 seteditPageLink('');
+                                if (typeof props.onPageDeleted === 'function') {
+                                    props.onPageDeleted(deletedPageInfo);
+                                }
                                 getImgData('page');
                             } else {
                                 message.error(t('itemBox.deleteFailed'));

@@ -5,7 +5,6 @@ import {
     ALARM_LEVEL_VISUALS,
     classifyTelemetryMetricCategory,
     fetchMicroModuleCabinetAssetDetail,
-    isTelemetryAlarmPointTriggered,
     parseAlarmLevelNumber,
 } from './telemetry';
 
@@ -181,12 +180,16 @@ export default function MicroModule3DDetails({
                 valueText: m.valueText,
                 unit: m.unit,
             });
-            if (cat === 'status') {
-                buckets.status.push(m);
-            } else if (cat === 'param') {
+            if (cat === 'param') {
                 buckets.param.push(m);
+            } else if (cat === 'status') {
+                buckets.status.push(m);
+            } else if (!m.isAlarm) {
+                // Non-alarm discrete points display as normal status rows without fake red alarm badges.
+                buckets.status.push(m);
             }
-            if (isTelemetryAlarmPointTriggered({ ...m, category: cat })) {
+            // Only real DCIM live-alarm-matched points may appear in triggeredAlarmMetrics.
+            if (m.isAlarm === true) {
                 buckets.triggeredAlarmMetrics.push(m);
             }
         });
@@ -200,7 +203,7 @@ export default function MicroModule3DDetails({
             setTelemetryTab('status');
         } else if (telemetryBuckets.param.length > 0) {
             setTelemetryTab('param');
-        } else if (telemetryBuckets.activeAlarms.length > 0 || telemetryBuckets.triggeredAlarmMetrics.length > 0) {
+        } else if (telemetryBuckets.activeAlarms.length > 0) {
             setTelemetryTab('alarm');
         } else {
             setTelemetryTab('status');
@@ -775,9 +778,7 @@ export default function MicroModule3DDetails({
                             </div>
                         )}
                         {(() => {
-                            const activeAlarmCount = telemetryBuckets.activeAlarms.length > 0
-                                ? telemetryBuckets.activeAlarms.length
-                                : telemetryBuckets.triggeredAlarmMetrics.length;
+                            const activeAlarmCount = telemetryBuckets.activeAlarms.length;
                             const totalMetricsCount = telemetryBuckets.status.length
                                 + telemetryBuckets.param.length
                                 + activeAlarmCount;

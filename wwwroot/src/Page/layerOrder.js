@@ -15,6 +15,7 @@ const HTML_OVERLAY_CLASSES = new Set([
     'doorStatsChart',
     'pageCarousel',
     'cabinetAssets',
+    'assetKpiStrip',
     'microModule3D',
     'setpointRegulator',
     'paoHtml',
@@ -22,6 +23,146 @@ const HTML_OVERLAY_CLASSES = new Set([
     'paraHtml',
     'alarmList',
 ]);
+
+export const computeElementHtmlZIndex = (layerIndex = 0, childIndex = 0) => {
+    const base = Math.max(0, Number(layerIndex) || 0);
+    const offset = Math.max(0, Number(childIndex) || 0);
+    return 100 + base * 10 + offset;
+};
+
+export const SELECTION_CHROME_Z_INDEX = {
+    canvasHover: 49000,
+    treeHover: 49200,
+    multiFrame: 49500,
+    selected: 50000,
+    stageGuides: 55000,
+};
+
+export const resolveSelectionChromeState = ({
+    isSelected = false,
+    showSelectionFrame = false,
+    isAlignmentAnchor = false,
+    isHoverHighlighted = false,
+    isElementHover = false,
+    draggable = true,
+    hoverPulseTick = 0,
+} = {}) => {
+    const isLocked = draggable === false;
+    if (isSelected && !isLocked) {
+        return {
+            kind: 'selected',
+            borderColor: '#00a1ff',
+            borderWidth: 1.5,
+            showAnchors: true,
+            showRotateAnchor: true,
+            zIndex: SELECTION_CHROME_Z_INDEX.selected,
+        };
+    }
+    if (isSelected && isLocked) {
+        return {
+            kind: 'locked',
+            borderColor: '#ff7875',
+            borderWidth: 2,
+            showAnchors: false,
+            showRotateAnchor: false,
+            zIndex: SELECTION_CHROME_Z_INDEX.selected,
+        };
+    }
+    if (!isSelected && showSelectionFrame && !isLocked) {
+        return {
+            kind: isAlignmentAnchor ? 'anchor' : 'multi',
+            borderColor: isAlignmentAnchor ? '#9254de' : '#52c41a',
+            borderWidth: isAlignmentAnchor ? 2 : 1.5,
+            showAnchors: false,
+            showRotateAnchor: false,
+            zIndex: SELECTION_CHROME_Z_INDEX.multiFrame,
+        };
+    }
+    if (isHoverHighlighted) {
+        return {
+            kind: 'treeHover',
+            borderColor: '#13c2c2',
+            borderWidth: hoverPulseTick % 2 === 0 ? 3 : 1.5,
+            showAnchors: false,
+            showRotateAnchor: false,
+            zIndex: SELECTION_CHROME_Z_INDEX.treeHover,
+        };
+    }
+    if (isElementHover) {
+        return {
+            kind: 'canvasHover',
+            borderColor: isLocked ? '#ff7875' : '#13c2c2',
+            borderWidth: 1.5,
+            showAnchors: false,
+            showRotateAnchor: false,
+            zIndex: SELECTION_CHROME_Z_INDEX.canvasHover,
+        };
+    }
+    return null;
+};
+
+export const resolveLocalSelectionBox = (shapeProps, groupNode = null) => {
+    if (groupNode && typeof groupNode.getClientRect === 'function') {
+        try {
+            const rect = groupNode.getClientRect({ relativeTo: groupNode, skipShadow: true });
+            if (rect && Number.isFinite(rect.width) && rect.width > 0 && Number.isFinite(rect.height) && rect.height > 0) {
+                return {
+                    x: Number.isFinite(rect.x) ? rect.x : 0,
+                    y: Number.isFinite(rect.y) ? rect.y : 0,
+                    width: rect.width,
+                    height: rect.height,
+                };
+            }
+        } catch (err) {
+            // Fall through to attribute-derived dimensions when node is not yet attached.
+        }
+    }
+    const children = shapeProps && shapeProps.moduleJson && Array.isArray(shapeProps.moduleJson.children)
+        ? shapeProps.moduleJson.children
+        : [];
+    const first = children[0] && children[0].attrs ? children[0].attrs : {};
+    const width = Number(first.width) || Number(shapeProps && shapeProps.width) || 0;
+    const height = Number(first.height) || Number(shapeProps && shapeProps.height) || 0;
+    if (width <= 0 || height <= 0) return null;
+    return {
+        x: Number.isFinite(Number(first.x)) ? Number(first.x) : 0,
+        y: Number.isFinite(Number(first.y)) ? Number(first.y) : 0,
+        width,
+        height,
+    };
+};
+
+export const buildPromotedRectStyle = (attrs = {}, width = 100, height = 60) => {
+    const sw = Number.isFinite(Number(attrs.strokeWidth)) && Number(attrs.strokeWidth) > 0 ? Number(attrs.strokeWidth) : 0;
+    let background = attrs.fill || 'transparent';
+    const stops = Array.isArray(attrs.fillLinearGradientColorStops) ? attrs.fillLinearGradientColorStops : null;
+    if (stops && stops.length >= 4) {
+        const startX = Number(attrs.fillLinearGradientStartPoint && attrs.fillLinearGradientStartPoint.x) || 0;
+        const startY = Number(attrs.fillLinearGradientStartPoint && attrs.fillLinearGradientStartPoint.y) || 0;
+        const endX = Number(attrs.fillLinearGradientEndPoint && attrs.fillLinearGradientEndPoint.x) || width;
+        const endY = Number(attrs.fillLinearGradientEndPoint && attrs.fillLinearGradientEndPoint.y) || 0;
+        const angleDeg = Math.round(((Math.atan2(endY - startY, endX - startX) * 180) / Math.PI) + 90);
+        const parts = [];
+        for (let idx = 0; idx + 1 < stops.length; idx += 2) {
+            const pct = Math.max(0, Math.min(100, Math.round(Number(stops[idx]) * 100)));
+            parts.push(`${stops[idx + 1]} ${pct}%`);
+        }
+        if (parts.length >= 2) {
+            background = `linear-gradient(${angleDeg}deg, ${parts.join(', ')})`;
+        }
+    }
+    return {
+        width,
+        height,
+        boxSizing: 'border-box',
+        background,
+        border: sw > 0 && attrs.stroke ? `${sw}px solid ${attrs.stroke}` : 'none',
+        borderRadius: Array.isArray(attrs.cornerRadius)
+            ? attrs.cornerRadius.map((r) => `${r}px`).join(' ')
+            : (attrs.cornerRadius ? `${attrs.cornerRadius}px` : 0),
+        opacity: attrs.opacity !== undefined ? attrs.opacity : 1,
+    };
+};
 
 export const isHtmlOverlayShape = (shape) => {
     const mj = shape && shape.moduleJson ? shape.moduleJson : null;

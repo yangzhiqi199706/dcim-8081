@@ -33,12 +33,24 @@ const getDependencies = (shape) => {
     }
     if (firstChild && firstChild.className === 'thermalMap') return ['realtime'];
     if (firstChild && firstChild.className === 'paoHtml') return LIVE_DEPENDENCIES;
+    if (firstChild && firstChild.className === 'trendKpiCard') {
+        const deps = ['realtime', 'alarm', 'history'];
+        const extra = attrs && attrs.trendKpiCard ? attrs.trendKpiCard : null;
+        const trendKeys = dataKey.concat(
+            extra && extra.secondaryDataKey ? [extra.secondaryDataKey] : [],
+            extra && Array.isArray(extra.secondaryDataKeys) ? extra.secondaryDataKeys : []
+        ).filter(Boolean);
+        if (trendKeys.some(b => b.parkey || b.paramskey)) {
+            deps.push('param', 'historyParam');
+        }
+        return deps;
+    }
     const bindingType = getBindingType(shape);
     if (firstChild && firstChild.className === 'wetHtml' && childAttrs.hoverOnly && Array.isArray(childAttrs.rows)) {
         return ['realtime', 'alarm', 'param'];
     }
 
-    if (firstChild && (firstChild.className === 'alarmList' || childAttrs.cat === 'alarmpie' || childAttrs.name === 'ipImage')) {
+    if (firstChild && (firstChild.className === 'alarmList' || firstChild.className === 'alarmSummaryBar' || childAttrs.cat === 'alarmpie' || childAttrs.name === 'ipImage')) {
         return ALARM_DEPENDENCIES;
     }
     if (!bindingType) return ['all'];

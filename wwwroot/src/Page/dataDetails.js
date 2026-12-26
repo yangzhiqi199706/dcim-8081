@@ -1,6 +1,6 @@
 import { normalizeDataSourceHost } from '../Assets/dataSource';
 import { getAlarmMetricName, normalizeProtocol } from './PreviewDeal';
-import { alarmDeviceId } from './alarmListScope';
+import { alarmDeviceId, hasBindingLiveAlarm } from './alarmListScope';
 
 const text = value => value == null ? '' : String(value);
 const list = value => Array.isArray(value) ? value.filter(Boolean) : [];
@@ -174,10 +174,13 @@ export const getDeviceDetailRows = (device, context = {}) => {
             const decoded = decodeEnum(packet.values[name], description ? description.keyDesc : snmpDescriptions, !description && Boolean(snmp));
             const formatted = splitValue(decoded, (snmp && snmp.Unit) || protocolUnits.get(JSON.stringify([text(packet.protocolCode), packet.cmdtype, name])));
             const metricName = text(name).trim();
-            const alarm = metricName && list(context.alarms).some(item => alarmDeviceId(item) === text(device.id).trim()
-                && (text(item.TypeName).trim() === metricName
-                    || getAlarmMetricName(item.TextMessage, item.TypeName) === metricName
-                    || text(item.TextMessage).split(/[:\uff1a]/)[0].trim() === metricName));
+            const alarm = Boolean(metricName) && (
+                hasBindingLiveAlarm([{ key: device.id, name: metricName }], context.alarms)
+                || list(context.alarms).some(item => alarmDeviceId(item) === text(device.id).trim()
+                    && (text(item.TypeName).trim() === metricName
+                        || getAlarmMetricName(item.TextMessage, item.TypeName) === metricName
+                        || text(item.TextMessage).split(/[:\uff1a]/)[0].trim() === metricName))
+            );
             rows.push({
                 id: JSON.stringify([text(device.id), packet.cmdtype, name]), name, deviceName: text(device.DeviceName || device.id),
                 cmdtype: packet.cmdtype, value: formatted.value, rawValue: packet.values[name], unit: formatted.unit,

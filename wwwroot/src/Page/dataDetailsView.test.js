@@ -24,14 +24,16 @@ test('sorts statuses in documented severity order, independently of alarm pinnin
     expect(ids(sortDetailRows(rows, { sortBy: 'status', direction: 'desc' }))).toEqual(['normal', 'unknown', 'missing', 'alarm']);
 });
 test('normalizes persisted settings and reports malformed or denied storage safely', () => {
-    const invalid = { columns: [], decimals: 99, fontSize: 999, size: 'huge', sortBy: 'script', direction: 'random', favoritesFirst: 'false' };
+    const invalid = { columns: [], decimals: 99, fontSize: 999, size: 'huge', layout: 'grid', sortBy: 'script', direction: 'random', favoritesFirst: 'false' };
     const normalized = normalizeDetailView(invalid);
     expect(normalized.columns).toEqual(['name']);
     expect(normalized.decimals).toBe('auto');
     expect(normalized.fontSize).toBe(14);
     expect(normalized.size).toBe('standard');
+    expect(normalized.layout).toBe('cards');
     expect(normalized.sortBy).toBe('none');
     expect(normalized.favoritesFirst).toBe(false);
+    expect(normalizeDetailView({ layout: 'table' }).layout).toBe('table');
     const storage = { getItem: jest.fn(() => '{bad'), setItem: jest.fn() };
     expect(readDetailView(storage)).toEqual({ value: DEFAULT_DETAIL_VIEW, failed: true });
     storage.getItem.mockReturnValue('{"fontSize":18,"decimals":2,"columns":["value","unit","bad"],"password":"secret"}');

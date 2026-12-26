@@ -46,6 +46,16 @@ export const getPaletteIcon = item => {
     else if (child.className === 'deviceCard') icon = 'device-card';
     else if (child.className === 'topoNode') icon = 'topo-node';
     else if (child.className === 'tabPanel') icon = 'tab-panel';
+    else if (child.className === 'navBar') icon = 'nav-bar';
+    else if (child.className === 'alarmSummaryBar') icon = 'alarm-summary-bar';
+    else if (child.className === 'pueGaugeCard') icon = 'pue-gauge-card';
+    else if (child.className === 'envSensorStrip') icon = 'env-sensor-strip';
+    else if (child.className === 'leakDetectorBar') icon = 'leak-detector-bar';
+    else if (child.className === 'trendKpiCard') icon = 'trend-kpi-card';
+    else if (child.className === 'dualArcGauge') return 'Images/icon/v6_dual_arc_gauge.svg';
+    else if (child.className === 'comboBarLine') return 'Images/icon/v6_combo_bar_line.svg';
+    else if (child.className === 'envRadarCard') return 'Images/icon/v6_env_radar_card.svg';
+    else if (child.className === 'spatialZoneMap') return 'Images/icon/v6_spatial_zone_map.svg';
     else if (child.className === 'setpointRegulator') icon = attrs.kind === 'humidity' ? 'humidity-regulator' : 'temperature-regulator';
     else if (attrs.name === 'wetHtml') icon = attrs.hoverOnly ? 'temperature-humidity-2' : 'temperature-humidity';
     else if (attrs.name === 'description') icon = hasDataBinding ? 'data-text' : 'text';

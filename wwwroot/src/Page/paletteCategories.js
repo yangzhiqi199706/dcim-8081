@@ -31,6 +31,12 @@ const INDUSTRIAL_CLASSES = [
     'headerBar',
     'panelCard',
     'kpiCard',
+    'trendKpiCard',
+    'navBar',
+    'alarmSummaryBar',
+    'pueGaugeCard',
+    'envSensorStrip',
+    'leakDetectorBar',
     'dataMatrix',
     'signalGrid',
     'progressBar',
@@ -39,6 +45,10 @@ const INDUSTRIAL_CLASSES = [
     'flowLine',
     'topoNode',
     'tabPanel',
+    'dualArcGauge',
+    'comboBarLine',
+    'envRadarCard',
+    'spatialZoneMap',
 ];
 const MONITORING_CLASSES = [
     'alarmList',
@@ -225,6 +235,15 @@ export const getPaletteSortOrder = (item, categoryKey) => {
     return 999;
 };
 
+export const CATEGORY_TO_NAV_ID = {
+    basic: BASIC_COMPONENTS_NAV_ID,
+    industrial: INDUSTRIAL_COMPONENTS_NAV_ID,
+    monitoring: MONITORING_COMPONENTS_NAV_ID,
+    chart: CHART_COMPONENTS_NAV_ID,
+    asset: ASSET_COMPONENTS_NAV_ID,
+    door: DOOR_COMPONENTS_NAV_ID,
+};
+
 export const isComponentPaletteNavId = (navId) => Object.prototype.hasOwnProperty.call(NAV_ID_TO_CATEGORY, navId);
 
 export const getCategoryPaletteItems = (navId, basicItems = [], templateItems = []) => {
@@ -251,4 +270,98 @@ export const getCategoryPaletteItems = (navId, basicItems = [], templateItems = 
             return rankDiff !== 0 ? rankDiff : left.index - right.index;
         })
         .map(({ item, originSource }) => createPaletteItem(item, getLegacyPaletteSource(item, originSource)));
+};
+
+const scorePaletteMatch = (shape, candidate) => {
+    const sChild = getFirstChild(shape);
+    const cChild = getFirstChild(candidate);
+    if (!sChild || !cChild || sChild.className !== cChild.className) return -1;
+
+    const sAttrs = sChild.attrs || {};
+    const cAttrs = cChild.attrs || {};
+    let score = 100;
+
+    if (sChild.className === 'Echart') {
+        const sCat = String(sAttrs.cat || '').toLowerCase();
+        const cCat = String(cAttrs.cat || '').toLowerCase();
+        if (sCat && cCat) {
+            if (sCat !== cCat) return -1;
+            score += 50;
+        }
+        if (sCat === 'bar') {
+            const sHoriz = sAttrs.barDirection === 'horizontal';
+            const cHoriz = cAttrs.barDirection === 'horizontal';
+            const sSort = String(sAttrs.sortEnable || '') === '2';
+            const cSort = String(cAttrs.sortEnable || '') === '2';
+            if (sHoriz === cHoriz) score += 20;
+            if (sSort === cSort) score += 10;
+        }
+        return score;
+    }
+
+    if (sChild.className === 'assetCapacityChart' || sChild.className === 'setpointRegulator') {
+        const sKind = String(sAttrs.kind || '');
+        const cKind = String(cAttrs.kind || '');
+        if (sKind && cKind) {
+            if (sKind === cKind) score += 50;
+            else return -1;
+        }
+        return score;
+    }
+
+    if (sChild.className === 'wetHtml') {
+        if (Boolean(sAttrs.hoverOnly) === Boolean(cAttrs.hoverOnly)) score += 30;
+        return score;
+    }
+
+    if (['Text', 'Image', 'Rect', 'thermalMap'].includes(sChild.className)) {
+        const sName = String(sAttrs.name || '');
+        const cName = String(cAttrs.name || '');
+        if (sName && cName && sName === cName) {
+            score += 40;
+        } else if (sName && cName && sName !== cName) {
+            score -= 20;
+        }
+        if (
+            (sChild.className === 'Text' && cName === 'description')
+            || (sChild.className === 'Image' && cName === 'myImage')
+        ) {
+            const sBound = hasDataKeyBinding(shape) || Boolean(sAttrs.dataKey && sAttrs.dataKey.length > 0);
+            const cBound = hasDataKeyBinding(candidate);
+            if (sBound === cBound) score += 20;
+        }
+    }
+
+    return score;
+};
+
+/**
+ * Resolves a selected canvas shape to its matching left-sidebar category navId and palette item favoriteId.
+ */
+export const findMatchingPaletteTarget = (shape, basicItems = [], templateItems = []) => {
+    const child = getFirstChild(shape);
+    if (!child) return null;
+    const categoryKey = getPaletteCategoryKey(shape);
+    const navId = categoryKey ? CATEGORY_TO_NAV_ID[categoryKey] : null;
+    if (!navId) return null;
+
+    const candidates = getCategoryPaletteItems(navId, basicItems, templateItems);
+    let bestItem = null;
+    let bestScore = -1;
+    candidates.forEach((candidate) => {
+        const sc = scorePaletteMatch(shape, candidate);
+        if (sc > bestScore) {
+            bestScore = sc;
+            bestItem = candidate;
+        }
+    });
+
+    if (!bestItem) {
+        return { navId, favoriteId: '' };
+    }
+    return {
+        navId,
+        favoriteId: bestItem.favoriteId || '',
+        moduleName: bestItem.moduleName || '',
+    };
 };

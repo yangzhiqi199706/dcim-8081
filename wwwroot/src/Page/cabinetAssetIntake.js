@@ -261,9 +261,9 @@ const requireChoice = (rows, id) => {
 const exactNumberRows = async (number, read) => {
     const getPage = async pageNo => pager(await read('GetAssetsStoreListKey', { search: number, pageNo, pageSize }), pageNo);
     const first = await getPage(1);
-    const limit = Math.min(first.pages, maxPages);
+    if (first.pages > maxPages) return fail('loadFailed');
     const rows = [...first.rows];
-    for (let page = 2; page <= limit; page += 1) rows.push(...(await getPage(page)).rows);
+    for (let page = 2; page <= first.pages; page += 1) rows.push(...(await getPage(page)).rows);
     const normalize = value => cabinetText(value).normalize('NFKC').toLowerCase();
     const target = normalize(number);
     return rows.filter(row => row && normalize(row.AssetsNumber) === target);
@@ -374,6 +374,11 @@ export const submitIntakeInbound = async (context, { read = intakeRead, write } 
 export const verifyIntakeInbound = async (context, read = intakeRead) => {
     const body = validateIntakeInbound(context && context.body);
     const rows = await exactNumberRows(body.AssetsNumber, read);
+    if (rows.length === 0) {
+        const key = JSON.stringify([cabinetSession(), 'inbound', body.AssetsNumber.normalize('NFKC').toLowerCase()]);
+        uncertain.delete(key);
+        return null;
+    }
     if (rows.length !== 1) return null;
     const id = cabinetId(rows[0].id);
     if (!id) return null;
@@ -408,7 +413,14 @@ export const verifyIntakeOutbound = async (cabinet, assetId, read = intakeRead) 
     const id = cabinetId(assetId);
     if (!id) return fail('invalidRequest');
     const [scope, asset] = await Promise.all([loadIntakeScope(cabinet, read), readAsset(id, read)]);
-    return asset.AssetStatus === 'W' ? findPending(asset, scope, read) : null;
+    if (asset.AssetStatus === 'W') return findPending(asset, scope, read);
+    if (asset.AssetStatus === 'I') {
+        const pending = await findPending(asset, scope, read);
+        if (!pending) {
+            uncertain.delete(JSON.stringify([cabinetSession(), 'outbound', id]));
+        }
+    }
+    return null;
 };
 
 const checkIntakeOutbound = async (cabinet, assetId, fields, read) => {

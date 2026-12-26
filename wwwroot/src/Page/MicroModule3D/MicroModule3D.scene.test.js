@@ -1,7 +1,7 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { t } from '../../i18n';
-import { createDefaultMicroModule3DConfig } from './model';
+import { applyEndPreset, createDefaultMicroModule3DConfig, swapEndSideScreens } from './model';
 import { computeMicroModuleLayout } from './layout';
 import { createMicroModuleScene } from './scene';
 import MicroModule3DViewport from './Viewport';
@@ -75,6 +75,7 @@ const createHeadlessRendererFactory = () => {
             domElement,
             renderCalls: 0,
             disposed: false,
+            contextLost: false,
             setPixelRatio: () => {},
             setSize: (w, h) => {
                 domElement.width = w;
@@ -84,6 +85,9 @@ const createHeadlessRendererFactory = () => {
                 mockRenderer.renderCalls += 1;
                 if (sceneObj) sceneObj.updateMatrixWorld(true);
                 if (camObj) camObj.updateMatrixWorld(true);
+            },
+            forceContextLoss: () => {
+                mockRenderer.contextLost = true;
             },
             dispose: () => {
                 mockRenderer.disposed = true;
@@ -418,5 +422,99 @@ describe('MicroModule3D real Three.js r128 geometry, raycast occlusion, cutaway,
         act(() => {
             root.unmount();
         });
+    }));
+
+    test('disposes superseded live screen textures so cache stays bounded, computes finite innerFaceZMm for thermal airflow, and preserves end logo across presets', runAsync(async () => {
+        const cfg = createDefaultMicroModule3DConfig();
+        const doubleLayout = computeMicroModuleLayout(cfg);
+        expect(Number.isFinite(doubleLayout.rows.A.innerFaceZMm)).toBe(true);
+        expect(Number.isFinite(doubleLayout.rows.B.innerFaceZMm)).toBe(true);
+        expect(doubleLayout.maxHeightMm).toBe(doubleLayout.structureHeightMm);
+
+        const singleLayout = computeMicroModuleLayout({ ...cfg, rowMode: 'single' });
+        expect(Number.isFinite(singleLayout.rows.A.innerFaceZMm)).toBe(true);
+
+        const endWithLogo = {
+            ...cfg.ends.front,
+            logo: { enabled: true, mode: 'text', text: 'DCIM' },
+        };
+        expect(applyEndPreset(endWithLogo, 'headerOnly', cfg.name, cfg.aisleWidthMm).logo).toEqual({
+            enabled: true,
+            mode: 'text',
+            text: 'DCIM',
+        });
+        expect(applyEndPreset(endWithLogo, 'allNone', cfg.name, cfg.aisleWidthMm).logo).toEqual({
+            enabled: true,
+            mode: 'text',
+            text: 'DCIM',
+        });
+        expect(swapEndSideScreens(endWithLogo).logo).toEqual({
+            enabled: true,
+            mode: 'text',
+            text: 'DCIM',
+        });
+
+        const rendererFactory = createHeadlessRendererFactory();
+        const scene = createMicroModuleScene(host, { rendererFactory });
+        scene.resize(960, 540);
+        scene.setConfig(cfg, { preserveCamera: false });
+        await scene.whenReady();
+        scene.setThermalOverlay({ enabled: true, showHeatmap: true, showAirflow: true });
+
+        const baselineCached = scene.getDebugStats().cachedTextureCount;
+        for (let i = 0; i < 20; i += 1) {
+            scene.setTelemetry({
+                hasAnyBinding: true,
+                byUid: {},
+                alarmUids: [],
+                screens: {
+                    front: {
+                        left: {
+                            title: 'Env',
+                            hasAlarm: false,
+                            lines: [{ label: 'Temp', value: `${(22 + i * 0.1).toFixed(1)} C` }],
+                        },
+                        header: {
+                            headerText: `Live Load ${(40 + i * 0.3).toFixed(1)}%`,
+                            hasAlarm: false,
+                        },
+                    },
+                },
+            });
+        }
+        const afterStats = scene.getDebugStats();
+        expect(afterStats.cachedTextureCount).toBeLessThanOrEqual(baselineCached + 4);
+        expect(afterStats.screenTexts['front.header']).toContain('Live Load');
+
+        // Screen-only telemetry update refreshes screen texture without disturbing alarm/rack overlay counts
+        const overlayBefore = afterStats.telemetryChildCount;
+        scene.setTelemetry({
+            hasAnyBinding: true,
+            byUid: {},
+            alarmUids: [],
+            screens: {
+                front: {
+                    left: {
+                        title: 'Env',
+                        hasAlarm: false,
+                        lines: [{ label: 'Temp', value: '25.5 C' }],
+                    },
+                    header: {
+                        headerText: 'Screen Only Update 55.0%',
+                        hasAlarm: false,
+                    },
+                },
+            },
+        });
+        const afterScreenOnly = scene.getDebugStats();
+        expect(afterScreenOnly.screenTexts['front.header']).toContain('Screen Only Update 55.0%');
+        expect(afterScreenOnly.telemetryChildCount).toBe(overlayBefore);
+
+        scene.setConfig({ ...cfg, rowMode: 'single' }, { preserveCamera: true });
+        scene.setThermalOverlay({ enabled: true, showHeatmap: true, showAirflow: true });
+        scene.dispose();
+        const lastRenderer = rendererFactory.renderers[rendererFactory.renderers.length - 1];
+        expect(lastRenderer.contextLost).toBe(true);
+        expect(lastRenderer.disposed).toBe(true);
     }));
 });

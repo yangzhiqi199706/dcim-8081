@@ -3,7 +3,7 @@ import { mainApiBase } from '../../config/endpoints';
 import { normalizeDataSourceHost } from '../../Assets/dataSource';
 import { readGlobalDataSource } from '../../Assets/globalDataSource';
 import { t } from '../../i18n';
-import { alarmAreaId, alarmDeviceId, expandAlarmAreaIds } from '../alarmListScope';
+import { alarmAreaId, alarmDeviceId, expandAlarmAreaIds, hasBindingLiveAlarm } from '../alarmListScope';
 import { isFrameActive } from '../frameActivity';
 import { getAlarmMetricName, normalizeProtocol } from '../PreviewDeal';
 import { PREVIEW_REALTIME_INTERVAL_MS } from '../previewIncrementalRender';
@@ -173,45 +173,17 @@ export const normalizeVideoMonitorConfig = (raw) => {
     };
 };
 
-const readVideoAuthToken = () => {
-    if (typeof window === 'undefined') return '';
-    const pick = (store) => {
-        if (!store) return '';
-        return trimStr(store.getItem('token') || store.getItem('wl') || '', 2048);
-    };
+const defaultVideoCatalogFetcher = async (queryString) => {
     try {
-        const own = pick(window.localStorage);
-        if (own) return own;
-    } catch (err) {
-        // ignore storage errors
-    }
-    try {
-        if (window.parent && window.parent !== window) {
-            const parentTok = pick(window.parent.localStorage);
-            if (parentTok) return parentTok;
+        const mod = await import('../../Assets/httpsend');
+        const client = mod.default || mod;
+        if (typeof client.getVideoCatalog === 'function') {
+            return await client.getVideoCatalog(queryString);
         }
     } catch (err) {
-        // ignore cross-origin parent errors
+        // Ignore unavailable http client
     }
-    return '';
-};
-
-const defaultVideoCatalogFetcher = async (queryString) => {
-    if (typeof fetch !== 'function') return null;
-    const token = readVideoAuthToken();
-    const base = mainApiBase ? (mainApiBase.endsWith('/') ? mainApiBase.slice(0, -1) : mainApiBase) : '';
-    const url = `${base}/api/v1/video/catalog?${queryString}`;
-    const headers = { Accept: 'application/json' };
-    if (token) {
-        headers.Authorization = `Bearer ${token}`;
-    }
-    const resp = await fetch(url, {
-        method: 'GET',
-        credentials: 'same-origin',
-        headers,
-    });
-    if (!resp || !resp.ok) return null;
-    return resp.json().catch(() => null);
+    return null;
 };
 
 const parseVideoOnlineFlag = (val) => {
@@ -298,10 +270,20 @@ export const fetchMicroModuleVideoChannels = async (videoRequester = null, catal
         }
     }
 
-    // 2. Legacy WVP gateway fallback (:18080 via httpsend.getDataVideo)
+    // 2. Legacy WVP gateway fallback (:18080 via httpsend.getDataVideo, runtime-configured credentials only)
     const legacyRequester = videoRequester || defaultVideoRequester;
     try {
-        const resLogin = await legacyRequester('api/user/login?username=admin&password=551c76780e34e1c1fab9ff85dfc79947', {});
+        let authQuery = '';
+        if (!videoRequester) {
+            const mod = await import('../../Assets/httpsend');
+            const client = mod.default || mod;
+            authQuery = typeof client.getLegacyVideoAuthQuery === 'function'
+                ? client.getLegacyVideoAuthQuery()
+                : '';
+            if (!authQuery) return [];
+        }
+        const loginUrl = authQuery ? `api/user/login?${authQuery}` : 'api/user/login';
+        const resLogin = await legacyRequester(loginUrl, {});
         if (!resLogin) return [];
         const resDev = await legacyRequester('api/device/query/devices?page=1&count=100', {});
         if (!resDev || !resDev.data || !Array.isArray(resDev.data.list) || resDev.data.list.length === 0) {
@@ -958,27 +940,58 @@ export const autoMatchTelemetryMetrics = (availablePoints, targetType = 'cooling
     return chosen;
 };
 
+const deviceCatalogCacheByHost = new Map();
+const deviceCatalogInFlightByHost = new Map();
+const DEVICE_CATALOG_TTL_MS = 5000;
+
 export const fetchTelemetryDeviceCatalog = async (rawSourceHost = '', requester = defaultTelemetryRequester) => {
     const host = safeNormalizeHost(rawSourceHost);
-    const res = await requester(host, 'GetDeviceListKey', { ComboBox: 'all' });
-    if (!res || Number(res.code) !== 100 || !Array.isArray(res.data)) {
-        throw new Error('telemetry-catalog-load-failed');
+    const useCache = requester === defaultTelemetryRequester;
+    if (useCache) {
+        const cached = deviceCatalogCacheByHost.get(host);
+        if (cached && Date.now() - cached.loadedAt < DEVICE_CATALOG_TTL_MS) {
+            return cached.value;
+        }
+        const pending = deviceCatalogInFlightByHost.get(host);
+        if (pending) return pending;
     }
-    return res.data
-        .filter((row) => row && row.id !== undefined && row.id !== null && String(row.id).trim() !== '')
-        .map((row) => ({
-            id: String(row.id).trim(),
-            name: trimStr(row.DeviceName, 160) || String(row.id).trim(),
-            linkMode: trimStr(row.LinkMode, 16),
-            protocolCode: trimStr(row.ProtocolCode, 64),
-            points: extractDeviceAvailablePoints(row),
-            commands: (Array.isArray(row.CommandData) ? row.CommandData : [])
-                .filter((c) => c && c.value !== undefined && c.value !== null && String(c.value).trim() !== '')
-                .map((c) => ({
-                    label: trimStr(c.label !== undefined ? c.label : c.CommandDesc, 120) || trimStr(c.value, 120),
-                    value: trimStr(c.value, 4096),
-                })),
-        }));
+
+    const loadPromise = (async () => {
+        const res = await requester(host, 'GetDeviceListKey', { ComboBox: 'all' });
+        if (!res || Number(res.code) !== 100 || !Array.isArray(res.data)) {
+            throw new Error('telemetry-catalog-load-failed');
+        }
+        const parsed = res.data
+            .filter((row) => row && row.id !== undefined && row.id !== null && String(row.id).trim() !== '')
+            .map((row) => ({
+                id: String(row.id).trim(),
+                name: trimStr(row.DeviceName, 160) || String(row.id).trim(),
+                linkMode: trimStr(row.LinkMode, 16),
+                protocolCode: trimStr(row.ProtocolCode, 64),
+                points: extractDeviceAvailablePoints(row),
+                commands: (Array.isArray(row.CommandData) ? row.CommandData : [])
+                    .filter((c) => c && c.value !== undefined && c.value !== null && String(c.value).trim() !== '')
+                    .map((c) => ({
+                        label: trimStr(c.label !== undefined ? c.label : c.CommandDesc, 120) || trimStr(c.value, 120),
+                        value: trimStr(c.value, 4096),
+                    })),
+            }));
+        if (useCache) {
+            deviceCatalogCacheByHost.set(host, { value: parsed, loadedAt: Date.now() });
+        }
+        return parsed;
+    })();
+
+    if (useCache) {
+        deviceCatalogInFlightByHost.set(host, loadPromise);
+    }
+    try {
+        return await loadPromise;
+    } finally {
+        if (useCache) {
+            deviceCatalogInFlightByHost.delete(host);
+        }
+    }
 };
 
 export const fetchTelemetryDevicePoints = async (rawSourceHost = '', deviceId = '', requester = defaultTelemetryRequester) => {
@@ -1082,6 +1095,8 @@ const areaCatalogCacheByHost = new Map();
 
 export const clearMicroModuleAreaCache = () => {
     areaCatalogCacheByHost.clear();
+    deviceCatalogCacheByHost.clear();
+    deviceCatalogInFlightByHost.clear();
 };
 
 export const fetchMicroModuleAreaCatalog = async (
@@ -1283,14 +1298,19 @@ export const isTelemetryAlarmPointTriggered = (metric) => {
     return /^(1|true|yes|alarm|fault|error|warn|triggered|active|\u662f|\u544a\u8b66|\u62a5\u8b66|\u6545\u969c|\u5f02\u5e38|\u89e6\u53d1|\u8d85\u9650|\u8fc7\u8f7d|\u6709)$/i.test(cleanVal);
 };
 
-const resolveMetricsForBinding = (binding, pointMap, alarms = [], targetType = 'cooling') => {
-    const alarmMetrics = new Set(alarms.map((a) => a.metricName).filter(Boolean));
-    const isPointInAlarm = (pointKey) => (
-        Boolean(pointKey) && (
-            alarmMetrics.has(pointKey)
-            || alarms.some((a) => a.message && a.message.indexOf(pointKey) !== -1)
-        )
-    );
+const isPointMatchedByLiveAlarm = (deviceId, pointKey, rawAlarmRows = [], alarms = []) => {
+    const cleanKey = trimStr(pointKey, 160);
+    if (!cleanKey) return false;
+    if (deviceId && Array.isArray(rawAlarmRows) && rawAlarmRows.length > 0) {
+        if (hasBindingLiveAlarm([{ key: String(deviceId), name: cleanKey }], rawAlarmRows)) {
+            return true;
+        }
+    }
+    return Array.isArray(alarms) && alarms.some((a) => a && trimStr(a.metricName, 160) === cleanKey);
+};
+
+const resolveMetricsForBinding = (binding, pointMap, alarms = [], targetType = 'cooling', rawAlarmRows = []) => {
+    const isPointInAlarm = (pointKey) => isPointMatchedByLiveAlarm(binding && binding.deviceId, pointKey, rawAlarmRows, alarms);
     const configured = Array.isArray(binding.metrics) ? binding.metrics.filter((m) => m && m.pointKey) : [];
 
     if (configured.length > 0) {
@@ -1675,7 +1695,8 @@ export const pollMicroModuleTelemetrySnapshot = async (
         const hostData = hostResults.get(host);
         const pointMap = hostData ? hostData.pointsByDevId.get(String(binding.deviceId)) : null;
         const alarms = (hostData && hostData.alarmsByDevId.get(String(binding.deviceId))) || [];
-        const metrics = resolveMetricsForBinding(binding, pointMap, alarms, item.type);
+        const rawAlarmRows = (hostData && hostData.rawAlarmRows) || [];
+        const metrics = resolveMetricsForBinding(binding, pointMap, alarms, item.type, rawAlarmRows);
         const allMetrics = (() => {
             if (!pointMap || pointMap.size === 0) return metrics;
             const seen = new Set();
@@ -1686,7 +1707,6 @@ export const pollMicroModuleTelemetrySnapshot = async (
                 merged.push(m);
             };
             metrics.forEach(pushMetric);
-            const alarmMetrics = new Set(alarms.map((a) => a.metricName).filter(Boolean));
             const discovered = Array.from(pointMap.values());
             const prioritized = autoMatchTelemetryMetrics(discovered, item.type, Math.min(12, discovered.length));
             prioritized.forEach((m) => {
@@ -1694,7 +1714,7 @@ export const pollMicroModuleTelemetrySnapshot = async (
                 const valueText = hit && hit.valueText !== '' ? hit.valueText : '--';
                 const unit = m.unit || (hit && hit.unit) || '';
                 const cmdType = (hit && hit.cmdType) || m.cmdType || '';
-                const isAlarm = alarmMetrics.has(m.pointKey) || alarms.some((a) => a.message && a.message.indexOf(m.pointKey) !== -1);
+                const isAlarm = isPointMatchedByLiveAlarm(binding.deviceId, m.pointKey, rawAlarmRows, alarms);
                 pushMetric({
                     pointKey: m.pointKey,
                     label: m.label || m.pointKey,
@@ -1718,7 +1738,7 @@ export const pollMicroModuleTelemetrySnapshot = async (
                 const valueText = pt.valueText !== undefined && pt.valueText !== '' ? pt.valueText : '--';
                 const unit = pt.unit || '';
                 const cmdType = pt.cmdType || '';
-                const isAlarm = alarmMetrics.has(pt.pointKey) || alarms.some((a) => a.message && a.message.indexOf(pt.pointKey) !== -1);
+                const isAlarm = isPointMatchedByLiveAlarm(binding.deviceId, pt.pointKey, rawAlarmRows, alarms);
                 pushMetric({
                     pointKey: pt.pointKey,
                     label: pt.label || pt.pointKey,
@@ -1977,7 +1997,8 @@ export const pollMicroModuleTelemetrySnapshot = async (
             const hostData = hostResults.get(host);
             const pointMap = hostData ? hostData.pointsByDevId.get(String(binding.deviceId)) : null;
             const alarms = (hostData && hostData.alarmsByDevId.get(String(binding.deviceId))) || [];
-            const metrics = resolveMetricsForBinding(binding, pointMap, alarms, 'screen');
+            const rawAlarmRows = (hostData && hostData.rawAlarmRows) || [];
+            const metrics = resolveMetricsForBinding(binding, pointMap, alarms, 'screen', rawAlarmRows);
             const lines = metrics.slice(0, 5).map((m) => ({
                 label: m.label,
                 value: m.formatted,
@@ -2019,11 +2040,12 @@ export const pollMicroModuleTelemetrySnapshot = async (
         }
         const rawVal = matched ? (matched.valueText !== undefined ? matched.valueText : matched.value) : '';
         const split = splitEmbeddedUnit(rawVal);
+        const defaultRawAlarms = (defaultHostData && defaultHostData.rawAlarmRows) || [];
         cockpitPointsByKey[composite] = {
             valueText: split.valueText || (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '' ? String(rawVal).trim() : ''),
             unit: unit || (matched && matched.unit) || split.unit || '',
             online: Boolean(pointMap && pointMap.size > 0),
-            hasAlarm: alarms.length > 0,
+            hasAlarm: isPointMatchedByLiveAlarm(deviceId, pointKey, defaultRawAlarms, alarms),
         };
     });
 
@@ -2318,9 +2340,14 @@ export const useMicroModuleTelemetry = (config, { enabled = true, pollIntervalMs
 
         let disposed = false;
         let inFlight = false;
+        let rerunRequested = false;
 
         const executePoll = async () => {
-            if (disposed || inFlight) return;
+            if (disposed) return;
+            if (inFlight) {
+                rerunRequested = true;
+                return;
+            }
             if (typeof document !== 'undefined' && document.hidden) return;
             if (!isFrameActive()) return;
             inFlight = true;
@@ -2333,6 +2360,10 @@ export const useMicroModuleTelemetry = (config, { enabled = true, pollIntervalMs
                 // Keep last valid snapshot on transient network error
             } finally {
                 inFlight = false;
+                if (!disposed && rerunRequested) {
+                    rerunRequested = false;
+                    void executePoll();
+                }
             }
         };
 

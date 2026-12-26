@@ -35,6 +35,27 @@ describe('createPreparedPreviewModel', () => {
         expect(selectPreviewSources(model, ['alarm']).map(item => item.id)).toEqual(['live', 'alarm-list']);
     });
 
+    test('includes trendKpiCard in realtime, alarm, history, and custom param history refreshes', () => {
+        const devTrend = createShape({
+            id: 'trend-dev',
+            bindingType: 'dataKey',
+            className: 'trendKpiCard',
+            dataKey: [{ key: '15', name: 'Temp' }],
+        });
+        const paramTrend = createShape({
+            id: 'trend-param',
+            bindingType: 'dataKey',
+            className: 'trendKpiCard',
+            dataKey: [{ parkey: '7', name: 'AvgTemp' }],
+        });
+        const model = createPreparedPreviewModel([devTrend, paramTrend]);
+
+        expect(selectPreviewSources(model, ['realtime']).map(item => item.id)).toEqual(['trend-dev', 'trend-param']);
+        expect(selectPreviewSources(model, ['history']).map(item => item.id)).toEqual(['trend-dev', 'trend-param']);
+        expect(selectPreviewSources(model, ['historyParam']).map(item => item.id)).toEqual(['trend-param']);
+        expect(selectPreviewSources(model, ['param']).map(item => item.id)).toEqual(['trend-param']);
+    });
+
     test('uses the full prepared source set for the initial batch and unknown bindings', () => {
         const known = createShape({ id: 'known', bindingType: 'dataKey' });
         const unknown = createShape({ id: 'unknown', bindingType: 'futureBinding' });

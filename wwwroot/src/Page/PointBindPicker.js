@@ -45,9 +45,13 @@ const safeParseJsonObject = (raw) => {
     const trimmed = raw.trim();
     if (!trimmed || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) return null;
     try {
-        return JSON.parse(trimmed.replace(/'/g, '"'));
+        return JSON.parse(trimmed);
     } catch (e) {
-        return null;
+        try {
+            return JSON.parse(trimmed.replace(/'/g, '"'));
+        } catch (e2) {
+            return null;
+        }
     }
 };
 
@@ -56,7 +60,7 @@ export function extractPointsFromDeviceAndCommands(device, commandRows = []) {
     const addPoint = (name, cmdtype = '', sampleValue = undefined) => {
         const trimmed = String(name || '').trim();
         if (!trimmed) return;
-        const ct = String(cmdtype || '');
+        const ct = String(cmdtype || '').trim();
         const key = `${trimmed}::${ct}`;
         const prev = map.get(key);
         if (!prev) {
@@ -79,10 +83,6 @@ export function extractPointsFromDeviceAndCommands(device, commandRows = []) {
                 Object.entries(parsed).forEach(([k, v]) => addPoint(k, entry.cmdType || entry.CommandType || '', v));
             }
         });
-        const directParsed = safeParseJsonObject(device.DeviceLastData);
-        if (directParsed && typeof directParsed === 'object' && !Array.isArray(directParsed)) {
-            Object.entries(directParsed).forEach(([k, v]) => addPoint(k, '', v));
-        }
     }
 
     (Array.isArray(commandRows) ? commandRows : []).forEach((row) => {
@@ -102,14 +102,66 @@ export function extractPointsFromDeviceAndCommands(device, commandRows = []) {
         }
     });
 
-    return Array.from(map.values());
+    // Index names that already have at least one typed command entry so flat
+    // DeviceLastData does not create phantom empty-cmdtype duplicates.
+    const typedByName = new Map();
+    map.forEach((pt) => {
+        if (pt.cmdtype) {
+            const list = typedByName.get(pt.name) || [];
+            list.push(pt);
+            typedByName.set(pt.name, list);
+        }
+    });
+
+    if (device && typeof device === 'object') {
+        const directParsed = safeParseJsonObject(device.DeviceLastData);
+        if (directParsed && typeof directParsed === 'object' && !Array.isArray(directParsed)) {
+            Object.entries(directParsed).forEach(([k, v]) => {
+                const trimmed = String(k || '').trim();
+                if (!trimmed) return;
+                const typedList = typedByName.get(trimmed);
+                if (typedList && typedList.length > 0) {
+                    if (v !== undefined && v !== null) {
+                        const strVal = String(v);
+                        typedList.forEach((pt) => {
+                            if (!pt.sampleValue) pt.sampleValue = strVal;
+                        });
+                    }
+                    return;
+                }
+                addPoint(trimmed, '', v);
+            });
+        }
+    }
+
+    // Also collapse any empty-cmdtype entry when a typed entry exists for the same name.
+    const result = [];
+    map.forEach((pt) => {
+        if (!pt.cmdtype) {
+            const typedList = typedByName.get(pt.name);
+            if (typedList && typedList.length > 0) {
+                if (pt.sampleValue) {
+                    typedList.forEach((target) => {
+                        if (!target.sampleValue) target.sampleValue = pt.sampleValue;
+                    });
+                }
+                return;
+            }
+        }
+        result.push(pt);
+    });
+
+    return result;
 }
 
-export function buildSinglePointBinding(device, point, sourceHost = '') {
+export function buildSinglePointBinding(device, point, sourceHost = '', options = {}) {
     const devId = String(device.id);
     const devName = String(device.DeviceName || device.name || devId);
     const type = String(device.LinkMode || device.type || '1');
-    const src = device.SlaveID && device.ServerIP
+    const useSlave = options && options.useSlaveId !== undefined
+        ? Boolean(options.useSlaveId)
+        : (typeof localStorage !== 'undefined' && localStorage.getItem('UseSlaveID') === '1');
+    const src = useSlave && device.SlaveID && device.ServerIP
         ? `${device.ServerIP}@${device.SlaveID}`
         : (device.src || '1');
     const rec = {
@@ -207,12 +259,13 @@ export function PointBindPickerModal({
     const [keyword, setKeyword] = useState('');
     const resolvedHost = getActiveSourceHost(sourceHost);
 
+    const currentDevKey = (currentDataKey && (currentDataKey.key || currentDataKey.devkey))
+        ? String(currentDataKey.key || currentDataKey.devkey)
+        : '';
     useEffect(() => {
         if (!open) return undefined;
         let active = true;
-        const initialDevId = (currentDataKey && (currentDataKey.key || currentDataKey.devkey))
-            ? String(currentDataKey.key || currentDataKey.devkey)
-            : lastSelectedDeviceId;
+        const initialDevId = currentDevKey || lastSelectedDeviceId;
         setSelectedDevId(initialDevId || '');
         setKeyword('');
         setLoadingDevices(true);
@@ -228,7 +281,7 @@ export function PointBindPickerModal({
                 if (active) setLoadingDevices(false);
             });
         return () => { active = false; };
-    }, [open, currentDataKey, resolvedHost]);
+    }, [open, currentDevKey, resolvedHost]);
 
     const selectedDevice = useMemo(() => (
         devices.find((d) => String(d.id) === String(selectedDevId)) || null
@@ -431,6 +484,131 @@ export function PointBindControl({
                 onSelect={onPick}
                 onClear={onClear}
                 onClose={() => setOpen(false)}
+            />
+        </div>
+    );
+}
+
+const sameDataKey = (a, b) => {
+    if (!a || !b) return false;
+    return String(a.key || a.devkey || '') === String(b.key || b.devkey || '')
+        && String(a.name || '') === String(b.name || '')
+        && String(a.cmdtype || '') === String(b.cmdtype || '');
+};
+
+export function MultiPointBindControl({
+    templatePoint = '',
+    dataKey = null,
+    dataKeys = [],
+    aggregateMode = 'avg',
+    placeholder,
+    title,
+    sourceHost = '',
+    onTemplateChange,
+    onChange,
+    compact = false,
+}) {
+    const [addOpen, setAddOpen] = useState(false);
+    const list = Array.isArray(dataKeys) && dataKeys.length > 0
+        ? dataKeys.filter(Boolean)
+        : (dataKey ? [dataKey] : []);
+
+    const emitList = (nextList, nextTemplate, nextAgg) => {
+        if (!onChange) return;
+        const clean = (Array.isArray(nextList) ? nextList : []).filter(Boolean);
+        onChange({
+            dataKey: clean.length > 0 ? clean[0] : null,
+            dataKeys: clean.length > 1 ? clean : [],
+            templatePoint: nextTemplate !== undefined ? nextTemplate : templatePoint,
+            aggregateMode: nextAgg !== undefined ? nextAgg : aggregateMode,
+        });
+    };
+
+    const handleAddPick = ({ dataKey: picked, templatePoint: pickedName }) => {
+        if (!picked) return;
+        const exists = list.some((item) => sameDataKey(item, picked));
+        const nextList = exists ? list : list.concat(picked);
+        const nextTpl = templatePoint || pickedName || '';
+        const nextAgg = nextList.length > 1 && (!aggregateMode || aggregateMode === 'first')
+            ? 'avg'
+            : (aggregateMode || 'avg');
+        emitList(nextList, nextTpl, nextAgg);
+    };
+
+    const handleRemoveAt = (idx) => {
+        const nextList = list.filter((_, i) => i !== idx);
+        emitList(nextList, templatePoint, aggregateMode);
+    };
+
+    return (
+        <div className="iw-multi-bind-wrap">
+            {list.length <= 1 ? (
+                <PointBindControl
+                    compact={compact}
+                    templatePoint={templatePoint}
+                    dataKey={list[0] || null}
+                    placeholder={placeholder}
+                    title={title}
+                    sourceHost={sourceHost}
+                    onTemplateChange={(val) => {
+                        if (onTemplateChange) onTemplateChange(val);
+                        else emitList(list, val, aggregateMode);
+                    }}
+                    onPick={({ dataKey: picked, templatePoint: pickedName }) => {
+                        emitList(picked ? [picked] : [], pickedName || templatePoint, aggregateMode);
+                    }}
+                    onClear={() => emitList([], templatePoint, aggregateMode)}
+                />
+            ) : (
+                <div className="iw-multi-bind-list">
+                    <div className="iw-multi-bind-agg-row">
+                        <span className="iw-multi-bind-count">
+                            {t('industrialWidgetsV6.boundCount').replace('{count}', String(list.length))}
+                        </span>
+                        <select
+                            className="iw-multi-bind-agg-select"
+                            value={aggregateMode || 'avg'}
+                            onChange={(e) => emitList(list, templatePoint, e.target.value)}
+                        >
+                            <option value="avg">{t('industrialWidgetsV6.aggAvg')}</option>
+                            <option value="max">{t('industrialWidgetsV6.aggMax')}</option>
+                            <option value="min">{t('industrialWidgetsV6.aggMin')}</option>
+                            <option value="sum">{t('industrialWidgetsV6.aggSum')}</option>
+                        </select>
+                    </div>
+                    {list.map((dk, idx) => {
+                        const badge = formatBoundPointBadge(dk) || `#${idx + 1}`;
+                        return (
+                            <div key={`${dk.key || dk.devkey || idx}_${dk.name || ''}_${idx}`} className="iw-point-bound-chip" title={badge}>
+                                <span>{badge}</span>
+                                <button
+                                    type="button"
+                                    className="iw-point-clear-btn"
+                                    aria-label={t('pointPicker.clearBinding')}
+                                    onClick={() => handleRemoveAt(idx)}
+                                >
+                                    ×
+                                </button>
+                            </div>
+                        );
+                    })}
+                </div>
+            )}
+            <button
+                type="button"
+                className="iw-multi-bind-add-btn"
+                onClick={() => setAddOpen(true)}
+            >
+                + {list.length === 0 ? t('industrialWidgetsV6.pickPoint') : t('industrialWidgetsV6.addAggPoint')}
+            </button>
+            <PointBindPickerModal
+                open={addOpen}
+                title={title}
+                currentDataKey={null}
+                currentTemplatePoint={templatePoint}
+                sourceHost={sourceHost}
+                onSelect={handleAddPick}
+                onClose={() => setAddOpen(false)}
             />
         </div>
     );

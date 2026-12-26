@@ -845,6 +845,7 @@ export const applyEndPreset = (endConfig, presetKey, { moduleName = '', aisleWid
     }
     if (presetKey === 'headerOnly') {
         return {
+            ...(current.logo ? { logo: deepClone(current.logo) } : {}),
             left: { kind: 'none' },
             right: { kind: 'none' },
             header: createScreenSlotForKind('header', 'strip', {
@@ -856,6 +857,7 @@ export const applyEndPreset = (endConfig, presetKey, { moduleName = '', aisleWid
     }
     if (presetKey === 'allNone') {
         return {
+            ...(current.logo ? { logo: deepClone(current.logo) } : {}),
             left: { kind: 'none' },
             right: { kind: 'none' },
             header: { kind: 'none' },
@@ -871,6 +873,7 @@ export const swapEndSideScreens = (endConfig) => {
         header: { kind: 'none' },
     };
     return {
+        ...(current.logo ? { logo: deepClone(current.logo) } : {}),
         left: deepClone(current.right || { kind: 'none' }),
         right: deepClone(current.left || { kind: 'none' }),
         header: deepClone(current.header || { kind: 'none' }),

@@ -442,7 +442,12 @@ export default function MicroModule3DEndPanels({
                                     className="mm3d-input"
                                     placeholder={t('microModule3D.endLogoUrlPlaceholder')}
                                     value={logo.imageUrl.startsWith('data:') ? '' : logo.imageUrl}
-                                    onChange={(e) => updateLogo({ imageUrl: e.target.value })}
+                                    onChange={(e) => {
+                                        const raw = String(e.target.value || '').trim();
+                                        // Offline rule: reject external http(s):// or protocol-relative // image URLs.
+                                        if (/^(?:https?:)?\/\//i.test(raw)) return;
+                                        updateLogo({ imageUrl: raw });
+                                    }}
                                 />
                             </>
                         ) : (

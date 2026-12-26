@@ -481,17 +481,30 @@ export default function MicroModule3DViewport({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [parsed.readOnly, retryCount, editorMode]);
 
+    // Dispose any active WebGL scene immediately when entering 2D fallback mode
+    useEffect(() => {
+        if (!fallbackError) return;
+        const stale = sceneRef.current;
+        if (stale) {
+            sceneRef.current = null;
+            if (sceneApiRef && sceneApiRef.current === stale) {
+                sceneApiRef.current = null;
+            }
+            stale.dispose();
+        }
+    }, [fallbackError, sceneApiRef]);
+
     // Push config updates into existing scene without recreating WebGL context
     useEffect(() => {
-        if (!sceneRef.current || parsed.readOnly) return;
+        if (!sceneRef.current || parsed.readOnly || fallbackError) return;
         sceneRef.current.setConfig(parsed.draft, { preserveCamera: editorMode });
-    }, [parsed.draft, parsed.readOnly, editorMode]);
+    }, [parsed.draft, parsed.readOnly, editorMode, fallbackError]);
 
     // Push live telemetry & cabinet asset overlays into existing scene without rebuilding cabinet meshes
     useEffect(() => {
-        if (!sceneRef.current || parsed.readOnly) return;
+        if (!sceneRef.current || parsed.readOnly || fallbackError) return;
         sceneRef.current.setTelemetry(telemetrySnapshot);
-    }, [telemetrySnapshot, parsed.readOnly]);
+    }, [telemetrySnapshot, parsed.readOnly, fallbackError]);
 
     // Push controlled selection into scene and reset per-asset focus on rack switch
     const prevSelectedUidRef = useRef(activeSelectedUid);
@@ -889,7 +902,7 @@ export default function MicroModule3DViewport({
                             aria-label={t('microModule3D.lightStripSection')}
                             style={{
                                 top: `${overlayInsets.top + 38}px`,
-                                ...((parsed.draft.background === 'darkBlue' || parsed.draft.background === 'transparent')
+                                ...((isDarkBlue || isTransparent)
                                     ? { left: `${overlayInsets.left}px`, right: 'auto' }
                                     : { right: `${overlayInsets.right}px` }),
                             }}

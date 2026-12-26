@@ -286,8 +286,8 @@ export function ChartEnhanceEditor({ shape, onChange }) {
     const mAttrs = mj.attrs || {};
     const firstChild = (mj.children && mj.children[0]) || { attrs: {} };
     const cAttrs = firstChild.attrs || {};
-    const dataKeys = Array.isArray(mAttrs.dataKey) ? mAttrs.dataKey : [];
-    const thresholds = Array.isArray(cAttrs.barThresholds) ? cAttrs.barThresholds : [];
+    const dataKeys = Array.isArray(mAttrs.dataKey) ? mAttrs.dataKey.filter((dk) => dk && typeof dk === 'object') : [];
+    const thresholds = Array.isArray(cAttrs.barThresholds) ? cAttrs.barThresholds.filter((x) => x && typeof x === 'object') : [];
 
     const patchChartAttrs = (patch) => {
         onChange({
@@ -299,7 +299,7 @@ export function ChartEnhanceEditor({ shape, onChange }) {
         });
     };
 
-    const markLines = Array.isArray(cAttrs.markLines) ? cAttrs.markLines : [];
+    const markLines = Array.isArray(cAttrs.markLines) ? cAttrs.markLines.filter((x) => x && typeof x === 'object') : [];
     const updatePointField = (idx, field, val) => {
         const nextKeys = dataKeys.map((item, i) => (i === idx ? { ...item, [field]: val } : item));
         updateModuleAttrs(shape, { dataKey: nextKeys }, onChange);
@@ -912,7 +912,9 @@ export function SignalGridEditor({ shape, onChange }) {
                 <div key={item.id} className="iw-editor-card">
                     <div className="iw-editor-row">
                         <input type="text" value={item.label} placeholder={t('dataEnhance.label')} onChange={(e) => patch({ items: cfg.items.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)) })} />
-                        <input type="text" value={item.triggerValue} placeholder="1" style={{ flex: '0 0 46px' }} onChange={(e) => patch({ items: cfg.items.map((x, i) => (i === idx ? { ...x, triggerValue: e.target.value } : x)) })} />
+                        {cfg.semanticMode === 'running' && (
+                            <input type="text" value={item.triggerValue} placeholder="1" style={{ flex: '0 0 46px' }} onChange={(e) => patch({ items: cfg.items.map((x, i) => (i === idx ? { ...x, triggerValue: e.target.value } : x)) })} />
+                        )}
                         <button type="button" className="iw-editor-mini-btn" onClick={() => patch({ items: cfg.items.filter((_, i) => i !== idx) })}>×</button>
                     </div>
                     <div className="iw-editor-row">

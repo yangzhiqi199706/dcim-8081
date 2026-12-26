@@ -9,9 +9,11 @@ import { DETAIL_FAVORITES_KEY, detailFavoriteKey, readDetailFavorites, writeDeta
 import { createDetailsCsv, downloadCsv, exportFilename } from './dataDetailsExport';
 import { DEFAULT_DETAIL_VIEW, DETAIL_VIEW_KEY, DETAIL_VIEW_SIZES, normalizeDetailView, readDetailView, writeDetailView, sortDetailRows, formatDetailValue } from './dataDetailsView';
 import DataDetailsDisplaySettings from './DataDetailsDisplaySettings';
+import DataDetailsCardView from './DataDetailsCardView';
+import { buildSmartCardModel } from './dataDetailsCards';
 import { popupAppearanceProps } from './popupAppearance';
 
-const request = (host, route, payload) => httpsend.getDataFrom(host, route, payload);
+const request = (host, route, payload) => httpsend.getDataFrom(host, route, payload, { timeout: 15000 });
 const formatTime = timestamp => timestamp ? new Date(timestamp).toLocaleString(getLocale(), { hour12: false }) : t('dataDetails.unknownTime');
 
 export default function DataDetailsDialog({ config, onClose, backgroundColor }) {
@@ -118,6 +120,23 @@ export default function DataDetailsDialog({ config, onClose, backgroundColor }) 
     const rows = useMemo(() => sortDetailRows(filterDetailRows(favoritesOnly ? state.rows.filter(row => favoriteKeys.has(detailFavoriteKey(row.history))) : state.rows, query, {
         status: statusFilter, staleAfterMs: staleMinutes * 60000, now,
     }), view, favoriteKeys, { alarmFirst, staleAfterMs: staleMinutes * 60000, now }), [state.rows, query, statusFilter, staleMinutes, now, alarmFirst, favoritesOnly, favoriteKeys, view]);
+
+    const smartModel = useMemo(() => buildSmartCardModel(rows, {
+        favoriteKeys,
+        now,
+        staleAfterMs: staleMinutes * 60000,
+        alarmFirst,
+        favoritesFirst: view.favoritesFirst,
+    }), [rows, favoriteKeys, now, staleMinutes, alarmFirst, view.favoritesFirst]);
+
+    const totalSummaryModel = useMemo(() => buildSmartCardModel(state.rows, {
+        favoriteKeys,
+        now,
+        staleAfterMs: staleMinutes * 60000,
+        alarmFirst: true,
+        favoritesFirst: false,
+    }), [state.rows, favoriteKeys, now, staleMinutes]);
+
     const exportDetails = () => {
         try {
             const exportedAt = new Date();
@@ -132,26 +151,70 @@ export default function DataDetailsDialog({ config, onClose, backgroundColor }) 
         state.rows.forEach(row => counts.set(row.name, (counts.get(row.name) || 0) + 1));
         return counts;
     }, [state.rows]);
+
+    const emptyKey = query.trim() || statusFilter !== 'all' || favoritesOnly ? 'dataDetails.noMatches' : 'dataDetails.noData';
+    const activeAlarmCount = overview && overview.alarmCount != null ? overview.alarmCount : totalSummaryModel.summary.alarmCount;
+    const toggleAlarmFilter = () => setStatusFilter(current => (current === 'alarm' ? 'all' : 'alarm'));
+
     return <Modal open centered title={t('dataDetails.title')} footer={null} onCancel={onClose}
         width={size.width} className={'data-details-dialog ' + appearance.className} style={appearance.style} wrapClassName="data-details-wrap" zIndex={2000}>
         <div className="data-details-panel data-details-view" style={{ fontSize: view.fontSize, '--detail-font-size': `${view.fontSize}px`, '--detail-table-height': `${size.tableHeight}px` }} onWheel={event => event.stopPropagation()} onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
-            <div className="data-details-tabs" role="tablist" aria-label={t(normalized.mode === 'devices' ? 'dataDetails.devices' : 'dataDetails.groups')}>
-                {tabs.map((item, index) => <button type="button" role="tab" aria-selected={item.tabKey === tabKey}
-                    key={item.tabKey} onClick={() => { setQuery(''); setSelectedTab(item.tabKey); }}
-                    onKeyDown={event => {
-                        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-                        event.preventDefault();
-                        const next = (index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
-                        setQuery(''); setSelectedTab(tabs[next].tabKey);
-                        event.currentTarget.parentNode.children[next].focus();
-                    }}>{item.name}{normalized.mode === 'devices' && summaries.some(summary => detailDeviceKey(summary) === item.tabKey && summary.alarmCount > 0)
-                        && <span className="data-details-tab-count" aria-label={t('dataDetails.alarmCount')}>{summaries.find(summary => detailDeviceKey(summary) === item.tabKey).alarmCount}</span>}</button>)}
+            <div className="data-details-topbar">
+                <div className="data-details-tabs" role="tablist" aria-label={t(normalized.mode === 'devices' ? 'dataDetails.devices' : 'dataDetails.groups')}>
+                    {tabs.map((item, index) => <button type="button" role="tab" aria-selected={item.tabKey === tabKey}
+                        key={item.tabKey} onClick={() => { setQuery(''); setSelectedTab(item.tabKey); }}
+                        onKeyDown={event => {
+                            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                            event.preventDefault();
+                            const next = (index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+                            setQuery(''); setSelectedTab(tabs[next].tabKey);
+                            event.currentTarget.parentNode.children[next].focus();
+                        }}>{item.name}{normalized.mode === 'devices' && summaries.some(summary => detailDeviceKey(summary) === item.tabKey && summary.alarmCount > 0)
+                            && <span className="data-details-tab-count" aria-label={t('dataDetails.alarmCount')}>{summaries.find(summary => detailDeviceKey(summary) === item.tabKey).alarmCount}</span>}</button>)}
+                </div>
+                <div className="data-details-layout-switch" role="group" aria-label={t('dataDetails.layout')}>
+                    <button type="button" className="data-details-layout-btn" data-layout="cards" aria-pressed={view.layout === 'cards'}
+                        onClick={() => updateView({ layout: 'cards' })}>{t('dataDetails.views.cards')}</button>
+                    <button type="button" className="data-details-layout-btn" data-layout="table" aria-pressed={view.layout === 'table'}
+                        onClick={() => updateView({ layout: 'table' })}>{t('dataDetails.views.table')}</button>
+                </div>
             </div>
-            {normalized.mode === 'devices' && <div className="data-details-overview">
-                <div><span>{t('dataDetails.deviceState')}</span><strong className={`data-details-online-${overview ? overview.online : 'unknown'}`}>{t('dataDetails.onlineLabels.' + (overview ? overview.online : 'unknown'))}</strong></div>
-                <div><span>{t('dataDetails.parameterCount')}</span><strong>{overview ? overview.parameterCount : '—'}</strong></div>
-                <div><span>{t('dataDetails.alarmCount')}</span><strong className={overview && overview.alarmCount > 0 ? 'data-details-online-offline' : ''}>{overview && overview.alarmCount != null ? overview.alarmCount : '—'}</strong></div>
+
+            {normalized.mode === 'devices' ? <div className="data-details-overview">
+                <div className="data-details-ribbon-chip"><span>{t('dataDetails.deviceState')}</span><strong className={`data-details-online-${overview ? overview.online : 'unknown'}`}>{t('dataDetails.onlineLabels.' + (overview ? overview.online : 'unknown'))}</strong></div>
+                <div className="data-details-ribbon-chip"><span>{t('dataDetails.parameterCount')}</span><strong>{overview ? overview.parameterCount : (state.rows.length || '—')}</strong></div>
+                <div className={`data-details-ribbon-chip data-details-ribbon-alarm${activeAlarmCount > 0 ? ' has-alarms' : ''}${statusFilter === 'alarm' ? ' is-selected' : ''}`}
+                    onClick={toggleAlarmFilter} role="button" tabIndex={0}
+                    onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleAlarmFilter(); } }}>
+                    <span>{t('dataDetails.alarmCount')}</span>
+                    <strong className={overview && overview.alarmCount > 0 ? 'data-details-online-offline' : ''}>{overview && overview.alarmCount != null ? overview.alarmCount : '—'}</strong>
+                </div>
+                {totalSummaryModel.summary.switchSummary && <div className="data-details-ribbon-chip">
+                    <span>{t('dataDetails.switchClosed')}</span>
+                    <strong className="data-details-ribbon-info">{totalSummaryModel.summary.switchSummary.closed} / {totalSummaryModel.summary.switchSummary.total}</strong>
+                </div>}
+                {totalSummaryModel.summary.peakLoad && <div className="data-details-ribbon-chip data-details-ribbon-peak">
+                    <span>{t('dataDetails.peakLoad')}</span>
+                    <strong className={totalSummaryModel.summary.peakLoad.numericValue >= 85 ? 'data-details-online-offline' : totalSummaryModel.summary.peakLoad.numericValue >= 70 ? 'data-details-ribbon-warn' : 'data-details-online-online'}>
+                        {totalSummaryModel.summary.peakLoad.name} · {formatDetailValue(totalSummaryModel.summary.peakLoad.value, view.decimals)}{totalSummaryModel.summary.peakLoad.unit}
+                    </strong>
+                </div>}
+            </div> : state.rows.length > 0 && <div className="data-details-overview data-details-overview-params">
+                <div className="data-details-ribbon-chip"><span>{t('dataDetails.parameterCount')}</span><strong>{state.rows.length}</strong></div>
+                <div className={`data-details-ribbon-chip data-details-ribbon-alarm${activeAlarmCount > 0 ? ' has-alarms' : ''}${statusFilter === 'alarm' ? ' is-selected' : ''}`}
+                    onClick={toggleAlarmFilter} role="button" tabIndex={0}
+                    onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleAlarmFilter(); } }}>
+                    <span>{t('dataDetails.alarmCount')}</span>
+                    <strong className={activeAlarmCount > 0 ? 'data-details-online-offline' : ''}>{activeAlarmCount}</strong>
+                </div>
+                {totalSummaryModel.summary.peakLoad && <div className="data-details-ribbon-chip data-details-ribbon-peak">
+                    <span>{t('dataDetails.peakLoad')}</span>
+                    <strong className={totalSummaryModel.summary.peakLoad.numericValue >= 85 ? 'data-details-online-offline' : totalSummaryModel.summary.peakLoad.numericValue >= 70 ? 'data-details-ribbon-warn' : 'data-details-online-online'}>
+                        {totalSummaryModel.summary.peakLoad.name} · {formatDetailValue(totalSummaryModel.summary.peakLoad.value, view.decimals)}{totalSummaryModel.summary.peakLoad.unit}
+                    </strong>
+                </div>}
             </div>}
+
             <div className="data-details-tools">
                 <input type="search" aria-label={t('dataDetails.search')} placeholder={t('dataDetails.search')}
                     value={query} onChange={event => setQuery(event.target.value)} />
@@ -174,27 +237,41 @@ export default function DataDetailsDialog({ config, onClose, backgroundColor }) 
                 <label className="data-details-favorites-only"><input type="checkbox" checked={favoritesOnly} onChange={event => setFavoritesOnly(event.target.checked)} />{t('dataDetails.favorites.only')}</label>
                 <label className="data-details-favorites-first"><input type="checkbox" checked={view.favoritesFirst} onChange={event => updateView({ favoritesFirst: event.target.checked })} />{t('dataDetails.display.favoritesFirst')}</label>
             </div>
-            <div className="data-details-sort-controls">
-                <label>{t('dataDetails.display.sortBy')}<select className="data-details-sort-by" value={view.sortBy} onChange={event => updateView({ sortBy: event.target.value })}>
-                    {['none', 'name', 'value', 'status'].map(key => <option key={key} value={key}>{t('dataDetails.display.sortFields.' + key)}</option>)}
-                </select></label>
-                <label>{t('dataDetails.display.direction')}<select className="data-details-sort-direction" value={view.direction} disabled={view.sortBy === 'none'} onChange={event => updateView({ direction: event.target.value })}>
-                    <option value="asc">{t('dataDetails.display.ascending')}</option><option value="desc">{t('dataDetails.display.descending')}</option>
-                </select></label>
-                <span className="data-details-sort-hint">{t(view.sortBy === 'status' ? 'dataDetails.display.statusOrder' : 'dataDetails.display.pinOrder')}</span>
-            </div>
-            <div className="data-details-freshness">
-                <span className="data-details-last-refresh">{t('dataDetails.lastRefresh')}：{state.refreshedAt ? formatTime(state.refreshedAt) : '—'}</span>
-                <label>{t('dataDetails.staleAfter')}<select value={staleMinutes} onChange={event => { setNow(Date.now()); setStaleMinutes(Number(event.target.value)); }}>
-                    {[1, 5, 10, 30].map(minutes => <option key={minutes} value={minutes}>{t('dataDetails.minutes').replace('{minutes}', String(minutes))}</option>)}
-                </select></label>
+            <div className="data-details-meta-strip">
+                <div className="data-details-sort-controls">
+                    <label>{t('dataDetails.display.sortBy')}<select className="data-details-sort-by" value={view.sortBy} onChange={event => updateView({ sortBy: event.target.value })}>
+                        {['none', 'name', 'value', 'status'].map(key => <option key={key} value={key}>{t('dataDetails.display.sortFields.' + key)}</option>)}
+                    </select></label>
+                    <label>{t('dataDetails.display.direction')}<select className="data-details-sort-direction" value={view.direction} disabled={view.sortBy === 'none'} onChange={event => updateView({ direction: event.target.value })}>
+                        <option value="asc">{t('dataDetails.display.ascending')}</option><option value="desc">{t('dataDetails.display.descending')}</option>
+                    </select></label>
+                    <span className="data-details-sort-hint">{t(view.sortBy === 'status' ? 'dataDetails.display.statusOrder' : 'dataDetails.display.pinOrder')}</span>
+                </div>
+                <div className="data-details-freshness">
+                    <span className="data-details-last-refresh">{t('dataDetails.lastRefresh')}：{state.refreshedAt ? formatTime(state.refreshedAt) : '—'}</span>
+                    <label>{t('dataDetails.staleAfter')}<select value={staleMinutes} onChange={event => { setNow(Date.now()); setStaleMinutes(Number(event.target.value)); }}>
+                        {[1, 5, 10, 30].map(minutes => <option key={minutes} value={minutes}>{t('dataDetails.minutes').replace('{minutes}', String(minutes))}</option>)}
+                    </select></label>
+                </div>
             </div>
             {state.partial && <p className="data-details-notice" role="status">{t('dataDetails.partial')}</p>}
             {state.error && <p className="data-details-error" role="alert">{t(state.error)}</p>}
             {favorites.failed && <p className="data-details-error" role="alert">{t('dataDetails.favorites.saveFailed')}</p>}
             {viewState.failed && <p className="data-details-error" role="alert">{t('dataDetails.display.saveFailed')}</p>}
             {exportState && <p className={exportState.failed ? 'data-details-error' : 'data-details-notice'} role={exportState.failed ? 'alert' : 'status'}>{t(exportState.failed ? 'dataDetails.export.failed' : 'dataDetails.export.generated').replace('{count}', String(exportState.count))}</p>}
-            <div className="data-details-table-scroll" role="tabpanel" aria-label={tab ? tab.name : t('dataDetails.title')} aria-busy={state.loading}>
+
+            {view.layout === 'cards' ? <DataDetailsCardView
+                model={smartModel}
+                rowsCount={rows.length}
+                view={view}
+                favoriteKeys={favoriteKeys}
+                onToggleFavorite={toggleFavorite}
+                onOpenHistory={setHistoryTarget}
+                loading={state.loading}
+                hasError={Boolean(state.error)}
+                emptyKey={emptyKey}
+                tabName={tab ? tab.name : ''}
+            /> : <div className="data-details-table-scroll" role="tabpanel" aria-label={tab ? tab.name : t('dataDetails.title')} aria-busy={state.loading}>
                 <table className="data-details-table">
                     <thead><tr>
                         <th scope="col" className="data-details-favorite-cell">{t('dataDetails.favorites.title')}</th>
@@ -221,9 +298,12 @@ export default function DataDetailsDialog({ config, onClose, backgroundColor }) 
                         {hasColumn('updatedAt') && <td className="data-details-time">{formatTime(row.updatedAt)}</td>}
                     </tr>)}</tbody>
                 </table>
-                {!state.error && !rows.length && <div className="data-details-empty" role="status">{t(state.loading ? 'dataDetails.loading' : query.trim() || statusFilter !== 'all' || favoritesOnly ? 'dataDetails.noMatches' : 'dataDetails.noData')}</div>}
+                {!state.error && !rows.length && <div className="data-details-empty" role="status">{t(state.loading ? 'dataDetails.loading' : emptyKey)}</div>}
+            </div>}
+            <div className="data-details-footer">
+                <span>{t('dataDetails.filteredCount').replace('{count}', String(rows.length)).replace('{total}', String(state.rows.length))}</span>
+                <span>{t('dataDetails.clickHistoryHint')} · {t('dataDetails.scrollHint')}</span>
             </div>
-            <div className="data-details-footer"><span>{t('dataDetails.filteredCount').replace('{count}', String(rows.length)).replace('{total}', String(state.rows.length))}</span><span>{t('dataDetails.scrollHint')}</span></div>
             {historyTarget && <DataDetailsHistoryDialog target={historyTarget} view={view} backgroundColor={backgroundColor} onClose={() => setHistoryTarget(null)} />}
         </div>
     </Modal>;

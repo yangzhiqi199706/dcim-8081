@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layer, Stage } from 'react-konva';
-import * as echarts from 'echarts';
 import Close from '@mui/icons-material/Close';
 import OpenInFull from '@mui/icons-material/OpenInFull';
 import CloseFullscreen from '@mui/icons-material/CloseFullscreen';
@@ -25,7 +24,7 @@ import { findFirstHtmlOverlayIndex } from './layerOrder';
 import { computePreviewStageDimensions, normalizeStageSize } from './previewViewport';
 import PreviewDeal from './PreviewDeal';
 import SvgBackground from './SvgBackground';
-import setChart from './SetChart';
+import setChart, { disposeChartElement } from './SetChart';
 import { isIndustrialWidgetClass } from './industrialWidgets';
 import {
     DEFAULT_MODAL_HEIGHT,
@@ -79,12 +78,7 @@ const disposeChartsInContainer = (container) => {
     if (!container || typeof container.querySelectorAll !== 'function') return;
     const nodes = container.querySelectorAll('.chart');
     nodes.forEach((node) => {
-        try {
-            const instance = echarts.getInstanceByDom(node);
-            if (instance) instance.dispose();
-        } catch (error) {
-            // ignore dispose errors on detached nodes
-        }
+        disposeChartElement(node);
     });
 };
 
@@ -98,6 +92,7 @@ function PreviewApp() {
     const alarmCatchRef = useRef(alarmCatch);
     const [imagesstatic, setImagesstatic] = useState([]);
     const [imagesdata, setImagesdata] = useState([]);
+    const [bfcacheTick, setBfcacheTick] = useState(0);
     const [sourceFailures, setSourceFailures] = useState(0);
     const [loadingLive, setLoadingLive] = useState(false);
     const thermalJob = useRef(null);
@@ -356,7 +351,7 @@ function PreviewApp() {
     const handlepredata = (previewjson) => {
         let tplimages = [];// Comment translated to English.
         let tplstaticimages = [];// Comment translated to English.
-        if (previewjson) {
+        if (previewjson && previewjson.attrs && previewjson.children && previewjson.children[0] && Array.isArray(previewjson.children[0].children)) {
             setstageWidth(previewjson.attrs.width);
             stageWidthRef.current = previewjson.attrs.width;
             setstageHeight(previewjson.attrs.height);
@@ -373,6 +368,7 @@ function PreviewApp() {
                 rawChildren.map((element) => (element && element.attrs ? element.attrs : null))
             );
             rawChildren.forEach((element, elementIndex) => {
+                if (!element || !element.attrs) return;
                 if (element.attrs.id !== 'canvasBackground' && element.attrs.moduleJson) {
                     const shapeAttrs = {
                         ...element.attrs,
@@ -532,15 +528,23 @@ function PreviewApp() {
 
             const getHisDevId = async (imagesdata) => {
                 imagesdata.forEach((shapeProps) => {
-                    // Comment translated to English.
-                    if (shapeProps.attrs.moduleJson && shapeProps.attrs.moduleJson.children[0].className === 'Echart' && shapeProps.attrs.moduleJson.children[0].attrs.cat === 'line') {
+                    // Collect history device bindings for line charts and TrendKpiCard widgets.
+                    const firstChildNode = shapeProps.attrs.moduleJson && Array.isArray(shapeProps.attrs.moduleJson.children)
+                        ? shapeProps.attrs.moduleJson.children[0]
+                        : null;
+                    const needsDeviceHistory = firstChildNode && (
+                        (firstChildNode.className === 'Echart' && firstChildNode.attrs && firstChildNode.attrs.cat === 'line')
+                        || firstChildNode.className === 'trendKpiCard'
+                    );
+                    if (needsDeviceHistory) {
                         const dataKey = shapeProps.attrs.moduleJson.attrs.dataKey;// Comment translated to English.
                         if (dataKey && dataKey.length > 0) {
                             // Comment translated to English.
                             dataKey.forEach((el) => {
-                                // console.log(el)
-                                if (el.devkey) {// Comment translated to English.
-                                    if (!el.sourceHost && el.src && el.src.indexOf('@') > -1) {
+                                if (!el || typeof el !== 'object') return;
+                                const histDevId = el.devkey !== undefined ? el.devkey : (firstChildNode.className === 'trendKpiCard' ? el.key : undefined);
+                                if (histDevId !== undefined && histDevId !== null && String(histDevId).trim() !== '') {// Comment translated to English.
+                                    if (!el.sourceHost && typeof el.src === 'string' && el.src.indexOf('@') > -1) {
                                         // Comment translated to English.
                                         let serverIP = el.src.split('@')[0];
                                         let devkey = el.src.split('@')[1];
@@ -554,9 +558,9 @@ function PreviewApp() {
                                         }
                                         DevSpareID[serverIP].devkey.push(devkey);
                                         DevSpareID[serverIP].cmdtype.push(el.cmdtype);
-                                        DevSpareID[serverIP].devTodev.push(devkey + '-' + el.devkey);// Comment translated to English.
+                                        DevSpareID[serverIP].devTodev.push(devkey + '-' + histDevId);// Comment translated to English.
                                     } else {
-                                        DevID.push(el.devkey)
+                                        DevID.push(histDevId)
                                         DevIDParam.push(el.cmdtype)
                                     }
                                 }
@@ -687,13 +691,17 @@ function PreviewApp() {
                 let waitHistoryData = await requestDataSourceGroups(
                     groups,
                     'GetHistoryAlarmsKey',
-                    group => group.historyDeviceIds.length > 0 ? {
-                        startDateTime: getDateTime(new Date(new Date() - 1000 * 60 * 60 * 24 * 8)) + ' 00:00:00',
-                        endDateTime: getDateTime(new Date(new Date())) + ' 23:59:59',
-                        DevID: group.historyDeviceIds.join(','),
-                        keyword: group.historyCommandTypes.join(','),
-                        ComboBox: 'all'
-                    } : null,
+                    group => {
+                        if (!group.historyDeviceIds.length) return null;
+                        const lookbackDays = group.historyLookbackDays || 8;
+                        return {
+                            startDateTime: getDateTime(new Date(Date.now() - 1000 * 60 * 60 * 24 * lookbackDays)) + ' 00:00:00',
+                            endDateTime: getDateTime(new Date()) + ' 23:59:59',
+                            DevID: group.historyDeviceIds.join(','),
+                            keyword: group.historyCommandTypes.join(','),
+                            ComboBox: 'all'
+                        };
+                    },
                     requestFromDataSource
                 );
                 // Comment translated to English.
@@ -731,7 +739,7 @@ function PreviewApp() {
                             DevID: Array.isArray(spareDevId) ? spareDevId.join(',') : spareDevId,
                             keyword: Array.isArray(spareDevCmd) ? spareDevCmd.join(',') : spareDevCmd,
                             ComboBox: 'all'
-                        });
+                        }, { timeout: 30000 });
                         if (spareRes && Array.isArray(spareRes.data)) {
                             spareRes.data.forEach((ele) => {
                                 if (!ele) return;
@@ -755,12 +763,16 @@ function PreviewApp() {
                 return requestDataSourceGroups(
                     groups,
                     'GetParamDayListKey',
-                    group => group.historyParameterIds.length > 0 ? {
-                        startDateTime: getDateTime(new Date(new Date() - 1000 * 60 * 60 * 24 * 8)) + ' 00:00:00',
-                        endDateTime: getDateTime(new Date(new Date())) + ' 23:59:59',
-                        ParamIds: group.historyParameterIds.join(','),
-                        ComboBox: 'all'
-                    } : null,
+                    group => {
+                        if (!group.historyParameterIds.length) return null;
+                        const lookbackDays = group.historyLookbackDays || 8;
+                        return {
+                            startDateTime: getDateTime(new Date(Date.now() - 1000 * 60 * 60 * 24 * lookbackDays)) + ' 00:00:00',
+                            endDateTime: getDateTime(new Date()) + ' 23:59:59',
+                            ParamIds: group.historyParameterIds.join(','),
+                            ComboBox: 'all'
+                        };
+                    },
                     requestFromDataSource
                 );
             }
@@ -822,6 +834,11 @@ function PreviewApp() {
                 ]);
                 if (isDisposed) return;
                 const snapshot = updateSourceBatch(state, batchResult, host);
+                if (!state.lastOkAt) state.lastOkAt = {};
+                const okNow = Date.now();
+                Object.keys(batchResult.values || {}).forEach((k) => {
+                    if (!state.failed.has(k)) state.lastOkAt[k] = okNow;
+                });
                 if (options.historyParam && !state.failed.has('historyParam')) state.day = options.day;
                 if (options.alarm) {
                     alarmData = { data: Array.from(states.values()).reduce((rows, item) =>
@@ -895,19 +912,32 @@ function PreviewApp() {
                 const renderSource = (sourceHost, readerOnly) => {
                     const state = states.get(sourceHost);
                     const read = key => state.data[key] || createEmptyPreviewResponse();
+                    const nowMs = Date.now();
+                    const isWithinGrace = (key, graceMs) => Boolean(
+                        state.lastOkAt && state.lastOkAt[key] && (nowMs - state.lastOkAt[key] <= graceMs)
+                    );
                     const sourceProtocol = read('protocol');
+                    const realtimeData = state.failed.has('realtime') && !isWithinGrace('realtime', 15000)
+                        ? createEmptyPreviewResponse()
+                        : read('realtime');
+                    const paramData = state.failed.has('param') && !isWithinGrace('param', 15000)
+                        ? createEmptyPreviewResponse()
+                        : read('param');
+                    const alarmForSource = state.failed.has('alarm') && !isWithinGrace('alarm', 60000)
+                        ? createEmptyPreviewResponse()
+                        : read('alarm');
                     return PreviewDeal.PreviewDeal(
                         readerOnly ? [] : groupedSources[sourceHost],
                         sourceProtocol,
-                        state.failed.has('realtime') ? createEmptyPreviewResponse() : read('realtime'),
+                        realtimeData,
                         read('history'),
-                        state.failed.has('param') ? createEmptyPreviewResponse() : read('param'),
+                        paramData,
                         read('snmp'),
                         read('historyParam'),
-                        read('alarm'),
+                        alarmForSource,
                         state.normalizeProtocol(sourceProtocol),
                         { connection: connections.get(sourceHost), sourceHost, readerOnly, readerFor,
-                            paramFailed: state.failed.has('param') }
+                            paramFailed: state.failed.has('param') && !isWithinGrace('param', 15000) }
                     );
                 };
                 const sourceCandidates = Object.keys(groupedSources).reduce((items, sourceHost) =>
@@ -986,6 +1016,7 @@ function PreviewApp() {
             };
 
             const getPageInfo = async () => {
+                try {
                 if (currentTitle && isExternalPageTarget(currentTitle)) {
                     const externalUrl = resolveExternalPageUrl(currentTitle);
                     if (externalUrl) {
@@ -1082,6 +1113,9 @@ function PreviewApp() {
                 } else {
                     setLoadError(currentTitle + t('auto.k0339'));
                 }
+                } catch (err) {
+                    if (!isDisposed) setLoadError(currentTitle + t('auto.k0339'));
+                }
             };
             void getPageInfo();
             let resizeSettleTimer = null;
@@ -1104,8 +1138,14 @@ function PreviewApp() {
                 clearAllTimers();
                 disposeChartsInContainer(containerRef.current);
             };
+            const onPageShow = (event) => {
+                if (event && event.persisted) {
+                    setBfcacheTick((n) => n + 1);
+                }
+            };
             window.addEventListener('resize', onWindowResize);
             window.addEventListener('pagehide', onPageHide);
+            window.addEventListener('pageshow', onPageShow);
             if (typeof document !== 'undefined') {
                 document.addEventListener('fullscreenchange', onWindowResize);
             }
@@ -1115,6 +1155,7 @@ function PreviewApp() {
             cancelThermal();
             window.removeEventListener('resize', onWindowResize);
             window.removeEventListener('pagehide', onPageHide);
+            window.removeEventListener('pageshow', onPageShow);
             if (typeof document !== 'undefined') {
                 document.removeEventListener('fullscreenchange', onWindowResize);
             }
@@ -1123,7 +1164,16 @@ function PreviewApp() {
             clearAllTimers();
             disposeChartsInContainer(containerRef.current);
         };
-    }, [currentTitle]);
+    }, [currentTitle, bfcacheTick]);
+
+    const orderedPreviewItems = useMemo(() => {
+        const merged = [
+            ...imagesstatic.map((shape) => ({ shape, isStatic: true })),
+            ...imagesdata.map((shape) => ({ shape, isStatic: false })),
+        ];
+        merged.sort((a, b) => ((a.shape && a.shape.__layerIndex) || 0) - ((b.shape && b.shape.__layerIndex) || 0));
+        return merged;
+    }, [imagesstatic, imagesdata]);
 
     return (
         <>
@@ -1156,51 +1206,35 @@ function PreviewApp() {
                                 height={safeStageHeight}
                             />
                         )}
-                        {imagesstatic.map((shape) => (
-                            <PreviewElement
-                                id={shape.id}
-                                key={`${currentTitle}:${shape.id}`}
-                                layerIndex={shape.__layerIndex}
-                                aboveHtmlOverlay={Boolean(shape.__aboveHtmlOverlay)}
-                                shapeProps={shape}
-                                wheight={stageDimensions.height}
-                                wwidth={stageDimensions.width}
-                                wscale={stageDimensions.scalex}
-                                wscaley={stageDimensions.scaley}
-                                onhandleResize={(type) => {
-                                    if (type === 'full') {
-                                        handleResize(stageWidthRef.current, stageHeightRef.current);
-                                    }
-                                }}
-                                onSwitchPage={handleSwitchPage}
-                                onOpenPageModal={handleOpenPageModal}
-                                onOpenCarousel={handleOpenCarousel}
-                                onNavigateBack={handleNavigateBack}
-                                isSwiper={isSwiper}
-                                useSlaveId={useSlaveId}
-                            />
-                        ))}
-                        {imagesdata.map((shape) => (
-                            <PreviewElement
-                                prepared={thermalJob.current && thermalJob.current.id === shape.id ? thermalJob.current : null}
-                                id={shape.id}
-                                key={`${currentTitle}:${shape.id}`}
-                                layerIndex={shape.__layerIndex}
-                                aboveHtmlOverlay={Boolean(shape.__aboveHtmlOverlay)}
-                                shapeProps={shape}
-                                wheight={stageDimensions.height}
-                                wwidth={stageDimensions.width}
-                                wscale={stageDimensions.scalex}
-                                wscaley={stageDimensions.scaley}
-                                onhandleResize={() => {}}
-                                onSwitchPage={handleSwitchPage}
-                                onOpenPageModal={handleOpenPageModal}
-                                onOpenCarousel={handleOpenCarousel}
-                                onNavigateBack={handleNavigateBack}
-                                isSwiper={isSwiper}
-                                useSlaveId={useSlaveId}
-                            />
-                        ))}
+                        {orderedPreviewItems.map((item) => {
+                            const shape = item.shape;
+                            return (
+                                <PreviewElement
+                                    prepared={!item.isStatic && thermalJob.current && thermalJob.current.id === shape.id ? thermalJob.current : null}
+                                    id={shape.id}
+                                    key={`${currentTitle}:${shape.id}`}
+                                    layerIndex={shape.__layerIndex}
+                                    aboveHtmlOverlay={Boolean(shape.__aboveHtmlOverlay)}
+                                    shapeProps={shape}
+                                    wheight={stageDimensions.height}
+                                    wwidth={stageDimensions.width}
+                                    wscale={stageDimensions.scalex}
+                                    wscaley={stageDimensions.scaley}
+                                    onhandleResize={item.isStatic ? (type) => {
+                                        if (type === 'full') {
+                                            handleResize(stageWidthRef.current, stageHeightRef.current);
+                                        }
+                                    } : () => {}}
+                                    onSwitchPage={handleSwitchPage}
+                                    onOpenPageModal={handleOpenPageModal}
+                                    onOpenCarousel={handleOpenCarousel}
+                                    onNavigateBack={handleNavigateBack}
+                                    currentPageTitle={currentTitle}
+                                    isSwiper={isSwiper}
+                                    useSlaveId={useSlaveId}
+                                />
+                            );
+                        })}
                     </Layer>
                 </Stage>
             </div>

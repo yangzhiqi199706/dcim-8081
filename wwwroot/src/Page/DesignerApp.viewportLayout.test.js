@@ -9,7 +9,7 @@ describe('designer viewport layout', () => {
 
         expect(style).toContain('.designerShell.top{min-height:64px');
         expect(style).toContain('.designerShell.left,.designerShell.eleAttrs{height:calc(100vh-var(--designer-header-height,var(--designer-ribbon-height)))');
-        expect(style).toContain('.designerShell.canvasStage{width:calc(100vw-596px);height:calc(100vh-var(--designer-header-height,var(--designer-ribbon-height))-40px)');
+        expect(style).toMatch(/\.designerShell\.canvasStage\{[^}]*width:calc\(100vw-596px\);height:calc\(100vh-var\(--designer-header-height,var\(--designer-ribbon-height\)\)-40px\)/);
         expect(style).toContain('.designerShell.canvasStage2{margin:16pxauto24px');
     });
 });

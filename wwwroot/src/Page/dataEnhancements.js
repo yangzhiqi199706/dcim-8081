@@ -137,7 +137,7 @@ export const normalizeDataFormatConfig = (config) => {
             operator: RULE_OPERATORS.includes(item.operator) ? item.operator : 'gte',
             value: item.value === undefined || item.value === null ? '' : String(item.value),
             maxValue: item.maxValue === undefined || item.maxValue === null ? '' : String(item.maxValue),
-            color: item.color || '#ff4d4f',
+            color: item.color || '#f3af2c',
         }))
         : [];
     const unitFontSizeRaw = src.unitFontSize;
@@ -207,18 +207,28 @@ export const formatDataTextValue = (rawValue, formatConfig) => {
     };
 };
 
-export const computeAggregateValue = (rawValues, aggregateMode = 'single', countTarget = '1') => {
+export const computeAggregateValue = (rawValues, aggregateMode = 'single', countTarget = '1', alternateValues = null) => {
     const list = Array.isArray(rawValues) ? rawValues : [rawValues];
+    const altList = Array.isArray(alternateValues) ? alternateValues : null;
     const mode = AGGREGATE_MODES.includes(aggregateMode) ? aggregateMode : 'single';
     if (mode === 'single') {
         return list.length > 0 ? list[0] : null;
     }
     if (mode === 'countEq') {
-        return list.reduce((acc, item) => (
-            evaluateOperator(item, 'eq', countTarget) ? acc + 1 : acc
-        ), 0);
+        return list.reduce((acc, item, idx) => {
+            const alt = altList ? altList[idx] : undefined;
+            const hit = evaluateOperator(item, 'eq', countTarget)
+                || (alt !== undefined && alt !== item && evaluateOperator(alt, 'eq', countTarget));
+            return hit ? acc + 1 : acc;
+        }, 0);
     }
-    const nums = list.map(parseNumericCandidate).filter((v) => v !== null);
+    const nums = list
+        .map((item, idx) => {
+            const primary = parseNumericCandidate(item);
+            if (primary !== null) return primary;
+            return altList ? parseNumericCandidate(altList[idx]) : null;
+        })
+        .filter((v) => v !== null);
     if (nums.length === 0) return null;
     if (mode === 'sum') return nums.reduce((a, b) => a + b, 0);
     if (mode === 'max') return Math.max(...nums);
@@ -358,7 +368,7 @@ export const collectTemplateBindTargets = (shapes) => {
         const className = firstChild ? firstChild.className : '';
         const shapeName = shape.moduleJson.moduleName || shape.id;
 
-        const singlePoint = mAttrs.bindTemplatePoint || mAttrs.mr33PointName || shape.bindTemplatePoint || shape.mr33PointName;
+        const singlePoint = mAttrs.bindTemplatePoint || mAttrs.templatePoint || mAttrs.mr33PointName || shape.bindTemplatePoint || shape.mr33PointName;
         const multiPoints = mAttrs.bindTemplatePoints || mAttrs.mr33MultiBindings || shape.bindTemplatePoints || shape.mr33MultiBindings;
 
         if (Array.isArray(multiPoints) && multiPoints.length > 0) {
@@ -468,6 +478,83 @@ export const collectTemplateBindTargets = (shapes) => {
                 points: mAttrs.flowLine.templatePoints.filter(Boolean),
             });
         }
+
+        if (className === 'navBar' && mAttrs.navBar && Array.isArray(mAttrs.navBar.items)) {
+            const pts = mAttrs.navBar.items.map((it) => it && it.badgeTemplatePoint).filter(Boolean);
+            if (pts.length) targets.push({ shapeId: shape.id, shapeName, kind: 'navBar', points: pts });
+        }
+
+        if (className === 'pueGaugeCard' && mAttrs.pueGaugeCard) {
+            const c = mAttrs.pueGaugeCard;
+            const pts = [
+                c.pueTemplatePoint,
+                c.itPowerTemplatePoint,
+                c.coolingPowerTemplatePoint,
+                c.powerLossTemplatePoint,
+                c.yesterdayPueTemplatePoint,
+            ].filter(Boolean);
+            if (pts.length) targets.push({ shapeId: shape.id, shapeName, kind: 'pueGaugeCard', points: pts });
+        }
+
+        if (className === 'envSensorStrip' && mAttrs.envSensorStrip && Array.isArray(mAttrs.envSensorStrip.zones)) {
+            mAttrs.envSensorStrip.zones.forEach((zone) => {
+                if (!zone) return;
+                const pts = [zone.tempTemplatePoint, zone.humTemplatePoint].filter(Boolean);
+                if (pts.length) targets.push({ shapeId: shape.id, shapeName: `${shapeName} / ${zone.name || zone.id}`, kind: 'envSensorZone', points: pts });
+            });
+        }
+
+        if (className === 'leakDetectorBar' && mAttrs.leakDetectorBar) {
+            const c = mAttrs.leakDetectorBar;
+            const pts = [
+                c.statusTemplatePoint,
+                c.distanceTemplatePoint,
+                ...(Array.isArray(c.auxItems) ? c.auxItems.map((it) => it && it.templatePoint) : []),
+            ].filter(Boolean);
+            if (pts.length) targets.push({ shapeId: shape.id, shapeName, kind: 'leakDetectorBar', points: pts });
+        }
+
+        if (className === 'trendKpiCard' && mAttrs.trendKpiCard && mAttrs.trendKpiCard.secondaryTemplatePoint) {
+            targets.push({
+                shapeId: shape.id,
+                shapeName: `${shapeName} (secondary)`,
+                kind: 'trendKpiSecondary',
+                points: [mAttrs.trendKpiCard.secondaryTemplatePoint],
+            });
+        }
+
+        if (className === 'dualArcGauge' && mAttrs.dualArcGauge) {
+            const c = mAttrs.dualArcGauge;
+            const pts = [
+                c.left && c.left.templatePoint,
+                ...(Array.isArray(c.left && c.left.templatePoints) ? c.left.templatePoints : []),
+                c.right && c.right.templatePoint,
+                ...(Array.isArray(c.right && c.right.templatePoints) ? c.right.templatePoints : []),
+                c.footerTemplatePoint,
+            ].filter(Boolean);
+            if (pts.length) targets.push({ shapeId: shape.id, shapeName, kind: 'dualArcGauge', points: pts });
+        }
+
+        if (className === 'comboBarLine' && mAttrs.comboBarLine && Array.isArray(mAttrs.comboBarLine.items)) {
+            mAttrs.comboBarLine.items.forEach((it) => {
+                if (!it) return;
+                const pts = [it.barTemplatePoint, it.lineTemplatePoint].filter(Boolean);
+                if (pts.length) targets.push({ shapeId: shape.id, shapeName: `${shapeName} / ${it.label || it.id}`, kind: 'comboBarLine', points: pts });
+            });
+        }
+
+        if (className === 'envRadarCard' && mAttrs.envRadarCard && Array.isArray(mAttrs.envRadarCard.axes)) {
+            const pts = mAttrs.envRadarCard.axes.map((ax) => ax && ax.templatePoint).filter(Boolean);
+            if (pts.length) targets.push({ shapeId: shape.id, shapeName, kind: 'envRadarCard', points: pts });
+        }
+
+        if (className === 'spatialZoneMap' && mAttrs.spatialZoneMap && Array.isArray(mAttrs.spatialZoneMap.pins)) {
+            mAttrs.spatialZoneMap.pins.forEach((pin) => {
+                if (!pin || !Array.isArray(pin.metrics)) return;
+                const pts = pin.metrics.map((m) => m && m.templatePoint).filter(Boolean);
+                if (pts.length) targets.push({ shapeId: shape.id, shapeName: `${shapeName} / ${pin.title || pin.id}`, kind: 'spatialZoneMap', points: pts });
+            });
+        }
     });
     return targets;
 };
@@ -495,7 +582,10 @@ export const applyBatchDeviceBinding = (shapes, targetDevice, devicePoints, opti
         const findDevicePoint = (index, name) => {
             const raw = String(name || '').trim();
             const exact = index.exact.get(raw);
-            const candidates = exact || index.norm.get(normalizePointKey(raw)) || [];
+            const rawCandidates = exact || index.norm.get(normalizePointKey(raw)) || [];
+            const typedCandidates = rawCandidates.filter((pt) => pt && String(pt.cmdtype || pt.CommandType || '').trim());
+            const hasUntypedDuplicate = rawCandidates.some((pt) => !String((pt && (pt.cmdtype || pt.CommandType)) || '').trim());
+            const candidates = typedCandidates.length === 1 && hasUntypedDuplicate ? typedCandidates : rawCandidates;
             const token = JSON.stringify([shape.id, raw, pointIndex++]);
             const manual = options.overrides && options.overrides[token];
             const hit = manual !== undefined ? devicePoints[manual] : candidates.length === 1 ? candidates[0] : null;
@@ -503,7 +593,7 @@ export const applyBatchDeviceBinding = (shapes, targetDevice, devicePoints, opti
                 status: manual !== undefined ? 'manual' : hit ? (exact ? 'exact' : 'similar') : candidates.length ? 'ambiguous' : 'missing' });
             return hit;
         };
-        const singlePoint = mAttrs.bindTemplatePoint || mAttrs.mr33PointName || shape.bindTemplatePoint || shape.mr33PointName;
+        const singlePoint = mAttrs.bindTemplatePoint || mAttrs.templatePoint || mAttrs.mr33PointName || shape.bindTemplatePoint || shape.mr33PointName;
         const multiPoints = mAttrs.bindTemplatePoints || mAttrs.mr33MultiBindings || shape.bindTemplatePoints || shape.mr33MultiBindings;
 
         if (Array.isArray(multiPoints) && multiPoints.length > 0) {
@@ -640,6 +730,93 @@ export const applyBatchDeviceBinding = (shapes, targetDevice, devicePoints, opti
             }
         }
 
+        if (className === 'navBar' && mAttrs.navBar && Array.isArray(mAttrs.navBar.items)) {
+            mAttrs.navBar.items.forEach((item) => {
+                if (item) bindOnePoint(item.badgeTemplatePoint, (rec) => { item.badgeDataKey = rec; });
+            });
+        }
+
+        if (className === 'pueGaugeCard' && mAttrs.pueGaugeCard) {
+            const c = mAttrs.pueGaugeCard;
+            bindOnePoint(c.pueTemplatePoint, (rec) => { c.pueDataKey = rec; });
+            bindOnePoint(c.itPowerTemplatePoint, (rec) => { c.itPowerDataKey = rec; });
+            bindOnePoint(c.coolingPowerTemplatePoint, (rec) => { c.coolingPowerDataKey = rec; });
+            bindOnePoint(c.powerLossTemplatePoint, (rec) => { c.powerLossDataKey = rec; });
+            bindOnePoint(c.yesterdayPueTemplatePoint, (rec) => { c.yesterdayPueDataKey = rec; });
+        }
+
+        if (className === 'envSensorStrip' && mAttrs.envSensorStrip && Array.isArray(mAttrs.envSensorStrip.zones)) {
+            mAttrs.envSensorStrip.zones.forEach((zone) => {
+                if (!zone) return;
+                bindOnePoint(zone.tempTemplatePoint, (rec) => { zone.tempDataKey = rec; });
+                bindOnePoint(zone.humTemplatePoint, (rec) => { zone.humDataKey = rec; });
+            });
+        }
+
+        if (className === 'leakDetectorBar' && mAttrs.leakDetectorBar) {
+            const c = mAttrs.leakDetectorBar;
+            bindOnePoint(c.statusTemplatePoint, (rec) => { c.statusDataKey = rec; });
+            bindOnePoint(c.distanceTemplatePoint, (rec) => { c.distanceDataKey = rec; });
+            (c.auxItems || []).forEach((it) => {
+                if (it) bindOnePoint(it.templatePoint, (rec) => { it.dataKey = rec; });
+            });
+        }
+
+        if (className === 'trendKpiCard' && mAttrs.trendKpiCard && mAttrs.trendKpiCard.secondaryTemplatePoint) {
+            bindOnePoint(mAttrs.trendKpiCard.secondaryTemplatePoint, (rec) => { mAttrs.trendKpiCard.secondaryDataKey = rec; });
+        }
+
+        if (className === 'dualArcGauge' && mAttrs.dualArcGauge) {
+            const c = mAttrs.dualArcGauge;
+            ['left', 'right'].forEach((side) => {
+                const dial = c[side];
+                if (!dial) return;
+                if (dial.templatePoint) {
+                    bindOnePoint(dial.templatePoint, (rec) => { dial.dataKey = rec; });
+                }
+                if (Array.isArray(dial.templatePoints) && dial.templatePoints.length > 0) {
+                    const bound = [];
+                    dial.templatePoints.forEach((ptName) => {
+                        const hit = findDevicePoint(lookup, ptName);
+                        if (hit) {
+                            bound.push(buildBindingRecord(targetDevice, hit, false));
+                            matchedCount += 1;
+                        } else if (ptName) {
+                            unmatchedCount += 1;
+                            unmatchedNames.push(ptName);
+                        }
+                    });
+                    if (bound.length > 0) dial.dataKeys = bound;
+                }
+            });
+            if (c.footerTemplatePoint) {
+                bindOnePoint(c.footerTemplatePoint, (rec) => { c.footerDataKey = rec; });
+            }
+        }
+
+        if (className === 'comboBarLine' && mAttrs.comboBarLine && Array.isArray(mAttrs.comboBarLine.items)) {
+            mAttrs.comboBarLine.items.forEach((it) => {
+                if (!it) return;
+                bindOnePoint(it.barTemplatePoint, (rec) => { it.barDataKey = rec; });
+                bindOnePoint(it.lineTemplatePoint, (rec) => { it.lineDataKey = rec; });
+            });
+        }
+
+        if (className === 'envRadarCard' && mAttrs.envRadarCard && Array.isArray(mAttrs.envRadarCard.axes)) {
+            mAttrs.envRadarCard.axes.forEach((ax) => {
+                if (ax) bindOnePoint(ax.templatePoint, (rec) => { ax.dataKey = rec; });
+            });
+        }
+
+        if (className === 'spatialZoneMap' && mAttrs.spatialZoneMap && Array.isArray(mAttrs.spatialZoneMap.pins)) {
+            mAttrs.spatialZoneMap.pins.forEach((pin) => {
+                if (!pin || !Array.isArray(pin.metrics)) return;
+                pin.metrics.forEach((m) => {
+                    if (m) bindOnePoint(m.templatePoint, (rec) => { m.dataKey = rec; });
+                });
+            });
+        }
+
         if (className === 'flowLine' && mAttrs.flowLine && Array.isArray(mAttrs.flowLine.templatePoints) && mAttrs.flowLine.templatePoints.length > 0) {
             const before = details.length;
             const bound = [];
@@ -661,7 +838,7 @@ export const applyBatchDeviceBinding = (shapes, targetDevice, devicePoints, opti
             }
         }
 
-        if (className === 'alarmList' && options.bindAlarmScope && targetDevice && targetDevice.id) {
+        if ((className === 'alarmList' || className === 'alarmSummaryBar') && options.bindAlarmScope && targetDevice && targetDevice.id) {
             const prevScope = mAttrs.alarmListFilter || {};
             mAttrs.alarmListFilter = {
                 ...prevScope,
@@ -769,6 +946,82 @@ export const replaceDeviceAcrossShapes = (shapes, replacements, scopeIds = null)
         }
         if (mAttrs.panelCard && replaceBindingDeviceId(mAttrs.panelCard.badgeDataKey, replaceMap)) {
             updatedCount += 1;
+        }
+        if (mAttrs.navBar && Array.isArray(mAttrs.navBar.items)) {
+            mAttrs.navBar.items.forEach((item) => {
+                if (item && replaceBindingDeviceId(item.badgeDataKey, replaceMap)) updatedCount += 1;
+            });
+        }
+        if (mAttrs.pueGaugeCard) {
+            const c = mAttrs.pueGaugeCard;
+            ['pueDataKey', 'itPowerDataKey', 'coolingPowerDataKey', 'powerLossDataKey', 'yesterdayPueDataKey'].forEach((k) => {
+                if (replaceBindingDeviceId(c[k], replaceMap)) updatedCount += 1;
+            });
+        }
+        if (mAttrs.envSensorStrip && Array.isArray(mAttrs.envSensorStrip.zones)) {
+            mAttrs.envSensorStrip.zones.forEach((z) => {
+                if (!z) return;
+                if (replaceBindingDeviceId(z.tempDataKey, replaceMap)) updatedCount += 1;
+                if (replaceBindingDeviceId(z.humDataKey, replaceMap)) updatedCount += 1;
+            });
+        }
+        if (mAttrs.leakDetectorBar) {
+            const c = mAttrs.leakDetectorBar;
+            if (replaceBindingDeviceId(c.statusDataKey, replaceMap)) updatedCount += 1;
+            if (replaceBindingDeviceId(c.distanceDataKey, replaceMap)) updatedCount += 1;
+            (c.auxItems || []).forEach((it) => {
+                if (it && replaceBindingDeviceId(it.dataKey, replaceMap)) updatedCount += 1;
+            });
+        }
+        if (mAttrs.trendKpiCard) {
+            if (replaceBindingDeviceId(mAttrs.trendKpiCard.secondaryDataKey, replaceMap)) {
+                updatedCount += 1;
+            }
+            if (Array.isArray(mAttrs.trendKpiCard.secondaryDataKeys)) {
+                mAttrs.trendKpiCard.secondaryDataKeys.forEach((dk) => {
+                    if (replaceBindingDeviceId(dk, replaceMap)) updatedCount += 1;
+                });
+            }
+        }
+        if (mAttrs.dualArcGauge) {
+            const c = mAttrs.dualArcGauge;
+            ['left', 'right'].forEach((side) => {
+                const dial = c[side];
+                if (!dial) return;
+                if (replaceBindingDeviceId(dial.dataKey, replaceMap)) updatedCount += 1;
+                if (Array.isArray(dial.dataKeys)) {
+                    dial.dataKeys.forEach((dk) => {
+                        if (replaceBindingDeviceId(dk, replaceMap)) updatedCount += 1;
+                    });
+                }
+            });
+            if (replaceBindingDeviceId(c.footerDataKey, replaceMap)) updatedCount += 1;
+        }
+        if (mAttrs.comboBarLine && Array.isArray(mAttrs.comboBarLine.items)) {
+            mAttrs.comboBarLine.items.forEach((it) => {
+                if (!it) return;
+                if (replaceBindingDeviceId(it.barDataKey, replaceMap)) updatedCount += 1;
+                if (replaceBindingDeviceId(it.lineDataKey, replaceMap)) updatedCount += 1;
+            });
+        }
+        if (mAttrs.envRadarCard && Array.isArray(mAttrs.envRadarCard.axes)) {
+            mAttrs.envRadarCard.axes.forEach((ax) => {
+                if (ax && replaceBindingDeviceId(ax.dataKey, replaceMap)) updatedCount += 1;
+            });
+        }
+        if (mAttrs.spatialZoneMap && Array.isArray(mAttrs.spatialZoneMap.pins)) {
+            mAttrs.spatialZoneMap.pins.forEach((pin) => {
+                if (!pin || !Array.isArray(pin.metrics)) return;
+                pin.metrics.forEach((m) => {
+                    if (!m) return;
+                    if (replaceBindingDeviceId(m.dataKey, replaceMap)) updatedCount += 1;
+                    if (Array.isArray(m.dataKeys)) {
+                        m.dataKeys.forEach((dk) => {
+                            if (replaceBindingDeviceId(dk, replaceMap)) updatedCount += 1;
+                        });
+                    }
+                });
+            });
         }
         const firstChild = Array.isArray(shape.moduleJson.children) ? shape.moduleJson.children[0] : null;
         if (firstChild && firstChild.className === 'Echart' && firstChild.attrs && replaceBindingDeviceId(firstChild.attrs.secondaryDataKey, replaceMap)) {

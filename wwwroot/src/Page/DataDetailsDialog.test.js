@@ -32,6 +32,31 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); container.remove(); jest.useRealTimers(); });
 const config = { mode: 'devices', devices: [{ id: '1', name: 'UPS' }, { id: '2', name: 'AC' }] };
 const row = name => ({ id: name, name, value: '22', unit: 'A', status: 'normal', deviceName: 'UPS' });
+const switchToTable = () => act(() => Simulate.click(container.querySelector('.data-details-layout-btn[data-layout="table"]')));
+
+test('renders smart cards by default, switches to table and persists view mode across reopen', async () => {
+    loadDetailRows.mockResolvedValue({ rows: [
+        { ...row('Feeder A1 Current'), value: '28.5', unit: 'A', status: 'alarm', history: { kind: 'device', deviceId: '1', name: 'Feeder A1 Current' } },
+        { ...row('Feeder A1 Load'), value: '89.1', unit: '%', status: 'alarm', history: { kind: 'device', deviceId: '1', name: 'Feeder A1 Load' } },
+        { ...row('Feeder A1 Power'), value: '6.12', unit: 'kW', status: 'normal', history: { kind: 'device', deviceId: '1', name: 'Feeder A1 Power' } },
+        { ...row('Feeder A1 Switch Status'), value: 'Closed', unit: '', status: 'normal', history: { kind: 'device', deviceId: '1', name: 'Feeder A1 Switch Status' } },
+        { ...row('Comm Fault'), value: 'Normal', unit: '', status: 'normal', history: { kind: 'device', deviceId: '1', name: 'Comm Fault' } },
+    ], partial: false });
+    await act(async () => root.render(<DataDetailsDialog config={config} onClose={() => {}} />));
+    expect(container.querySelector('.data-details-layout-btn[data-layout="cards"]').getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelectorAll('.data-details-entity-card')).toHaveLength(1);
+    expect(container.querySelector('.data-details-entity-card').className).toContain('is-alarm');
+    expect(container.querySelectorAll('.data-details-signal-item')).toHaveLength(1);
+    act(() => Simulate.click(container.querySelector('.data-details-entity-card .data-details-value-history')));
+    expect(container.querySelector('.history-test-dialog').textContent).toContain('Feeder A1 Current');
+    act(() => Simulate.click(container.querySelector('.history-test-dialog button')));
+    switchToTable();
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(5);
+    act(() => root.render(null));
+    await act(async () => root.render(<DataDetailsDialog config={config} onClose={() => {}} />));
+    expect(container.querySelector('.data-details-layout-btn[data-layout="table"]').getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(5);
+});
 
 test('renders the active comma-message alarm instead of normal using the real detail loader', async () => {
     const request = async (host, route) => ({ code: 100, data: route === 'GetDeviceListKey'
@@ -39,6 +64,7 @@ test('renders the active comma-message alarm instead of normal using the real de
         : route === 'GetAlarmListKey' ? [{ DevID: '1', TypeName: 'High', TextMessage: 'Room,UPS,CurrentHigh,Level,time' }] : [] });
     loadDetailRows.mockImplementation((mode, tab) => jest.requireActual('./dataDetails').loadDetailRows(mode, tab, request));
     await act(async () => root.render(<DataDetailsDialog config={config} onClose={() => {}} />));
+    switchToTable();
     const current = Array.from(container.querySelectorAll('tbody tr')).find(item => item.textContent.includes('Current'));
     const load = Array.from(container.querySelectorAll('tbody tr')).find(item => item.textContent.includes('Load'));
     expect(current.querySelector('.data-details-status-alarm').textContent).toBe(t('dataDetails.statusLabels.alarm'));
@@ -64,6 +90,7 @@ test('sorts by headers and controls, pins favorites, persists display settings a
     ];
     loadDetailRows.mockResolvedValue({ rows: data, partial: false });
     await act(async () => root.render(<DataDetailsDialog config={config} onClose={() => {}} />));
+    switchToTable();
     act(() => Simulate.change(container.querySelector('.data-details-alarm-first input'), { target: { checked: false } }));
     act(() => Simulate.click(container.querySelector('th[data-column="value"] button')));
     expect(container.querySelector('tbody tr').textContent).toContain('C2');
@@ -92,6 +119,8 @@ test('sorts by headers and controls, pins favorites, persists display settings a
     expect(container.querySelector('.data-details-alarm-first input').checked).toBe(false);
     act(() => Simulate.click(container.querySelector('.data-details-settings-toggle')));
     act(() => Simulate.click(container.querySelector('.data-details-settings-reset')));
+    expect(container.querySelector('.data-details-layout-btn[data-layout="cards"]').getAttribute('aria-pressed')).toBe('true');
+    switchToTable();
     expect(container.querySelector('th[data-column="unit"]')).not.toBeNull();
     expect(container.querySelector('.data-details-value-history').textContent).toBe('10');
     expect(container.querySelector('.data-details-alarm-first input').checked).toBe(true);
@@ -128,6 +157,7 @@ test('persists parameter favorites across reopening and combines favorites with 
     const current = { ...row('Current'), history: { kind: 'device', deviceId: '1', name: 'Current', cmdtype: 'A1' } };
     loadDetailRows.mockResolvedValue({ rows: [current, { ...row('Load'), history: { ...current.history, name: 'Load' } }], partial: false });
     await act(async () => root.render(<DataDetailsDialog config={config} onClose={() => {}} />));
+    switchToTable();
     const favorite = container.querySelector('.data-details-favorite');
     expect(favorite.getAttribute('aria-pressed')).toBe('false');
     act(() => Simulate.click(favorite));
@@ -175,6 +205,7 @@ test('switches devices, searches the table, refreshes and closes', async () => {
     loadDetailRows.mockResolvedValue({ rows: [row('Input Current'), row('Load')], partial: false });
     const close = jest.fn();
     await act(async () => root.render(<DataDetailsDialog config={config} onClose={close} />));
+    switchToTable();
     expect(container.querySelectorAll('tbody tr')).toHaveLength(2);
     act(() => Simulate.change(container.querySelector('input'), { target: { value: 'curr' } }));
     expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
@@ -232,6 +263,10 @@ test('adds, renames and removes groups without committing on every keystroke to 
 test('renders untrusted names and values as text rather than markup', async () => {
     loadDetailRows.mockResolvedValue({ rows: [{ ...row('<img src=x>'), value: '<script>alert(1)</script>' }], partial: false });
     await act(async () => root.render(<DataDetailsDialog config={config} onClose={() => {}} />));
+    expect(container.querySelector('.data-details-cards-scroll').textContent).toContain('<script>alert(1)</script>');
+    expect(container.querySelector('.data-details-cards-scroll img')).toBeNull();
+    expect(container.querySelector('.data-details-cards-scroll script')).toBeNull();
+    switchToTable();
     expect(container.querySelector('tbody').textContent).toContain('<script>alert(1)</script>');
     expect(container.querySelector('tbody img')).toBeNull();
     expect(container.querySelector('tbody script')).toBeNull();
@@ -288,6 +323,7 @@ test('shows overview and tab alarms and combines stale filtering with search', a
         { ...row('Current'), status: 'alarm', updatedAt: Date.now() - 600000 }, row('Load'),
     ], deviceSummaries: [{ id: '1', sourceHost: '', online: 'offline', parameterCount: 2, alarmCount: 3 }], partial: false });
     await act(async () => root.render(<DataDetailsDialog config={config} onClose={() => {}} />));
+    switchToTable();
     expect(container.querySelector('.data-details-overview').textContent).toContain(t('dataDetails.onlineLabels.offline'));
     expect(container.querySelector('.data-details-tab-count').textContent).toBe('3');
     expect(container.querySelector('tbody').textContent).toContain(t('dataDetails.statusLabels.stale'));
@@ -305,6 +341,7 @@ test('keeps the table visible during a slow poll and schedules the next refresh 
         .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
         .mockResolvedValue({ rows: [row('Updated current')], partial: false });
     await act(async () => root.render(<DataDetailsDialog config={config} onClose={() => {}} />));
+    switchToTable();
     act(() => Simulate.change(container.querySelector('.data-details-interval'), { target: { value: '30' } }));
     await act(async () => jest.advanceTimersByTime(29999));
     expect(loadDetailRows).toHaveBeenCalledTimes(1);

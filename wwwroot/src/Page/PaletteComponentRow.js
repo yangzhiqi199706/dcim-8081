@@ -3,7 +3,7 @@ import { CloseCircleOutlined, StarFilled, StarOutlined } from '@ant-design/icons
 import { t } from '../i18n';
 import { getPaletteIcon } from './paletteIcons';
 
-export default function PaletteComponentRow({ item, favorite, onFavorite, onDrag, removing = false, onRemove, onPreview, onPreviewEnd }) {
+export default function PaletteComponentRow({ item, favorite, highlighted = false, onFavorite, onDrag, removing = false, onRemove, onPreview, onPreviewEnd }) {
     const isImage = item.paletteSource === 'system' || item.paletteSource === 'upload';
     const startDrag = event => {
         if (removing || event.target.closest('button') || !item.moduleJson) {
@@ -21,7 +21,10 @@ export default function PaletteComponentRow({ item, favorite, onFavorite, onDrag
         onDrag(new URL(originalIcon, document.baseURI).href, definition);
     };
 
-    return <div className={`paletteComponentRow itmeOne${isImage ? ' paletteImageRow' : ''}`} role="listitem" tabIndex={0}
+    return <div className={`paletteComponentRow itmeOne${isImage ? ' paletteImageRow' : ''}${highlighted ? ' is-selected-match' : ''}`}
+        data-palette-id={item.favoriteId || undefined}
+        data-palette-highlighted={highlighted ? 'true' : undefined}
+        role="listitem" tabIndex={0}
         draggable={!removing} onDragStart={startDrag} title={item.moduleName}
         onMouseEnter={event => { if (isImage && !removing && onPreview) onPreview(event, item); }}
         onMouseLeave={onPreviewEnd}>

@@ -6,6 +6,13 @@ import { t } from '../i18n';
 
 let needLoadingRequestCount = 0;
 
+function showLoading() {
+  if (needLoadingRequestCount === 0) {
+    NProgress.start();
+  }
+  needLoadingRequestCount += 1;
+}
+
 function hideLoading() {
   needLoadingRequestCount -= 1;
   needLoadingRequestCount = Math.max(needLoadingRequestCount, 0);
@@ -38,6 +45,9 @@ export function createHttpClient({
         if (config && typeof config.url === 'string') {
           config.url = decodeURI(encodeURI(config.url).replace('%E2%80%8B', ''));
         }
+        if (!config || !config.headers || config.headers.showLoading !== false) {
+          showLoading();
+        }
         return config;
       },
       (err) => {
@@ -58,6 +68,12 @@ export function createHttpClient({
       }
       if (response.data && response.data.code === 300) {
         if (!response.config || !response.config.silentErrors) message.error(t('auth.sessionExpired'));
+        if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'test') {
+          const params = new URLSearchParams(window.location.search || '');
+          if (params.get('type') === null) {
+            try { localStorage.removeItem('wl'); } catch (storageErr) { /* ignore */ }
+          }
+        }
         return null;
       }
       if (response.data && successCodes.includes(response.data.code)) {
