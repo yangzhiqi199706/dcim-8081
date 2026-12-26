@@ -344,8 +344,18 @@ export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, on
 
     const handleAutoMatchDevices = () => {
         if (devices.length === 0 || groups.length === 0) return;
-        const matchedGroups = autoMatchDeviceAssignments(groups, devices);
-        const matchedSlots = autoMatchSlotAssignments(groups, devices);
+        const candidateGroups = preserveBound
+            ? groups.filter((g) => g.slots.some((s) => !s.alreadyBound))
+            : groups;
+        const matchedGroups = autoMatchDeviceAssignments(candidateGroups, devices);
+        const rawMatchedSlots = autoMatchSlotAssignments(candidateGroups, devices);
+        const matchedSlots = {};
+        Object.keys(rawMatchedSlots).forEach((tok) => {
+            const slotObj = slots.find((s) => s.token === tok);
+            if (!preserveBound || !(slotObj && slotObj.alreadyBound)) {
+                matchedSlots[tok] = rawMatchedSlots[tok];
+            }
+        });
         const count = Object.keys(matchedGroups).length + Object.keys(matchedSlots).length;
         if (count === 0) {
             message.info(t('batchBind.autoMatchEmpty'));
@@ -636,7 +646,7 @@ export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, on
                                                                 {showAggModeSelect && (
                                                                     <Select
                                                                         size="small"
-                                                                        style={{ width: 92 }}
+                                                                        style={{ width: 118 }}
                                                                         popupClassName="iw-batch-select-dropdown"
                                                                         dropdownStyle={{ zIndex: 100100 }}
                                                                         value={curAggMode}
@@ -647,11 +657,12 @@ export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, on
                                                                 {isMulti ? (
                                                                     <Select
                                                                         mode="multiple"
-                                                                        maxTagCount="responsive"
+                                                                        maxTagCount={1}
+                                                                        maxTagTextLength={14}
                                                                         showSearch
                                                                         allowClear
                                                                         size="small"
-                                                                        style={{ minWidth: 250, maxWidth: 360 }}
+                                                                        style={{ width: 295 }}
                                                                         popupClassName="iw-batch-select-dropdown"
                                                                         dropdownStyle={{ zIndex: 100100 }}
                                                                         placeholder={t('batchBind.selectMultiDevices')}
