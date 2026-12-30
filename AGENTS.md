@@ -298,6 +298,15 @@ PUBLIC 根固定为 `wwwroot/public`，所有目录在缺失时会 `fs.mkdirSync
     - 严禁前端/界面通过本地数值阈值（如风机转速 `= 0` / `<= 100 rpm`、温度 `>= 27℃`、漏水距离 `> 0`）或本地表达式（`statusOperator`/`statusTriggerValue`、`primaryThresholds` 标红、`signalGrid` 告警模式本地判等）自行判定或伪造告警。
     - 所有组件的告警状态（`cellArray.activeAlarm`、`signalGrid` 非 `running` 模式的 `activeAlarm`、`envSensorStrip.zone.alarm`、`leakDetectorBar.leakDetected` / `auxItems[].activeAlarm`、`alarmSummaryBar`、`alarmList` 及原生 `Text`/`leakWater`/`paoHtml`）一律只以关联的 **DCIM 实时告警（`GetAlarmListKey` 返回的活动告警）** 为唯一依据，统一经 `alarmListScope.js` 的 `hasBindingLiveAlarm()` 精确匹配 `DevId` + 测点名/告警名/`NotifyModeID`。
     - 仅展示运行工况（开机/关机、开启/关闭、交流/直流、备机/待机）时，直接展示 DCIM 协议返回的实时状态文字，无 DCIM 实时告警时严禁标红闪烁或显示「异常告警」；后续生成任何 VIBuilder 工程包时，`cellArray` 禁止写把停机/待机值标红的本地告警规则，`signalGrid` 用于纯运行状态展示时显式标注 `semanticMode: 'running'`，用于保护/告警状态展示时只绑点位由 DCIM 实时告警触发。
+16. **设计新界面前必须先核验代码库可用组件清单并优先选用最佳专属组件（强制规则）**：
+    - 每次承接新的设备监控/大屏界面设计任务前，**必须先核验** `wwwroot/src/Page/Data/BasicComponents.json`（当前 63 项）及 `industrialWidgets.js` / `industrialWidgetsV5.js` / `industrialWidgetsV6.js` 中已落地的全量组件与属性结构，禁止凭惯性只套用旧组件组合。
+    - 优先按业务场景择优选用专属高阶组件：
+      - **V6 高阶可视化（4 项）**：`dualArcGauge`（双环弧形表）、`comboBarLine`（柱线组合图，如温度柱+湿度折线同图）、`envRadarCard`（多维环境雷达图）、`spatialZoneMap`（空间分区微环境图）；
+      - **热力云图 & 3D**：`thermalMap` / `thermalFree`（机房温度场云图）、`microModule3D`（3D 微模块）；
+      - **V5 AI-Native（6 项）**：`navBar`、`alarmSummaryBar`、`pueGaugeCard`、`envSensorStrip`、`leakDetectorBar`、`trendKpiCard`；
+      - **V3/V4 工业核心（11 项）**：`kpiCard`（`avg/max/min/countEq` 容错聚合 + `max/min` 自动展示极值来源测点）、`progressBar`、`dataMatrix`、`signalGrid`、`flowLine`、`topoNode`、`cellArray`、`deviceCard`、`tabPanel`、`headerBar`、`panelCard`；
+      - **专项组件**：`setpointRegulator`（温湿度远程设定）、`cabinetAssets` + `assetCapacityChart`（资产容量 9 种图表）+ `assetKpiStrip`、`doorAttendance/StatusCard/RemoteControl/StatsChart`（门禁考勤 4 件套）、`pageCarousel`、`alarmList`。
+    - 选用每个组件前同步核对对应 `normalize*Config` 的真实字段名与运行时行为（如 `variant`、`pathPreset`、`showExtremeSource`、DCIM 告警联动口径），确保设计态与预览态 100% 一致。
 
 ---
 
@@ -618,6 +627,15 @@ PUBLIC 根固定为 `wwwroot/public`，所有目录在缺失时会 `fs.mkdirSync
     - 严禁前端/界面通过本地数值阈值（如风机转速 `= 0` / `<= 100 rpm`、温度 `>= 27℃`、漏水距离 `> 0`）或本地表达式（`statusOperator`/`statusTriggerValue`、`primaryThresholds` 标红、`signalGrid` 告警模式本地判等）自行判定或伪造告警。
     - 所有组件的告警状态（`cellArray.activeAlarm`、`signalGrid` 非 `running` 模式的 `activeAlarm`、`envSensorStrip.zone.alarm`、`leakDetectorBar.leakDetected` / `auxItems[].activeAlarm`、`alarmSummaryBar`、`alarmList` 及原生 `Text`/`leakWater`/`paoHtml`）一律只以关联的 **DCIM 实时告警（`GetAlarmListKey` 返回的活动告警）** 为唯一依据，统一经 `alarmListScope.js` 的 `hasBindingLiveAlarm()` 精确匹配 `DevId` + 测点名/告警名/`NotifyModeID`。
     - 仅展示运行工况（开机/关机、开启/关闭、交流/直流、备机/待机）时，直接展示 DCIM 协议返回的实时状态文字，无 DCIM 实时告警时严禁标红闪烁或显示「异常告警」；后续生成任何 VIBuilder 工程包时，`cellArray` 禁止写把停机/待机值标红的本地告警规则，`signalGrid` 用于纯运行状态展示时显式标注 `semanticMode: 'running'`，用于保护/告警状态展示时只绑点位由 DCIM 实时告警触发。
+16. **设计新界面前必须先核验代码库可用组件清单并优先选用最佳专属组件（强制规则）**：
+    - 每次承接新的设备监控/大屏界面设计任务前，**必须先核验** `wwwroot/src/Page/Data/BasicComponents.json`（当前 63 项）及 `industrialWidgets.js` / `industrialWidgetsV5.js` / `industrialWidgetsV6.js` 中已落地的全量组件与属性结构，禁止凭惯性只套用旧组件组合。
+    - 优先按业务场景择优选用专属高阶组件：
+      - **V6 高阶可视化（4 项）**：`dualArcGauge`（双环弧形表）、`comboBarLine`（柱线组合图，如温度柱+湿度折线同图）、`envRadarCard`（多维环境雷达图）、`spatialZoneMap`（空间分区微环境图）；
+      - **热力云图 & 3D**：`thermalMap` / `thermalFree`（机房温度场云图）、`microModule3D`（3D 微模块）；
+      - **V5 AI-Native（6 项）**：`navBar`、`alarmSummaryBar`、`pueGaugeCard`、`envSensorStrip`、`leakDetectorBar`、`trendKpiCard`；
+      - **V3/V4 工业核心（11 项）**：`kpiCard`（`avg/max/min/countEq` 容错聚合 + `max/min` 自动展示极值来源测点）、`progressBar`、`dataMatrix`、`signalGrid`、`flowLine`、`topoNode`、`cellArray`、`deviceCard`、`tabPanel`、`headerBar`、`panelCard`；
+      - **专项组件**：`setpointRegulator`（温湿度远程设定）、`cabinetAssets` + `assetCapacityChart`（资产容量 9 种图表）+ `assetKpiStrip`、`doorAttendance/StatusCard/RemoteControl/StatsChart`（门禁考勤 4 件套）、`pageCarousel`、`alarmList`。
+    - 选用每个组件前同步核对对应 `normalize*Config` 的真实字段名与运行时行为（如 `variant`、`pathPreset`、`showExtremeSource`、DCIM 告警联动口径），确保设计态与预览态 100% 一致。
 
 ---
 

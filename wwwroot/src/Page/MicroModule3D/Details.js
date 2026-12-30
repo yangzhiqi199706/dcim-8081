@@ -179,13 +179,15 @@ export default function MicroModule3DDetails({
                 label: m.label,
                 valueText: m.valueText,
                 unit: m.unit,
+                isEnum: m.isEnum,
+                isAnalog: m.isAnalog,
+                dataType: m.dataType,
             });
             if (cat === 'param') {
                 buckets.param.push(m);
             } else if (cat === 'status') {
                 buckets.status.push(m);
             } else if (!m.isAlarm) {
-                // Non-alarm discrete points display as normal status rows without fake red alarm badges.
                 buckets.status.push(m);
             }
             // Only real DCIM live-alarm-matched points may appear in triggeredAlarmMetrics.

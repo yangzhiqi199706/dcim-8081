@@ -150,9 +150,17 @@
     text-overflow: ellipsis;
     max-width: 280px;
 }
+.data-details-ribbon-action,
 .data-details-ribbon-alarm {
     cursor: pointer;
+    user-select: none;
     transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.data-details-ribbon-action:hover { border-color: rgba(56, 189, 248, 0.68); background: rgba(14, 72, 128, 0.45); }
+.data-details-ribbon-action.is-selected {
+    border-color: rgba(56, 189, 248, 0.72);
+    background: rgba(14, 92, 152, 0.34);
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.42);
 }
 .data-details-ribbon-alarm:hover { border-color: rgba(251, 113, 133, 0.65); }
 .data-details-ribbon-alarm.has-alarms {
@@ -203,7 +211,7 @@
 }
 .data-details-refresh:hover { background: rgba(14, 116, 168, 0.45); color: #e0f2fe; }
 .data-details-refresh:disabled { opacity: 0.5; cursor: wait; }
-.data-details-panel button:focus-visible, .data-details-panel input:focus-visible, .data-details-ribbon-alarm:focus-visible {
+.data-details-panel button:focus-visible, .data-details-panel input:focus-visible, .data-details-ribbon-action:focus-visible, .data-details-ribbon-alarm:focus-visible {
     outline: 2px solid #38bdf8;
     outline-offset: 2px;
 }

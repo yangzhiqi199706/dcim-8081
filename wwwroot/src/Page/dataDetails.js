@@ -160,30 +160,97 @@ const getProtocolUnits = protocol => {
     return units;
 };
 
+const getProtocolParamMeta = protocol => {
+    const metaMap = new Map();
+    list(protocol && protocol.data).forEach(record => {
+        const raw = record.parseModels ? record : parseData(record.ProtocolJson || record.ProtocolData);
+        const code = record.ProtocolCode || (raw.protocolMeta && raw.protocolMeta.ProtocolCode) || raw.ProtocolCode;
+        list(raw.parseModels).forEach(model => list(model.Params).forEach(parameter => {
+            if (!parameter) return;
+            const keyName = text(parameter.AlarmKey || parameter.ParamName).trim();
+            if (!keyName) return;
+            const rawUnit = typeof parameter.Unit === 'string' ? parameter.Unit.trim() : '';
+            const rawList = typeof parameter.DataList === 'string' ? parameter.DataList.trim() : '';
+            const hasEnum = rawUnit.indexOf('=') > 0 || rawList.indexOf('=') > 0;
+            const cleanUnit = hasEnum ? '' : rawUnit;
+            const dt = text(parameter.DataType).trim();
+            metaMap.set(JSON.stringify([text(code), text(model.CommandType), keyName]), {
+                dataType: dt,
+                hasEnum,
+                unit: cleanUnit,
+            });
+        }));
+    });
+    return metaMap;
+};
+
+const resolveDetailProtocolRole = ({ rawDataType = '', hasEnumScript = false, unit = '', hasProtocolDef = false }) => {
+    const dt = text(rawDataType).trim();
+    const cleanUnit = text(unit).trim();
+    if (hasEnumScript) return { isEnum: true, isAnalog: false };
+    if (dt === '\u679a\u4e3e' || /^enum$/i.test(dt)) {
+        return cleanUnit ? { isEnum: false, isAnalog: true } : { isEnum: true, isAnalog: false };
+    }
+    if (dt === '\u6a21\u62df\u91cf' || /^analog$/i.test(dt) || Boolean(cleanUnit) || hasProtocolDef) {
+        return { isEnum: false, isAnalog: true };
+    }
+    return { isEnum: false, isAnalog: false };
+};
+
 export const getDeviceDetailRows = (device, context = {}) => {
     if (!device) return [];
     const protocols = context.normalizedProtocol || normalizeProtocol(context.protocol || { data: [] });
     const protocolUnits = context.protocolUnits || getProtocolUnits(context.protocol);
+    const protocolParamMeta = context.protocolParamMeta || getProtocolParamMeta(context.protocol);
+    const snmpRows = list(context.snmp);
+    const devIdTrimmed = text(device.id).trim();
     const rows = [];
     getPackets(device, context.commands).forEach(packet => {
         Object.keys(packet.values).forEach(name => {
-            const description = protocols.find(item => text(item.ProtocolCode) === text(packet.protocolCode)
-                && text(item.comType) === packet.cmdtype && item.keyName === name);
-            const snmp = list(context.snmp).find(item => text(item.DevID || item.DevId) === text(device.id) && item.OIDName === name);
-            const snmpDescriptions = snmp && typeof snmp.DataList === 'string' ? snmp.DataList.split('/') : [];
-            const decoded = decodeEnum(packet.values[name], description ? description.keyDesc : snmpDescriptions, !description && Boolean(snmp));
-            const formatted = splitValue(decoded, (snmp && snmp.Unit) || protocolUnits.get(JSON.stringify([text(packet.protocolCode), packet.cmdtype, name])));
             const metricName = text(name).trim();
+            const description = protocols.find(item => text(item.ProtocolCode) === text(packet.protocolCode)
+                && text(item.comType) === packet.cmdtype && text(item.keyName).trim() === metricName);
+            const protoMetaKey = JSON.stringify([text(packet.protocolCode), packet.cmdtype, metricName]);
+            const protoMeta = protocolParamMeta.get(protoMetaKey)
+                || protocolParamMeta.get(JSON.stringify([text(packet.protocolCode), packet.cmdtype, name]))
+                || null;
+            const snmp = snmpRows.find(item => text(item.DevID || item.DevId).trim() === devIdTrimmed && text(item.OIDName).trim() === metricName)
+                || snmpRows.find(item => !text(item.DevID || item.DevId).trim() && text(item.OIDName).trim() === metricName);
+            const snmpDescriptions = snmp && typeof snmp.DataList === 'string'
+                ? snmp.DataList.replace(/\\\//g, '__SLASH__').split('/').map(s => s.replace(/__SLASH__/g, '/'))
+                : [];
+            const enumList = description ? description.keyDesc : snmpDescriptions;
+            const allowNumericEnum = description ? text(description.dataType) !== '3' : Boolean(snmp);
+            const decoded = decodeEnum(packet.values[name], enumList, allowNumericEnum);
+
+            const hasEnumScript = list(enumList).some(item => typeof item === 'string' && item.indexOf('=') > 0);
+            const rawDataType = snmp
+                ? text(snmp.DataType !== undefined ? snmp.DataType : snmp.dataType)
+                : (description ? text(description.dataType) : (protoMeta ? protoMeta.dataType : ''));
+            const candidateUnit = hasEnumScript
+                ? ''
+                : ((snmp && snmp.Unit) || protocolUnits.get(protoMetaKey) || protocolUnits.get(JSON.stringify([text(packet.protocolCode), packet.cmdtype, name])) || (protoMeta && protoMeta.unit) || '');
+            const role = resolveDetailProtocolRole({
+                rawDataType,
+                hasEnumScript,
+                unit: candidateUnit,
+                hasProtocolDef: Boolean(snmp || description || protoMeta),
+            });
+            const formatted = splitValue(decoded, role.isEnum ? '' : candidateUnit);
+            const effectiveUnit = role.isEnum ? '' : formatted.unit;
             const alarm = Boolean(metricName) && (
                 hasBindingLiveAlarm([{ key: device.id, name: metricName }], context.alarms)
-                || list(context.alarms).some(item => alarmDeviceId(item) === text(device.id).trim()
+                || list(context.alarms).some(item => alarmDeviceId(item) === devIdTrimmed
                     && (text(item.TypeName).trim() === metricName
                         || getAlarmMetricName(item.TextMessage, item.TypeName) === metricName
                         || text(item.TextMessage).split(/[:\uff1a]/)[0].trim() === metricName))
             );
             rows.push({
                 id: JSON.stringify([text(device.id), packet.cmdtype, name]), name, deviceName: text(device.DeviceName || device.id),
-                cmdtype: packet.cmdtype, value: formatted.value, rawValue: packet.values[name], unit: formatted.unit,
+                cmdtype: packet.cmdtype, value: formatted.value, rawValue: packet.values[name], unit: effectiveUnit,
+                dataType: text(rawDataType).trim(),
+                isEnum: role.isEnum,
+                isAnalog: role.isAnalog,
                 updatedAt: packet.updatedAtByName[name] || null,
                 status: alarm ? 'alarm' : !formatted.available ? 'noData' : Array.isArray(context.alarms) ? 'normal' : 'unknown',
             });

@@ -51,6 +51,8 @@ export const normalizeProtocol = (protocol) => {
         protocolList = [protocol];
     }
 
+    const indexByKey = new Map();
+
     const pushProtocolItem = (item) => {
         if (!item || !item.ProtocolCode || !item.comType || !item.keyName || !Array.isArray(item.keyDesc) || item.keyDesc.length === 0) {
             return;
@@ -65,12 +67,10 @@ export const normalizeProtocol = (protocol) => {
         if (!normalizedItem.ProtocolCode || !normalizedItem.comType || !normalizedItem.keyName || normalizedItem.keyDesc.length === 0) {
             return;
         }
-        const foundIndex = normalizedItems.findIndex(value => (
-            normalizeValue(value.ProtocolCode) === normalizedItem.ProtocolCode
-            && normalizeValue(value.comType) === normalizedItem.comType
-            && normalizeValue(value.keyName) === normalizedItem.keyName
-        ));
-        if (foundIndex === -1) {
+        const lookupKey = `${normalizedItem.ProtocolCode}\u0000${normalizedItem.comType}\u0000${normalizedItem.keyName}`;
+        const foundIndex = indexByKey.get(lookupKey);
+        if (foundIndex === undefined) {
+            indexByKey.set(lookupKey, normalizedItems.length);
             normalizedItems.push(normalizedItem);
         } else {
             normalizedItems[foundIndex] = normalizedItem;
@@ -196,6 +196,97 @@ export const createProtocolNormalizer = (normalize = normalizeProtocol) => {
 
 const parsedCommandCache = new WeakMap();
 const parsedHistoryCache = new WeakMap();
+const protocolLookupCache = new WeakMap();
+const snmpLookupCache = new WeakMap();
+const historySeriesMemoCache = new WeakMap();
+const MAX_HISTORY_SERIES_MEMO_ENTRIES = 512;
+
+const getOrBuildProtocolLookup = (protocolItems) => {
+    if (!Array.isArray(protocolItems) || protocolItems.length === 0) {
+        return null;
+    }
+    const cached = protocolLookupCache.get(protocolItems);
+    if (cached) return cached;
+
+    const map = new Map();
+    protocolItems.forEach((item) => {
+        if (!item) return;
+        const code = normalizeValue(item.ProtocolCode);
+        const comType = normalizeValue(item.comType);
+        const keyName = normalizeValue(item.keyName);
+        if (!code || !comType || !keyName) return;
+
+        const exactMap = new Map();
+        const numericList = [];
+        const allowNumericFallback = normalizeValue(item.dataType) !== '3';
+        if (Array.isArray(item.keyDesc)) {
+            item.keyDesc.forEach((entry) => {
+                if (typeof entry !== 'string' || entry.indexOf('=') === -1) return;
+                const parts = entry.split('=');
+                const lhs = normalizeValue(parts[0]);
+                const rhs = parts[1];
+                if (!exactMap.has(lhs)) {
+                    exactMap.set(lhs, rhs);
+                }
+                if (allowNumericFallback) {
+                    const keyNum = parseFloat(lhs);
+                    if (!Number.isNaN(keyNum)) {
+                        numericList.push({ num: keyNum, desc: rhs });
+                    }
+                }
+            });
+        }
+        map.set(`${code}\u0000${comType}\u0000${keyName}`, {
+            item,
+            exactMap,
+            numericList,
+        });
+    });
+
+    protocolLookupCache.set(protocolItems, map);
+    return map;
+};
+
+const getOrBuildSnmpLookup = (snmplist) => {
+    if (!snmplist || typeof snmplist !== 'object' || !Array.isArray(snmplist.data) || snmplist.data.length === 0) {
+        return null;
+    }
+    const cached = snmpLookupCache.get(snmplist);
+    if (cached && cached.dataRef === snmplist.data && cached.length === snmplist.data.length) {
+        return cached.lookup;
+    }
+
+    const byDevAndOid = new Map();
+    const byOid = new Map();
+    snmplist.data.forEach((row) => {
+        if (!row || !row.OIDName) return;
+        const rawOid = String(row.OIDName);
+        const trimmedOid = rawOid.trim();
+        const keys = trimmedOid && trimmedOid !== rawOid ? [trimmedOid, rawOid] : [trimmedOid || rawOid];
+        const devRaw = row.DevID !== undefined ? row.DevID : row.DevId;
+        const devNorm = normalizeValue(devRaw);
+        keys.forEach((oid) => {
+            if (!oid) return;
+            if (!byOid.has(oid)) {
+                byOid.set(oid, row);
+            }
+            if (devNorm) {
+                const composite = `${devNorm}\u0000${oid}`;
+                if (!byDevAndOid.has(composite)) {
+                    byDevAndOid.set(composite, row);
+                }
+            }
+        });
+    });
+
+    const lookup = { byDevAndOid, byOid };
+    snmpLookupCache.set(snmplist, {
+        dataRef: snmplist.data,
+        length: snmplist.data.length,
+        lookup,
+    });
+    return lookup;
+};
 
 const parseHistoryTimestampMs = (raw) => {
     if (raw === undefined || raw === null || raw === '') return null;
@@ -303,194 +394,9 @@ export default {
         };
         const sameId = (a, b) => normalizeValue(a) === normalizeValue(b);
 
-        // Comment translated to English.
-        const dealProcotol = () => {
-            // let startviewTime = new Date().getTime();
-            let resArr = [];
-            let protocolList = [];
-            if (Array.isArray(procotol && procotol.data)) {
-                protocolList = procotol.data;
-            } else if (procotol && procotol.data && typeof procotol.data === 'object') {
-                protocolList = [procotol.data];
-            } else if (procotol && typeof procotol.data === 'string') {
-                let rawData = procotol.data.trim();
-                if (rawData && (rawData[0] === '{' || rawData[0] === '[')) {
-                    try {
-                        let parsedData = JSON.parse(rawData);
-                        protocolList = Array.isArray(parsedData) ? parsedData : [parsedData];
-                    } catch (error) {
-                        protocolList = [procotol];
-                    }
-                } else {
-                    protocolList = [procotol];
-                }
-            } else if (procotol) {
-                protocolList = [procotol];
-            }
-
-            const pushProtocolItem = (item) => {
-                if (!item || !item.ProtocolCode || !item.comType || !item.keyName || !Array.isArray(item.keyDesc) || item.keyDesc.length === 0) {
-                    return;
-                }
-                item.ProtocolCode = normalizeValue(item.ProtocolCode);
-                item.comType = normalizeValue(item.comType);
-                item.keyName = normalizeValue(item.keyName);
-                item.keyDesc = item.keyDesc.map(v => normalizeValue(v)).filter(v => v && v.indexOf('=') > -1);
-                if (!item.ProtocolCode || !item.comType || !item.keyName || item.keyDesc.length === 0) {
-                    return;
-                }
-                let findIndex = resArr.findIndex(v => normalizeValue(v.ProtocolCode) === item.ProtocolCode && normalizeValue(v.comType) === item.comType && normalizeValue(v.keyName) === item.keyName);
-                if (findIndex === -1) {
-                    resArr.push(item);
-                } else {
-                    resArr[findIndex] = item;
-                }
-            }
-
-            const parseV2Protocol = (protocolObj, fallbackCode = '') => {
-                if (!protocolObj || !Array.isArray(protocolObj.parseModels)) return;
-                let protocolCode = fallbackCode || (protocolObj.protocolMeta && protocolObj.protocolMeta.ProtocolCode) || protocolObj.ProtocolCode || '';
-                protocolObj.parseModels.forEach((model) => {
-                    if (!model) return;
-                    let type = model.CommandType ? model.CommandType.toString() : '';
-                    let params = Array.isArray(model.Params) ? model.Params : [];
-                    params.forEach((param) => {
-                        if (!param) return;
-                        let keyName = normalizeValue(param.AlarmKey || param.ParamName || '');
-                        if (!keyName) return;
-                        let dataType = normalizeValue(param.DataType);
-                        let rawDesc = '';
-                        if (typeof param.Unit === 'string' && param.Unit.indexOf('=') > -1) {
-                            rawDesc = param.Unit;
-                        } else if (typeof param.DataList === 'string' && param.DataList.indexOf('=') > -1) {
-                            rawDesc = param.DataList;
-                        }
-                        rawDesc = normalizeValue(rawDesc).replace(/\\\//g, '/');
-                        let descArr = rawDesc ? rawDesc.split('/').map(v => normalizeValue(v)).filter(v => v && v.indexOf('=') > -1) : [];
-                        pushProtocolItem({
-                            'ProtocolCode': protocolCode,
-                            'comType': type,
-                            'keyName': keyName,
-                            'keyDesc': descArr,
-                            'dataType': dataType
-                        })
-                    })
-                })
-            }
-
-            const tryParseV2Protocol = (rawProtocol, fallbackCode = '') => {
-                if (!rawProtocol) return false;
-                if (Array.isArray(rawProtocol)) {
-                    let matched = false;
-                    rawProtocol.forEach((it) => {
-                        if (it && Array.isArray(it.parseModels)) {
-                            parseV2Protocol(it, fallbackCode);
-                            matched = true;
-                        }
-                    });
-                    return matched;
-                }
-                if (typeof rawProtocol === 'object') {
-                    if (Array.isArray(rawProtocol.parseModels)) {
-                        parseV2Protocol(rawProtocol, fallbackCode);
-                        return true;
-                    }
-                    return false;
-                }
-                if (typeof rawProtocol === 'string') {
-                    let text = rawProtocol.trim();
-                    if (!text || (text[0] !== '{' && text[0] !== '[')) return false;
-                    try {
-                        let parsed = JSON.parse(text);
-                        return tryParseV2Protocol(parsed, fallbackCode);
-                    } catch (error) {
-                        return false;
-                    }
-                }
-                return false;
-            }
-
-            protocolList.forEach((value) => {
-                if (!value) return;
-                let fallbackCode = value.ProtocolCode || '';
-
-                // New protocol format: { version:2, protocolMeta, parseModels }
-                if (tryParseV2Protocol(value, fallbackCode)) {
-                    return;
-                }
-                // New protocol format in ProtocolJson (json string/object)
-                if (tryParseV2Protocol(value.ProtocolJson, fallbackCode)) {
-                    return;
-                }
-                // Some services put the v2 protocol JSON inside ProtocolData.
-                if (tryParseV2Protocol(value.ProtocolData, fallbackCode)) {
-                    return;
-                }
-                let ProtocolData = value.ProtocolData;// Comment translated to English.
-                if (!ProtocolData) return;
-
-                let proArr = [];
-                if (typeof ProtocolData === 'string' && ProtocolData.indexOf('|') > -1) {
-                    proArr = ProtocolData.split('|');// Comment translated to English.
-                } else {
-                    proArr.push(ProtocolData)
-                }
-
-                // Comment translated to English.
-                proArr.forEach((val) => {
-                    if (!val || typeof val !== 'string') {// Comment translated to English.
-                        return true;
-                    }
-                    let commandOne = val.split('&');// Comment translated to English.
-                    if (commandOne.length < 3 || !commandOne[1] || !commandOne[2]) return true;
-                    let type = commandOne[0];//B1
-                    let dealType = commandOne[1].indexOf('<') > -1 ? commandOne[1].split('<')[0] : commandOne[1];//4 or 4<0-13>
-                    let paramArr = commandOne[2].split(':');// Comment translated to English.
-                    let dealNum = 3;// Comment translated to English.
-                    switch (dealType) {
-                        // case '1':
-                        // case '6':
-                        // case '7':
-                        // case '9':
-                        //     dealNum = 3;
-                        //     break;
-                        case '2':
-                        case '4':
-                            dealNum = 2;
-                            break;
-                        case '3':
-                        case '5':
-                        case '8':
-                            dealNum = 4;
-                            break;
-                        default: dealNum = 3; break;
-                    }
-                    paramArr.forEach((y) => {// Comment translated to English.
-                        if (y) {
-                            let paramOneArr = y.split(',');
-                            let descArr = [];
-                            let datatype = paramOneArr.length > 0 ? normalizeValue(paramOneArr[paramOneArr.length - 1]) : '';// Comment translated to English.
-                            if (paramOneArr[dealNum] && paramOneArr[dealNum].indexOf('/') > -1) {
-                                descArr = paramOneArr[dealNum].split('/').map(v => normalizeValue(v)).filter(v => v && v.indexOf('=') > -1);
-                                pushProtocolItem({
-                                    'ProtocolCode': normalizeValue(value.ProtocolCode),
-                                    'comType': normalizeValue(type),// Comment translated to English.
-                                    'keyName': normalizeValue(paramOneArr[1]),// Comment translated to English.
-                                    'keyDesc': descArr,// Comment translated to English.
-                                    'dataType': datatype// Comment translated to English.
-                                })
-                            }
-                        }
-                    })
-                })
-            })
-            // localStorage.setItem('proctol',JSON.stringify(resArr));
-            // let endviewTime = new Date().getTime();
-            // Comment translated to English.
-            return resArr;
-        }
-
-        let newProcotol = normalizedProtocol || dealProcotol();// Comment translated to English.
+        let newProcotol = normalizedProtocol || normalizeProtocol(procotol);
+        const protocolLookup = getOrBuildProtocolLookup(newProcotol);
+        const snmpLookup = getOrBuildSnmpLookup(snmplist);
         // Comment translated to English.
         // Comment translated to English.
         // console.log('newProcotol-----------------------');
@@ -516,13 +422,16 @@ export default {
                 jsonarr = parseRawParamObject(val);
             }
             jsonarr = toObjectRecord(jsonarr);
+            const effectiveCmdType = val.CommandType !== undefined && val.CommandType !== ''
+                ? val.CommandType
+                : type;
             if (String(type) === '3') {
                 return setDataNewVal('3', '', jsonarr, val.DevID);
             } else {
                 if (val.Data) {// Comment translated to English.
-                    return setDataNewVal(val.CommandType, '', jsonarr, val.DevID);
+                    return setDataNewVal(effectiveCmdType, val.ProtocolCode || '', jsonarr, val.DevID);
                 } else {// Comment translated to English.
-                    return setDataNewVal(val.CommandType, val.ProtocolCode, jsonarr);
+                    return setDataNewVal(effectiveCmdType, val.ProtocolCode, jsonarr);
                 }
             }
         }
@@ -530,63 +439,60 @@ export default {
         const setDataNewVal = (CommandType, ProtocolCode, jsonarr, DevID = '') => {
             jsonarr = toObjectRecord(jsonarr);
             if (String(CommandType) === '3') {
-                const snmpRows = snmplist && Array.isArray(snmplist.data) ? snmplist.data : [];
-                if (snmpRows.length > 0) {
+                if (snmpLookup) {
+                    const devNorm = DevID ? normalizeValue(DevID) : '';
                     for (let key in jsonarr) {
-                        let findtxtArr = DevID
-                            ? (snmpRows.find((v) => v && sameId(v.DevID !== undefined ? v.DevID : v.DevId, DevID) && v.OIDName === key)
-                                || snmpRows.find((v) => v && v.OIDName === key))
-                            : snmpRows.find((v) => v && v.OIDName === key);
-                        if (findtxtArr) {
-                            if (findtxtArr.DataList && findtxtArr.DataList.indexOf('/') > -1) {
-                                let descOneArr = findtxtArr.DataList.split('/');
-                                let findtxt = descOneArr.find(v => parseFloat(v.split('=')[0]) === parseFloat(jsonarr[key]));
-                                if (findtxt) {
-                                    let desc = findtxt.split('=')[1];
-                                    jsonarr[key] = desc;
+                        const cleanKey = normalizeValue(key);
+                        const findtxtArr = (devNorm ? snmpLookup.byDevAndOid.get(`${devNorm}\u0000${cleanKey}`) : null)
+                            || (devNorm ? snmpLookup.byDevAndOid.get(`${devNorm}\u0000${key}`) : null)
+                            || snmpLookup.byOid.get(cleanKey)
+                            || snmpLookup.byOid.get(key);
+                        if (findtxtArr && typeof findtxtArr.DataList === 'string' && findtxtArr.DataList.indexOf('=') > -1) {
+                            const descOneArr = findtxtArr.DataList.split('/');
+                            const rawValStr = normalizeValue(jsonarr[key]);
+                            let findtxt = descOneArr.find(v => normalizeValue(v.split('=')[0]) === rawValStr);
+                            if (!findtxt) {
+                                const targetNum = parseFloat(rawValStr);
+                                if (!Number.isNaN(targetNum)) {
+                                    findtxt = descOneArr.find(v => parseFloat(v.split('=')[0]) === targetNum);
                                 }
+                            }
+                            if (findtxt && findtxt.indexOf('=') > -1) {
+                                jsonarr[key] = findtxt.slice(findtxt.indexOf('=') + 1).trim();
                             }
                         }
                     }
                 }
-            } else {
+            } else if (protocolLookup) {
                 if (DevID) {
                     const mappedCode = protocolCodeByDevId.get(normalizeValue(DevID));
                     if (mappedCode !== undefined) ProtocolCode = mappedCode;
                 }
-                for (let key in jsonarr) {
-                    let findtxtArr = getProcotol(CommandType, ProtocolCode, key);
-                    if (findtxtArr) {
-                        let findtxt = '';
-                        let valueStr = normalizeValue(jsonarr[key]);
-                        if (Array.isArray(findtxtArr.keyDesc)) {
-                            // Enum values like 011/010 should match by string first.
-                            findtxt = findtxtArr.keyDesc.find(v => normalizeValue(v.split('=')[0]) === valueStr);
-                        }
-                        if (!findtxt && findtxtArr.dataType !== '3' && Array.isArray(findtxtArr.keyDesc)) {
-                            let valueNum = parseFloat(valueStr);
-                            if (!Number.isNaN(valueNum)) {
-                                findtxt = findtxtArr.keyDesc.find(v => {
-                                    let keyNum = parseFloat(normalizeValue(v.split('=')[0]));
-                                    return !Number.isNaN(keyNum) && keyNum === valueNum;
-                                });
+                const normCode = normalizeValue(ProtocolCode);
+                const normCmd = normalizeValue(CommandType);
+                if (normCode && normCmd) {
+                    const prefix = `${normCode}\u0000${normCmd}\u0000`;
+                    for (let key in jsonarr) {
+                        const entry = protocolLookup.get(prefix + normalizeValue(key));
+                        if (entry) {
+                            const valueStr = normalizeValue(jsonarr[key]);
+                            if (entry.exactMap.has(valueStr)) {
+                                jsonarr[key] = entry.exactMap.get(valueStr);
+                            } else if (entry.numericList.length > 0) {
+                                const valueNum = parseFloat(valueStr);
+                                if (!Number.isNaN(valueNum)) {
+                                    const matchedNum = entry.numericList.find(item => item.num === valueNum);
+                                    if (matchedNum) {
+                                        jsonarr[key] = matchedNum.desc;
+                                    }
+                                }
                             }
-                        }
-                        if (findtxt) {
-                            let desc = findtxt.split('=')[1];
-                            jsonarr[key] = desc;
                         }
                     }
                 }
             }
 
             return jsonarr;
-        }
-
-        const getProcotol = (recvType, ProtocolCode, keyName) => {
-            if (!newProcotol) return false;
-            let findkey = newProcotol.find(v => normalizeValue(v.ProtocolCode) === normalizeValue(ProtocolCode) && normalizeValue(v.comType) === normalizeValue(recvType) && normalizeValue(v.keyName) === normalizeValue(keyName));
-            return findkey;
         }
 
         const parseRawParamObject = (val) => {
@@ -1003,17 +909,52 @@ export default {
             return stripUnitText(matchedRow[fieldName][binding.name]);
         };
 
+        const getHistorySeriesMemoMap = (carrierObj) => {
+            if (!carrierObj || typeof carrierObj !== 'object') return null;
+            let map = historySeriesMemoCache.get(carrierObj);
+            if (!map) {
+                map = new Map();
+                historySeriesMemoCache.set(carrierObj, map);
+            }
+            return map;
+        };
+
         const readLocalHistorySeries = (binding, range = 'hour') => {
             if (!binding || typeof binding !== 'object') return [];
             const normalizedRange = range === 'day' || range === 'month' ? range : 'hour';
             const nowMs = Number.isFinite(previewContext.now) ? previewContext.now : Date.now();
+            const minuteBucket = Math.floor(nowMs / 60000);
+            const paramId = binding.paramskey !== undefined ? binding.paramskey : binding.parkey;
+            const isParamHistory = paramId !== undefined && paramId !== null && String(paramId).trim() !== '';
+            const devId = binding.key !== undefined ? binding.key : binding.devkey;
+            const metricName = binding.name;
+            const wantedCmd = normalizeValue(binding.cmdtype);
+
+            const memoCarrier = isParamHistory ? historyparamdata : histroydata;
+            const memoMap = getHistorySeriesMemoMap(memoCarrier);
+            const memoKey = isParamHistory
+                ? `p\u0000${normalizeValue(paramId)}\u0000${normalizedRange}\u0000${minuteBucket}`
+                : `d\u0000${normalizeValue(devId)}\u0000${wantedCmd}\u0000${String(metricName || '')}\u0000${normalizedRange}\u0000${minuteBucket}`;
+            if (memoMap && memoMap.has(memoKey)) {
+                return memoMap.get(memoKey);
+            }
+            const storeMemo = (series) => {
+                if (memoMap) {
+                    if (memoMap.size >= MAX_HISTORY_SERIES_MEMO_ENTRIES) {
+                        const firstKey = memoMap.keys().next().value;
+                        if (firstKey !== undefined) memoMap.delete(firstKey);
+                    }
+                    memoMap.set(memoKey, series);
+                }
+                return series;
+            };
+
             const windowMs = normalizedRange === 'month'
                 ? 30 * 86400000
                 : (normalizedRange === 'day' ? 7 * 86400000 : 24 * 3600000);
             const allSamples = [];
 
-            const paramId = binding.paramskey !== undefined ? binding.paramskey : binding.parkey;
-            if (paramId !== undefined && paramId !== null && String(paramId).trim() !== '') {
+            if (isParamHistory) {
                 const paramRows = historyparamdata && Array.isArray(historyparamdata.data) ? historyparamdata.data : [];
                 paramRows.forEach((row) => {
                     if (!row || !sameId(row.ParamId, paramId)) return;
@@ -1024,12 +965,9 @@ export default {
                     allSamples.push({ ts, value: num });
                 });
             } else {
-                const devId = binding.key !== undefined ? binding.key : binding.devkey;
-                const metricName = binding.name;
                 if (devId === undefined || devId === null || !metricName) return [];
                 const devRows = getParsedHistory().byDevId.get(normalizeValue(devId)) || [];
-                if (devRows.length === 0) return [];
-                const wantedCmd = normalizeValue(binding.cmdtype);
+                if (devRows.length === 0) return storeMemo([]);
                 const extractRowSamples = (rows) => {
                     const out = [];
                     rows.forEach((row) => {
@@ -1063,7 +1001,7 @@ export default {
                 }
             }
 
-            if (allSamples.length === 0) return [];
+            if (allSamples.length === 0) return storeMemo([]);
             allSamples.sort((a, b) => a.ts - b.ts);
             const lowerBound = nowMs - windowMs - (normalizedRange === 'hour' ? 3600000 : 0);
             const upperBound = nowMs + 2 * 3600000;
@@ -1072,17 +1010,17 @@ export default {
                 const latestTs = allSamples[allSamples.length - 1].ts;
                 windowed = allSamples.filter((s) => s.ts >= latestTs - windowMs);
             }
-            if (windowed.length === 0) return [];
+            if (windowed.length === 0) return storeMemo([]);
 
             if (normalizedRange === 'hour') {
                 const hourly = aggregateSamplesIntoBuckets(windowed, 'hour', 24);
-                if (hourly.length >= 4 || windowed.length < 2) return hourly;
-                return aggregateSamplesIntoBuckets(windowed, 'tenMin', 24);
+                if (hourly.length >= 4 || windowed.length < 2) return storeMemo(hourly);
+                return storeMemo(aggregateSamplesIntoBuckets(windowed, 'tenMin', 24));
             }
             const maxDays = normalizedRange === 'month' ? 30 : 7;
             const daily = aggregateSamplesIntoBuckets(windowed, 'day', maxDays);
-            if (daily.length >= 2 || windowed.length < 2) return daily;
-            return aggregateSamplesIntoBuckets(windowed, 'hour', 24);
+            if (daily.length >= 2 || windowed.length < 2) return storeMemo(daily);
+            return storeMemo(aggregateSamplesIntoBuckets(windowed, 'hour', 24));
         };
 
         let reader;

@@ -41,6 +41,8 @@ export default function DataDetailsDialog({ config, onClose, backgroundColor }) 
     const [exportState, setExportState] = useState(null);
     const [viewState, setViewState] = useState(readDetailView);
     const [showSettings, setShowSettings] = useState(false);
+    const [cardFilterResetTick, setCardFilterResetTick] = useState(0);
+    const [cardSubFiltered, setCardSubFiltered] = useState(false);
     const view = viewState.value;
     const alarmFirst = view.alarmFirst;
     const size = DETAIL_VIEW_SIZES[view.size];
@@ -154,6 +156,13 @@ export default function DataDetailsDialog({ config, onClose, backgroundColor }) 
 
     const emptyKey = query.trim() || statusFilter !== 'all' || favoritesOnly ? 'dataDetails.noMatches' : 'dataDetails.noData';
     const activeAlarmCount = overview && overview.alarmCount != null ? overview.alarmCount : totalSummaryModel.summary.alarmCount;
+    const isAllParametersSelected = statusFilter === 'all' && !favoritesOnly && !(view.layout === 'cards' && cardSubFiltered);
+    const showAllParameters = () => {
+        setStatusFilter('all');
+        setFavoritesOnly(false);
+        setCardSubFiltered(false);
+        setCardFilterResetTick(value => value + 1);
+    };
     const toggleAlarmFilter = () => setStatusFilter(current => (current === 'alarm' ? 'all' : 'alarm'));
 
     return <Modal open centered title={t('dataDetails.title')} footer={null} onCancel={onClose}
@@ -182,9 +191,14 @@ export default function DataDetailsDialog({ config, onClose, backgroundColor }) 
 
             {normalized.mode === 'devices' ? <div className="data-details-overview">
                 <div className="data-details-ribbon-chip"><span>{t('dataDetails.deviceState')}</span><strong className={`data-details-online-${overview ? overview.online : 'unknown'}`}>{t('dataDetails.onlineLabels.' + (overview ? overview.online : 'unknown'))}</strong></div>
-                <div className="data-details-ribbon-chip"><span>{t('dataDetails.parameterCount')}</span><strong>{overview ? overview.parameterCount : (state.rows.length || '—')}</strong></div>
+                <div className={`data-details-ribbon-chip data-details-ribbon-action data-details-ribbon-all${isAllParametersSelected ? ' is-selected' : ''}`}
+                    onClick={showAllParameters} role="button" tabIndex={0} aria-pressed={isAllParametersSelected}
+                    onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); showAllParameters(); } }}>
+                    <span>{t('dataDetails.parameterCount')}</span>
+                    <strong>{overview ? overview.parameterCount : (state.rows.length || '—')}</strong>
+                </div>
                 <div className={`data-details-ribbon-chip data-details-ribbon-alarm${activeAlarmCount > 0 ? ' has-alarms' : ''}${statusFilter === 'alarm' ? ' is-selected' : ''}`}
-                    onClick={toggleAlarmFilter} role="button" tabIndex={0}
+                    onClick={toggleAlarmFilter} role="button" tabIndex={0} aria-pressed={statusFilter === 'alarm'}
                     onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleAlarmFilter(); } }}>
                     <span>{t('dataDetails.alarmCount')}</span>
                     <strong className={overview && overview.alarmCount > 0 ? 'data-details-online-offline' : ''}>{overview && overview.alarmCount != null ? overview.alarmCount : '—'}</strong>
@@ -200,9 +214,14 @@ export default function DataDetailsDialog({ config, onClose, backgroundColor }) 
                     </strong>
                 </div>}
             </div> : state.rows.length > 0 && <div className="data-details-overview data-details-overview-params">
-                <div className="data-details-ribbon-chip"><span>{t('dataDetails.parameterCount')}</span><strong>{state.rows.length}</strong></div>
+                <div className={`data-details-ribbon-chip data-details-ribbon-action data-details-ribbon-all${isAllParametersSelected ? ' is-selected' : ''}`}
+                    onClick={showAllParameters} role="button" tabIndex={0} aria-pressed={isAllParametersSelected}
+                    onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); showAllParameters(); } }}>
+                    <span>{t('dataDetails.parameterCount')}</span>
+                    <strong>{state.rows.length}</strong>
+                </div>
                 <div className={`data-details-ribbon-chip data-details-ribbon-alarm${activeAlarmCount > 0 ? ' has-alarms' : ''}${statusFilter === 'alarm' ? ' is-selected' : ''}`}
-                    onClick={toggleAlarmFilter} role="button" tabIndex={0}
+                    onClick={toggleAlarmFilter} role="button" tabIndex={0} aria-pressed={statusFilter === 'alarm'}
                     onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleAlarmFilter(); } }}>
                     <span>{t('dataDetails.alarmCount')}</span>
                     <strong className={activeAlarmCount > 0 ? 'data-details-online-offline' : ''}>{activeAlarmCount}</strong>
@@ -271,6 +290,8 @@ export default function DataDetailsDialog({ config, onClose, backgroundColor }) 
                 hasError={Boolean(state.error)}
                 emptyKey={emptyKey}
                 tabName={tab ? tab.name : ''}
+                resetTick={cardFilterResetTick}
+                onSubFilterChange={setCardSubFiltered}
             /> : <div className="data-details-table-scroll" role="tabpanel" aria-label={tab ? tab.name : t('dataDetails.title')} aria-busy={state.loading}>
                 <table className="data-details-table">
                     <thead><tr>

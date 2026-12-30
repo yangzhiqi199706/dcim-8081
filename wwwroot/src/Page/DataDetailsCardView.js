@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { t } from '../i18n';
 import { detailFavoriteKey } from './dataDetailsFavorites';
 import { formatDetailValue } from './dataDetailsView';
@@ -19,9 +19,24 @@ export default function DataDetailsCardView({
     hasError,
     emptyKey,
     tabName,
+    resetTick = 0,
+    onSubFilterChange,
 }) {
     const [sectionFilter, setSectionFilter] = useState('all');
     const [highLoadOnly, setHighLoadOnly] = useState(false);
+
+    useEffect(() => {
+        if (resetTick > 0) {
+            setSectionFilter('all');
+            setHighLoadOnly(false);
+        }
+    }, [resetTick]);
+
+    useEffect(() => {
+        if (typeof onSubFilterChange === 'function') {
+            onSubFilterChange(highLoadOnly || sectionFilter !== 'all');
+        }
+    }, [highLoadOnly, sectionFilter, onSubFilterChange]);
 
     const filteredEntities = useMemo(() => {
         if (!highLoadOnly) return model.entityCards;

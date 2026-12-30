@@ -19,11 +19,13 @@ const getMetricRawText = (metric) => {
     return '';
 };
 
-const findMetric = (metrics, keywords) => {
+const findMetric = (metrics, keywords, { excludeRe = null } = {}) => {
     if (!Array.isArray(metrics)) return null;
     return metrics.find((m) => {
-        const name = String((m && (m.label || m.pointKey || m.name || m.key)) || '').toLowerCase();
+        if (!m || m.isEnum === true) return false;
+        const name = String(m.label || m.pointKey || m.name || m.key || '').toLowerCase();
         if (COCKPIT_LIMIT_EXCLUDE_RE.test(name)) return false;
+        if (excludeRe && excludeRe.test(name)) return false;
         return keywords.some((kw) => name.includes(kw));
     }) || null;
 };
@@ -60,7 +62,7 @@ const collectLiveSummary = (layout, telemetrySnapshot, effectiveLightStrip, effe
             coolingDevices.push({ dev, entry, metrics, alarm: alarmByUid[dev.uid] || null });
         } else if (dev.type === 'power') {
             powerDevices.push({ dev, entry, metrics, alarm: alarmByUid[dev.uid] || null });
-            const pMetric = findMetric(metrics, ['\u603b\u6709\u529f', '\u6709\u529f\u529f\u7387', '\u603b\u529f\u7387', '\u529f\u7387', 'power', 'kw']);
+            const pMetric = findMetric(metrics, ['\u603b\u6709\u529f', '\u6709\u529f\u529f\u7387', '\u603b\u529f\u7387', '\u529f\u7387', 'power', 'kw'], { excludeRe: /\u529f\u7387\u56e0\u6570|power\s*factor|\bpf\b/i });
             const num = pMetric ? parseFloat(getMetricRawText(pMetric)) : NaN;
             if (Number.isFinite(num)) {
                 totalPowerKw += num;
@@ -539,7 +541,7 @@ export function DcimCockpitCard({
                     {bindings.map((b, idx) => {
                         const live = (b.deviceId && b.pointKey) ? cockpitPoints[`${b.deviceId}::${b.pointKey}`] : null;
                         const val = (live && live.valueText !== '') ? live.valueText : '--';
-                        const unit = b.unit || (live && live.unit) || '';
+                        const unit = (live && live.isEnum) ? '' : (b.unit || (live && live.unit) || '');
                         return (
                             <div key={idx} className={`mm3d-dcim-custom-cell${live && live.hasAlarm ? ' is-alarm' : ''}`}>
                                 <div className="mm3d-dcim-custom-label">{b.label || b.pointLabel || `#${idx + 1}`}</div>
@@ -632,7 +634,7 @@ export function DcimCockpitCard({
                     {summary.powerDevices.map(({ dev, metrics, alarm }) => {
                         const volt = findMetric(metrics, ['\u7535\u538b', 'volt']);
                         const curr = findMetric(metrics, ['\u7535\u6d41', 'curr']);
-                        const pwr = findMetric(metrics, ['\u529f\u7387', 'power', 'kw']);
+                        const pwr = findMetric(metrics, ['\u603b\u6709\u529f', '\u6709\u529f\u529f\u7387', '\u603b\u529f\u7387', '\u529f\u7387', 'power', 'kw'], { excludeRe: /\u529f\u7387\u56e0\u6570|power\s*factor|\bpf\b/i });
                         return (
                             <div
                                 key={dev.uid}

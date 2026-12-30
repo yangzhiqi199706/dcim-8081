@@ -7,6 +7,8 @@ import { createCsv, downloadCsv, exportFilename } from './dataDetailsExport';
 import { popupAppearanceProps, popupPalette } from './popupAppearance';
 import './CabinetAssets.css';
 import CabinetAssetOperationDialog from './CabinetAssetOperationDialog';
+import CabinetAssetOwnerDialog from './CabinetAssetOwnerDialog';
+import CabinetAssetEditDialog from './CabinetAssetEditDialog';
 import CabinetAssetWorkflowDialog from './CabinetAssetWorkflowDialog';
 import CabinetRackingDialog from './CabinetRackingDialog';
 import CabinetAssetIntakeDialog, { getLastIntakeOwner } from './CabinetAssetIntakeDialog';
@@ -125,6 +127,7 @@ function CabinetAssetsDialog({ name, config, data, enabled, error, loading, onRe
     const [detail, setDetail] = useState({ id: '', data: null, error: '', loading: false }), [retry, setRetry] = useState(0);
     const [exportState, setExportState] = useState('');
     const [operation, setOperation] = useState(null), [operationMessage, setOperationMessage] = useState('');
+    const [ownerEdit, setOwnerEdit] = useState(null), [assetEdit, setAssetEdit] = useState(null), [detailMessage, setDetailMessage] = useState('');
     const [statusFilter,setStatusFilter]=useState('all'),[records,setRecords]=useState(null);
     const [rack,setRack]=useState(null);
     const [intake, setIntake] = useState(null);
@@ -166,7 +169,8 @@ function CabinetAssetsDialog({ name, config, data, enabled, error, loading, onRe
     const workflowAssets=allAssets.map(asset=>({...asset,workflowStatus:assetWorkflowStatus(asset,currentWorkflow.repairs[asset.id])}));
     const selectedAsset = workflowAssets.find(asset => asset.id === selected);
     useEffect(()=>{if(records && !allAssets.some(asset=>asset.id===records.asset.id))setRecords(null);},[assetKey,records,allAssets]);
-    useEffect(() => { if (!selectedAsset) setSelected(''); }, [assetKey, selectedAsset]);
+    useEffect(() => { if (!selectedAsset) { setSelected(''); setOwnerEdit(null); setAssetEdit(null); } }, [assetKey, selectedAsset]);
+    useEffect(() => { setDetailMessage(''); }, [selected]);
     useEffect(() => {
         if (!selected || !selectedAsset || !enabled) return undefined;
         let active = true;setDetail({ id: selected, data: null, error: '', loading: true });
@@ -191,14 +195,15 @@ function CabinetAssetsDialog({ name, config, data, enabled, error, loading, onRe
     const item = selectedAsset;
     const currentDetail = detail.id === selected ? detail : { data: null, loading: true, error: '' };
     const showRecords=(asset,kind)=>{setOperationMessage('');setRecords({asset,kind});};
-    const actions = asset => <span className="ca-asset-actions"><button type="button" className="ca-action" disabled={!canLocate}
+    const actions = (asset, includeEdit = false) => <span className="ca-asset-actions"><button type="button" className="ca-action" disabled={!canLocate}
         onClick={()=>setLocation({key:layoutKey,kind:'asset',assetId:asset.id,name:asset.name||asset.id,positions:asset.positions})}>{text('locateAction')}</button>
         {!readOnly && <><button type="button" className="ca-action" disabled={!enabled} onClick={()=>showRecords(asset,'changes')}>{text('assetRecords')}</button>
         {asset.statuses.includes('maintenance')?<button type="button" className="ca-action" disabled={!enabled} onClick={()=>showRecords(asset,'repairs')}>{text('repairProgress')}</button>
             :['repair', 'offrack'].map(action => <button type="button" key={action} className="ca-action"
         disabled={!enabled || loading || !summary.valid || asset.statuses.some(status => status !== 'installed')}
         onClick={() => { setOperationMessage('');setOperation({ asset, action }); }}>{text(action === 'repair' ? 'repairAction' : 'offrackAction')}</button>)}
-        <button type="button" className="ca-action" disabled={!enabled||loading||!summary.valid||asset.statuses.some(status=>status!=='installed')} onClick={()=>{setOperationMessage('');setMoving(asset);}}>{text('moveAction')}</button></>}</span>;
+        <button type="button" className="ca-action" disabled={!enabled||loading||!summary.valid||asset.statuses.some(status=>status!=='installed')} onClick={()=>{setOperationMessage('');setMoving(asset);}}>{text('moveAction')}</button>
+        {includeEdit && <button type="button" className="ca-action ca-action-primary" data-asset-edit={asset.id} disabled={!enabled||loading||currentDetail.loading} onClick={()=>{setDetailMessage('');setAssetEdit(asset);}}>{text('editAssetAction')}</button>}</>}</span>;
     return <Modal open centered title={`${text('title')} \u00b7 ${name}`} footer={null} onCancel={onClose} width={1240}
         className={`cabinet-assets-modal ${appearance.className}`} style={appearance.style} zIndex={2100} maskClosable={false}>
         <div className="ca-panel" onClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}
@@ -255,16 +260,40 @@ function CabinetAssetsDialog({ name, config, data, enabled, error, loading, onRe
             {exportState && <p role="status">{exportState}</p>}
             {operationMessage && <p role="status">{operationMessage}</p>}
             {selected && item && enabled && <Modal open centered width={750} title={`${text('assetDetail')} \u00b7 ${item.name || item.id}`} footer={null}
-                onCancel={() => setSelected('')} className={`cabinet-assets-modal ${appearance.className}`} style={appearance.style} zIndex={2200} maskClosable={false}>
+                onCancel={() => { setSelected(''); setOwnerEdit(null); setAssetEdit(null); setDetailMessage(''); }} className={`cabinet-assets-modal ${appearance.className}`} style={appearance.style} zIndex={2200} maskClosable={false}>
                 <div className="ca-detail" onClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}
                     onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
                     {currentDetail.loading && <p role="status">{text('loading')}</p>}
                     {currentDetail.error && <p role="alert">{t(currentDetail.error)} <button type="button" onClick={() => setRetry(n => n + 1)}>{text('refresh')}</button></p>}
-                    {actions(item)}
-                    <dl>{[['ip', item.ip], ['serial', item.serial], ...detailFields.map(key => [key, currentDetail.data && currentDetail.data[key]])].map(([key, value]) =>
-                        <div key={key}><dt>{text('detail_' + key)}</dt><dd>{display(cabinetText(value))}</dd></div>)}</dl>
+                    {detailMessage && <p role="status" className="ca-detail-status">{detailMessage}</p>}
+                    {actions(item, true)}
+                    <dl>{[['ip', item.ip], ['serial', item.serial], ...detailFields.map(key => [key, currentDetail.data && currentDetail.data[key]])].map(([key, value]) => {
+                        const editableOwner = !readOnly && (key === 'PersonName' || key === 'DeptName');
+                        return <div key={key} className={editableOwner ? 'ca-detail-editable-item' : undefined}>
+                            <dt>{text('detail_' + key)}</dt>
+                            <dd className={editableOwner ? 'ca-detail-editable-value' : undefined}>
+                                <span>{display(cabinetText(value))}</span>
+                                {editableOwner && <button
+                                    type="button"
+                                    className="ca-detail-edit-btn"
+                                    data-owner-edit={key}
+                                    disabled={!enabled || loading || currentDetail.loading}
+                                    onClick={() => {
+                                        setDetailMessage('');
+                                        setOwnerEdit({ asset: item, focusField: key === 'PersonName' ? 'EmpId' : 'DeptId' });
+                                    }}
+                                >{text('ownerEditAction')}</button>}
+                            </dd>
+                        </div>;
+                    })}</dl>
                 </div>
             </Modal>}
+            {ownerEdit && <CabinetAssetOwnerDialog cabinetId={cabinetId} asset={ownerEdit.asset} focusField={ownerEdit.focusField}
+                enabled={enabled && !loading} backgroundColor={backgroundColor} onClose={() => setOwnerEdit(null)}
+                onSuccess={() => { setOwnerEdit(null); setDetailMessage(text('ownerUpdated')); setRetry(n => n + 1); }} />}
+            {assetEdit && <CabinetAssetEditDialog cabinetId={cabinetId} asset={assetEdit}
+                enabled={enabled && !loading} backgroundColor={backgroundColor} onClose={() => setAssetEdit(null)}
+                onSuccess={() => { setAssetEdit(null); setDetailMessage(text('editAssetUpdated')); setRetry(n => n + 1); }} />}
             {operation && <CabinetAssetOperationDialog cabinetId={cabinetId} asset={operation.asset} action={operation.action}
                 enabled={enabled && !loading && Boolean(summary && summary.valid)} backgroundColor={backgroundColor} onClose={() => setOperation(null)}
                 onSuccess={() => { setOperation(null);setSelected('');setOperationMessage(text('operationSucceeded')); }} />}

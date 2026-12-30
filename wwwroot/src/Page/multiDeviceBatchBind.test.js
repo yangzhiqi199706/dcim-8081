@@ -429,8 +429,13 @@ describe('Layer 2: Smart Auto-Matcher & Normalizer templateDevice Preservation',
         expect(mapCfg.pins[0].metrics[0].templatePoints).toEqual(['\u6e29\u5ea6', '\u6e7f\u5ea6']);
 
         const matrixCfg = normalizeDataMatrixConfig({
-            rows: [{ id: 'r1', label: 'R1', templateDevice: '501', cells: [{ id: 'c1', templateDevice: '502' }] }],
+            groupBy: 'column',
+            columns: [{ id: 'pa', label: 'A', templateDevice: '501' }, { id: 'pb', label: 'B', templateDevice: '502' }],
+            rows: [{ id: 'r1', label: 'R1', templateDevice: '501', cells: [{ id: 'c1', templateDevice: '502' }, { id: 'c2' }] }],
         });
+        expect(matrixCfg.groupBy).toBe('column');
+        expect(matrixCfg.columns[0].templateDevice).toBe('501');
+        expect(matrixCfg.columns[1].templateDevice).toBe('502');
         expect(matrixCfg.rows[0].templateDevice).toBe('501');
         expect(matrixCfg.rows[0].cells[0].templateDevice).toBe('502');
 
@@ -713,5 +718,178 @@ describe('BatchBindDialog Interactive Multi-Device UI', () => {
         expect(boundLeak.statusDataKey.key).toBe('401');
         expect(boundLeak.auxItems[0].dataKey.key).toBe('402');
         expect(boundLeak.auxItems[1].dataKey.key).toBe('403');
+    });
+});
+
+describe('Column-as-Device Comparison DataMatrix Grouping (A/B Dual-Path PDU & TabPanel)', () => {
+    const PDU_DEVICES = [
+        { id: '29', DeviceName: 'PDU8000-1', LinkMode: '3', src: '1' },
+        { id: '30', DeviceName: 'PDU8000-2', LinkMode: '3', src: '1' },
+    ];
+    const PDU_POINTS = [
+        { name: '\u603b\u8f93\u5165\u6709\u529f\u529f\u7387', cmdtype: '3' },
+        { name: '\u603b\u8f93\u5165\u89c6\u5728\u529f\u7387', cmdtype: '3' },
+        { name: 'L1\u8f93\u5165\u7535\u6d41', cmdtype: '3' },
+        { name: 'L2\u8f93\u5165\u7535\u6d41', cmdtype: '3' },
+    ];
+    const PDU_POINTS_BY_DEV = {
+        '29': PDU_POINTS,
+        '30': PDU_POINTS,
+    };
+
+    test('groups side-by-side dual-PDU comparison dataMatrix by column into 2 subgroups, auto-matches PDU-1/PDU-2, and supports partial column re-bind', () => {
+        const makeDualPduShape = (preboundDevId = null) => ({
+            id: 'mat_ab_pdu',
+            moduleJson: {
+                children: [{ className: 'dataMatrix' }],
+                attrs: {
+                    dataMatrix: {
+                        title: 'PDU8000-1 vs PDU8000-2 \u53cc\u8def\u5bf9\u6bd4',
+                        columns: [
+                            { id: 'pa', label: 'PDU-1 (A\u8def)' },
+                            { id: 'pb', label: 'PDU-2 (B\u8def)' },
+                        ],
+                        rows: [
+                            {
+                                id: 'p_kw',
+                                label: '\u603b\u6709\u529f\u529f\u7387',
+                                cells: [
+                                    { id: 'pa_kw', templatePoint: '\u603b\u8f93\u5165\u6709\u529f\u529f\u7387', dataKey: preboundDevId ? { key: preboundDevId, name: '\u603b\u8f93\u5165\u6709\u529f\u529f\u7387' } : null },
+                                    { id: 'pb_kw', templatePoint: '\u603b\u8f93\u5165\u6709\u529f\u529f\u7387', dataKey: preboundDevId ? { key: preboundDevId, name: '\u603b\u8f93\u5165\u6709\u529f\u529f\u7387' } : null },
+                                ],
+                            },
+                            {
+                                id: 'p_kva',
+                                label: '\u603b\u89c6\u5728\u529f\u7387',
+                                cells: [
+                                    { id: 'pa_kva', templatePoint: '\u603b\u8f93\u5165\u89c6\u5728\u529f\u7387', dataKey: preboundDevId ? { key: preboundDevId, name: '\u603b\u8f93\u5165\u89c6\u5728\u529f\u7387' } : null },
+                                    { id: 'pb_kva', templatePoint: '\u603b\u8f93\u5165\u89c6\u5728\u529f\u7387', dataKey: preboundDevId ? { key: preboundDevId, name: '\u603b\u8f93\u5165\u89c6\u5728\u529f\u7387' } : null },
+                                ],
+                            },
+                            {
+                                id: 'p_l1',
+                                label: 'L1 \u8f93\u5165\u7535\u6d41',
+                                cells: [
+                                    { id: 'pa_i1', templatePoint: 'L1\u8f93\u5165\u7535\u6d41', dataKey: preboundDevId ? { key: preboundDevId, name: 'L1\u8f93\u5165\u7535\u6d41' } : null },
+                                    { id: 'pb_i1', templatePoint: 'L1\u8f93\u5165\u7535\u6d41', dataKey: preboundDevId ? { key: preboundDevId, name: 'L1\u8f93\u5165\u7535\u6d41' } : null },
+                                ],
+                            },
+                            {
+                                id: 'p_l2',
+                                label: 'L2 \u8f93\u5165\u7535\u6d41',
+                                cells: [
+                                    { id: 'pa_i2', templatePoint: 'L2\u8f93\u5165\u7535\u6d41', dataKey: preboundDevId ? { key: preboundDevId, name: 'L2\u8f93\u5165\u7535\u6d41' } : null },
+                                    { id: 'pb_i2', templatePoint: 'L2\u8f93\u5165\u7535\u6d41', dataKey: preboundDevId ? { key: preboundDevId, name: 'L2\u8f93\u5165\u7535\u6d41' } : null },
+                                ],
+                            },
+                        ],
+                    },
+                },
+            },
+        });
+
+        const { groups, slots } = collectBindGroupsAndSlots([makeDualPduShape()]);
+        expect(groups).toHaveLength(2);
+        expect(slots).toHaveLength(8);
+        expect(groups[0].groupId).toBe('mat_ab_pdu::matrixCol::pa');
+        expect(groups[0].groupTitle).toBe('PDU-1 (A\u8def)');
+        expect(groups[0].slots.map((s) => s.slotLabel)).toEqual([
+            '\u603b\u6709\u529f\u529f\u7387',
+            '\u603b\u89c6\u5728\u529f\u7387',
+            'L1 \u8f93\u5165\u7535\u6d41',
+            'L2 \u8f93\u5165\u7535\u6d41',
+        ]);
+        expect(groups[1].groupId).toBe('mat_ab_pdu::matrixCol::pb');
+        expect(groups[1].groupTitle).toBe('PDU-2 (B\u8def)');
+
+        // Auto-matcher assigns PDU8000-1 (#29) to column pa and PDU8000-2 (#30) to column pb
+        const autoMap = autoMatchDeviceAssignments(groups, PDU_DEVICES);
+        expect(autoMap).toEqual({
+            'mat_ab_pdu::matrixCol::pa': '29',
+            'mat_ab_pdu::matrixCol::pb': '30',
+        });
+
+        // Partial re-bind: both columns were previously bound to #29, user only updates column pb to #30
+        const alarmShape = { id: 'al_1', moduleJson: { children: [{ className: 'alarmSummaryBar' }], attrs: {} } };
+        const rebindRes = applyMultiDeviceBatchBinding([makeDualPduShape('29'), alarmShape], {
+            groupDeviceMap: {
+                'mat_ab_pdu::matrixCol::pb': '30',
+            },
+            devices: PDU_DEVICES,
+            pointsByDeviceId: PDU_POINTS_BY_DEV,
+            bindAlarmScope: true,
+        });
+        expect(rebindRes.matchedCount).toBe(4);
+        expect(rebindRes.unmatchedCount).toBe(0);
+        const boundRows = rebindRes.shapes[0].moduleJson.attrs.dataMatrix.rows;
+        boundRows.forEach((row) => {
+            expect(row.cells[0].dataKey.key).toBe('29');
+            expect(row.cells[1].dataKey.key).toBe('30');
+        });
+        expect(rebindRes.shapes[1].moduleJson.attrs.alarmListFilter.deviceIds).toEqual(
+            expect.arrayContaining(['29', '30'])
+        );
+    });
+
+    test('keeps 3-phase single-device matrix row-grouped while supporting column-grouped comparison tabs inside tabPanel', () => {
+        const shapes = [
+            {
+                id: 'ups_3ph',
+                moduleJson: {
+                    children: [{ className: 'dataMatrix' }],
+                    attrs: {
+                        dataMatrix: {
+                            title: 'UPS 3-Phase Output',
+                            columns: [{ id: 'a', label: 'Phase A' }, { id: 'b', label: 'Phase B' }, { id: 'c', label: 'Phase C' }],
+                            rows: [
+                                { id: 'r_v', label: 'Voltage', cells: [{ templatePoint: 'Ua' }, { templatePoint: 'Ub' }, { templatePoint: 'Uc' }] },
+                                { id: 'r_i', label: 'Current', cells: [{ templatePoint: 'Ia' }, { templatePoint: 'Ib' }, { templatePoint: 'Ic' }] },
+                                { id: 'r_p', label: 'Power', cells: [{ templatePoint: 'Pa' }, { templatePoint: 'Pb' }, { templatePoint: 'Pc' }] },
+                                { id: 'r_f', label: 'Freq', cells: [{ templatePoint: 'Freq' }, { templatePoint: 'Freq' }, { templatePoint: 'Freq' }] },
+                            ],
+                        },
+                    },
+                },
+            },
+            {
+                id: 'tab_cmp',
+                moduleJson: {
+                    children: [{ className: 'tabPanel' }],
+                    attrs: {
+                        tabPanel: {
+                            tabs: [
+                                {
+                                    id: 't1',
+                                    label: 'Dual PDU',
+                                    mode: 'matrix',
+                                    matrixConfig: {
+                                        columns: [{ id: 'c1', label: 'PDU-1' }, { id: 'c2', label: 'PDU-2' }],
+                                        rows: [
+                                            { id: 'rk', label: 'kW', cells: [{ templatePoint: '\u603b\u8f93\u5165\u6709\u529f\u529f\u7387' }, { templatePoint: '\u603b\u8f93\u5165\u6709\u529f\u529f\u7387' }] },
+                                            { id: 'rs', label: 'kVA', cells: [{ templatePoint: '\u603b\u8f93\u5165\u89c6\u5728\u529f\u7387' }, { templatePoint: '\u603b\u8f93\u5165\u89c6\u5728\u529f\u7387' }] },
+                                        ],
+                                    },
+                                },
+                            ],
+                        },
+                    },
+                },
+            },
+        ];
+
+        const { groups } = collectBindGroupsAndSlots(shapes);
+        const upsGroups = groups.filter((g) => g.shapeId === 'ups_3ph');
+        expect(upsGroups.map((g) => g.groupId)).toEqual([
+            'ups_3ph::matrixRow::r_v',
+            'ups_3ph::matrixRow::r_i',
+            'ups_3ph::matrixRow::r_p',
+            'ups_3ph::matrixRow::r_f',
+        ]);
+
+        const tabGroups = groups.filter((g) => g.shapeId === 'tab_cmp');
+        expect(tabGroups.map((g) => g.groupId)).toEqual([
+            'tab_cmp::tabMatrixCol::0::c1',
+            'tab_cmp::tabMatrixCol::0::c2',
+        ]);
     });
 });

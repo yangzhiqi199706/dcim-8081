@@ -1,12 +1,14 @@
 import {
     AGGREGATE_MODES,
     RULE_OPERATORS,
+    computeAggregateDetail,
     computeAggregateValue,
     evaluateOperator,
     formatDataTextValue,
     matchWhereRule,
     parseNumericCandidate,
 } from './dataEnhancements';
+import { t } from '../i18n';
 import { hasBindingLiveAlarm } from './alarmListScope';
 import {
     NAV_BAR_ICONS,
@@ -268,6 +270,7 @@ export const normalizeDataMatrixConfig = (config) => {
         ? src.columns.map((col, idx) => ({
             id: col.id || `col_${idx + 1}`,
             label: col.label || `C${idx + 1}`,
+            ...(col && col.templateDevice ? { templateDevice: String(col.templateDevice) } : {}),
         }))
         : [
             { id: 'c1', label: 'L1' },
@@ -328,6 +331,7 @@ export const normalizeDataMatrixConfig = (config) => {
     return {
         title: src.title || '',
         ...(src.templateDevice ? { templateDevice: String(src.templateDevice) } : {}),
+        ...(src.groupBy === 'column' || src.groupBy === 'row' ? { groupBy: src.groupBy } : {}),
         labelHeader: src.labelHeader || 'Item',
         headerBg: src.headerBg || '#122966',
         headerColor: src.headerColor || '#8FBEFF',
@@ -422,6 +426,9 @@ export const normalizeKpiCardConfig = (config) => {
         decimals: src.decimals === '' || src.decimals === null || src.decimals === undefined ? 1 : Math.max(0, Math.min(4, Number(src.decimals))),
         emptyText: src.emptyText || '--',
         aggregateMode: AGGREGATE_MODES.includes(src.aggregateMode) ? src.aggregateMode : 'single',
+        showExtremeSource: src.showExtremeSource === true || src.showExtremeSource === 'on'
+            ? 'on'
+            : (src.showExtremeSource === false || src.showExtremeSource === 'off' ? 'off' : 'auto'),
         countTarget: src.countTarget === undefined ? '1' : String(src.countTarget),
         totalSuffix: typeof src.totalSuffix === 'string' ? src.totalSuffix : '',
         thresholds: Array.isArray(src.thresholds) ? src.thresholds : [],
@@ -939,12 +946,31 @@ export const resolveIndustrialWidgetPreview = (shapeProps, readPointValue, readR
         return shapeProps;
     }
 
+    const isSameBindingPoint = (left, right) => {
+        if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
+        const leftDev = String(left.key !== undefined ? left.key : (left.devkey !== undefined ? left.devkey : '')).trim();
+        const rightDev = String(right.key !== undefined ? right.key : (right.devkey !== undefined ? right.devkey : '')).trim();
+        const leftName = String(left.name || '').trim();
+        const rightName = String(right.name || '').trim();
+        if (!leftName || leftName !== rightName) return false;
+        return !leftDev || !rightDev || leftDev === rightDev;
+    };
+
+    const resolveBindingDisplayLabel = (binding) => {
+        if (!binding || typeof binding !== 'object') return '';
+        if (typeof binding.alias === 'string' && binding.alias.trim()) return binding.alias.trim();
+        if (typeof binding.name === 'string' && binding.name.trim()) return binding.name.trim();
+        return '';
+    };
+
     if (cls === 'kpiCard') {
         const cfg = normalizeKpiCardConfig(mAttrs.kpiCard);
+        let aggDetail = null;
         if (bindings.length > 0) {
             const vals = bindings.map((b) => readPointValue(b));
             const rawVals = bindings.map((b) => readRaw(b));
-            const agg = computeAggregateValue(vals, cfg.aggregateMode, cfg.countTarget, rawVals);
+            aggDetail = computeAggregateDetail(vals, cfg.aggregateMode, cfg.countTarget, rawVals);
+            const agg = aggDetail.value;
             const rawAgg = computeAggregateValue(rawVals, cfg.aggregateMode, cfg.countTarget);
             const whereHit = matchWhereRule(rawAgg, mAttrs.where, agg);
             if (whereHit) {
@@ -961,7 +987,18 @@ export const resolveIndustrialWidgetPreview = (shapeProps, readPointValue, readR
                 cfg.valueColor = formatted.color || cfg.valueColor;
             }
         }
-        if (cfg.secondaryDataKey) {
+        const isExtremeMode = (cfg.aggregateMode === 'max' || cfg.aggregateMode === 'min') && bindings.length > 1;
+        const useExtremeSource = isExtremeMode && (
+            cfg.showExtremeSource === 'on'
+            || (cfg.showExtremeSource === 'auto' && (!cfg.secondaryDataKey || bindings.some((b) => isSameBindingPoint(b, cfg.secondaryDataKey))))
+        );
+        if (useExtremeSource) {
+            const defaultLabel = t(cfg.aggregateMode === 'max' ? 'industrialWidgets.maxSourceLabel' : 'industrialWidgets.minSourceLabel');
+            cfg.secondaryLabel = cfg.showExtremeSource === 'on' && cfg.secondaryLabel ? cfg.secondaryLabel : defaultLabel;
+            const winner = aggDetail && aggDetail.winnerIndex >= 0 ? bindings[aggDetail.winnerIndex] : null;
+            cfg.secondaryDisplayValue = resolveBindingDisplayLabel(winner) || '--';
+            cfg.secondaryFromAggregate = true;
+        } else if (cfg.secondaryDataKey) {
             const secDisplay = readPointValue(cfg.secondaryDataKey);
             const secRaw = readRaw(cfg.secondaryDataKey);
             const secWhereHit = matchWhereRule(secRaw, cfg.secondaryWhere, secDisplay);

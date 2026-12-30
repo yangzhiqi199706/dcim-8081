@@ -29,7 +29,7 @@ const TOTAL_POWER_RE = /(?:(?:\u603b\u6709\u529f\u529f\u7387|\u603b\u529f\u7387)
 // Ordered longest-first so compound metric suffixes match before shorter ones.
 const ENTITY_METRIC_SUFFIXES = [
     { role: 'switch', priority: 90, re: /(?:\u5f00\u5173\u72b6\u6001|switch\s*status|breaker\s*status)$/i },
-    { role: 'status', priority: 92, re: /(?:\u8fd0\u884c\u72b6\u6001|\u5de5\u4f5c\u72b6\u6001|\u72b6\u6001|running\s*status|status|state)$/i },
+    { role: 'status', priority: 92, re: /(?:\u8fd0\u884c\u72b6\u6001|\u5de5\u4f5c\u72b6\u6001|\u63a7\u5236\u72b6\u6001|\u72b6\u6001|running\s*status|control\s*status|status|state)$/i },
     { role: 'alarm', priority: 95, re: /(?:\u8fc7\u8f7d\u544a\u8b66|\u544a\u8b66|\u62a5\u8b66|\u6545\u969c|alarm|fault)$/i },
     { role: 'load', priority: 20, re: /(?:\u8d1f\u8f7d\u7387|\u8d1f\u8f7d|load\s*rate|load)$/i },
     { role: 'current', priority: 10, re: /(?:\u8f93\u51fa\u7535\u6d41|\u8f93\u5165\u7535\u6d41|\u652f\u8def\u7535\u6d41|\u7535\u6d41|output\s*current|input\s*current|current)$/i },
@@ -48,7 +48,7 @@ const ENTITY_METRIC_SUFFIXES = [
     { role: 'speed', priority: 28, re: /(?:\u8f6c\u901f|\u98ce\u901f|speed|rpm)$/i },
     { role: 'opening', priority: 29, re: /(?:\u5f00\u5ea6|opening|valve)$/i },
     { role: 'pressure', priority: 38, re: /(?:\u538b\u529b|pressure)$/i },
-    { role: 'runtime', priority: 60, re: /(?:\u8fd0\u884c\u65f6\u95f4|runtime|hours)$/i },
+    { role: 'runtime', priority: 60, re: /(?:\u7d2f\u8ba1\u8fd0\u884c\u65f6\u95f4|\u8fd0\u884c\u65f6\u95f4|accumulated\s*runtime|runtime|hours)$/i },
 ];
 
 const THREE_PHASE_LINE_RE = /^(.*?)(AB|BC|CA)(?:\u76f8)?(\u7ebf\u7535\u538b|\u7535\u538b|\s*line\s*volt(?:age)?|\s*volt(?:age)?)$/i;
@@ -74,10 +74,24 @@ export const getRowNumericValue = row => {
     return parsed ? parsed.value : null;
 };
 
+const ANALOG_QUANTITY_NAME_RE = /(?:(?:\u9608\u503c|\u95e8\u9650|\u4e0a\u9650|\u4e0b\u9650|\u9ad8\u9650|\u4f4e\u9650|\u8bbe\u5b9a|\u6570\u76ee|\u6570\u91cf|\u6b21\u6570|\u65f6\u95f4|\u65f6\u957f|\u5bff\u547d|\u8f6c\u901f|\u5f00\u5ea6|\u8f93\u51fa)|threshold|limit|setpoint|count|runtime|hours|speed|opening)/i;
+
 export const isSignalRow = row => {
     if (!row) return false;
-    const numeric = isRowNumeric(row);
+    // 1. Authoritative protocol DataType & Enum Script rule:
+    //    Enum (\u679a\u4e3e / enum script) -> Signal (status); Analog (\u6a21\u62df\u91cf) -> Metric (parameter).
+    if (row.isEnum === true) return true;
+    if (row.isAnalog === true) return false;
+    const cleanDt = text(row.dataType).trim();
+    const cleanUnit = text(row.unit).trim();
+    if (cleanDt === '\u679a\u4e3e' || /^enum$/i.test(cleanDt)) return !cleanUnit;
+    if (cleanDt === '\u6a21\u62df\u91cf' || /^analog$/i.test(cleanDt)) return false;
+
+    // 2. Fallback when protocol metadata is absent:
+    if (cleanUnit) return false;
     const name = text(row.name);
+    if (ANALOG_QUANTITY_NAME_RE.test(name)) return false;
+    const numeric = isRowNumeric(row);
     const valueText = text(row.value).trim();
     if (!numeric) {
         if (row.status === 'noData' && !ALARM_OR_SIGNAL_NAME_RE.test(name)) return false;
@@ -85,7 +99,7 @@ export const isSignalRow = row => {
     }
     // Pure 0/1 flags whose name clearly indicates an alarm, fault, or breaker state belong in LED signals.
     const num = getRowNumericValue(row);
-    if ((num === 0 || num === 1) && !row.unit && ALARM_OR_SIGNAL_NAME_RE.test(name)) return true;
+    if ((num === 0 || num === 1) && !cleanUnit && ALARM_OR_SIGNAL_NAME_RE.test(name)) return true;
     if (ABNORMAL_VALUE_RE.test(valueText) || CLOSED_VALUE_RE.test(valueText) || OPEN_VALUE_RE.test(valueText)) return true;
     return false;
 };
@@ -191,6 +205,8 @@ const parseThreePhaseRow = row => {
 const parseEntityMetric = row => {
     const name = text(row.name).trim();
     if (!name || POWER_QUALITY_EXCLUSION_RE.test(name)) return null;
+    const cleanUnit = text(row && row.unit).trim();
+    const isAnalog = Boolean(row && row.isAnalog) || Boolean(cleanUnit);
     for (let i = 0; i < ENTITY_METRIC_SUFFIXES.length; i += 1) {
         const spec = ENTITY_METRIC_SUFFIXES[i];
         const match = name.match(spec.re);
@@ -198,6 +214,15 @@ const parseEntityMetric = row => {
             const prefix = cleanSegment(name.slice(0, match.index));
             const label = cleanSegment(match[0]);
             if (prefix && prefix.length >= 2) {
+                if (isAnalog && (spec.role === 'status' || spec.role === 'switch' || spec.role === 'alarm')) {
+                    if (/^rpm$/i.test(cleanUnit)) {
+                        return { entityName: prefix, metricLabel: label, role: 'speed', priority: 28 };
+                    }
+                    if (cleanUnit === '%') {
+                        return { entityName: prefix, metricLabel: label, role: 'opening', priority: 29 };
+                    }
+                    return { entityName: prefix, metricLabel: label, role: 'metric', priority: 32 };
+                }
                 return { entityName: prefix, metricLabel: label, role: spec.role, priority: spec.priority };
             }
         }

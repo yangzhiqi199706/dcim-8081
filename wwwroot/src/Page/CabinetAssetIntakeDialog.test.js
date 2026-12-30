@@ -242,3 +242,27 @@ test('one-stop racking mode prechecks cabinet U space and executes inbound -> ou
     expect(racking.verifyCabinetRacking).toHaveBeenCalledTimes(1);
     expect(onSuccess).toHaveBeenCalledTimes(1);
 });
+
+test('opens catalog maintenance pages inside an embedded modal instead of a new window and refreshes on close', async () => {
+    await render();
+    await click('intakeNew');
+    expect(host.querySelector('.ca-intake-catalog a[target="_blank"]')).toBeNull();
+    expect(intake.loadIntakeCatalog).toHaveBeenCalledTimes(1);
+
+    const typeBtn = host.querySelector('[data-catalog-page="asset-type-list.html"]');
+    expect(typeBtn).not.toBeNull();
+    await act(async () => Simulate.click(typeBtn));
+
+    let frame = host.querySelector('iframe.ca-catalog-frame');
+    expect(frame).not.toBeNull();
+    expect(frame.getAttribute('src')).toContain('asset-type-list.html');
+
+    const supplierTab = host.querySelector('[data-catalog-tab="system-supplier-list.html"]');
+    await act(async () => Simulate.click(supplierTab));
+    frame = host.querySelector('iframe.ca-catalog-frame');
+    expect(frame.getAttribute('src')).toContain('system-supplier-list.html');
+
+    await click('intakeCatalogDone');
+    expect(host.querySelector('iframe.ca-catalog-frame')).toBeNull();
+    expect(intake.loadIntakeCatalog).toHaveBeenCalledTimes(2);
+});

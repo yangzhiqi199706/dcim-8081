@@ -2023,6 +2023,135 @@ describe('MicroModule3D live DCIM telemetry and cabinet asset data binding', () 
         });
         expect(container.querySelector('[data-testid="mm3d-video-monitor-btn"]')).toBeNull();
     });
+
+    test('distinguishes Status vs Parameter tabs strictly by protocol DataType and Enum Script (SNMP GetSnmpParamListKey + V2 protocol) and decodes decimal enum codes', async () => {
+        window.__DISABLE_MICROMODULE_WEBGL__ = true;
+
+        // Real NetCol5000 SNMP precision AC point names (Unicode-escaped for check:no-cjk)
+        const PT_COMM_STATE = '\u7a7a\u8c03\u901a\u4fe1\u72b6\u6001';
+        const PT_UNIT_ONOFF = '\u7a7a\u8c03\u673a\u7ec4\u5f00\u5173\u673a\u72b6\u6001';
+        const PT_REMOTE_ONOFF = '\u7a7a\u8c03\u8fdc\u7a0b\u5f00\u5173\u673a\u72b6\u6001';
+        const PT_GROUP_RUN_MODE = '\u7a7a\u8c03\u7fa4\u63a7\u8fd0\u884c\u72b6\u6001';
+        const PT_PWR_INPUT_TYPE = '\u7a7a\u8c03\u7535\u6e90\u6a21\u57571\u8f93\u5165\u7c7b\u578b';
+        const PT_CTRL_SENSOR_TYPE = '\u7a7a\u8c03\u6e29\u6e7f\u5ea6\u63a7\u5236\u7c7b\u578b';
+        const PT_ACTUAL_RUN_COUNT = '\u7a7a\u8c03\u672c\u7fa4\u7ec4\u5b9e\u9645\u8fd0\u884c\u673a\u7ec4\u6570\u76ee';
+        const PT_GROUP_RUN_COUNT = '\u7a7a\u8c03\u672c\u7fa4\u7ec4\u8fd0\u884c\u673a\u6570\u76ee';
+        const PT_FAN1_RUN_STATE = '\u7a7a\u8c03\u5ba4\u5185\u98ce\u673a1\u8fd0\u884c\u72b6\u6001';
+        const PT_VALVE_RUN_STATE = '\u7a7a\u8c03\u51b7\u51bb\u6c34\u9600\u8fd0\u884c\u72b6\u6001';
+        const PT_RET_HIGH_THRESH = '\u56de\u98ce\u9ad8\u6e29\u544a\u8b66\u9608\u503c';
+
+        const DT_ENUM = '\u679a\u4e3e';
+        const DT_ANALOG = '\u6a21\u62df\u91cf';
+
+        const ENUM_COMM = '1=\u901a\u4fe1\u6b63\u5e38/2=\u901a\u4fe1\u5931\u8d25';
+        const ENUM_ONOFF = '1=\u5173\u673a/2=\u5f00\u673a';
+        const ENUM_GROUP_MODE = '1=\u65e0\u6548/2=\u5236\u51b7/3=\u52a0\u70ed/9=\u5236\u51b7\u4e14\u9664\u6e7f';
+        const ENUM_INPUT_TYPE = '1=\u76f4\u6d41/2=\u4ea4\u6d41';
+        const ENUM_CTRL_TYPE = '1=\u56de\u98ce/2=\u9001\u98ce/3=\u51b7\u901a\u9053/4=\u70ed\u901a\u9053';
+
+        const LABEL_COMM_OK = '\u901a\u4fe1\u6b63\u5e38';
+        const LABEL_ON = '\u5f00\u673a';
+        const LABEL_COOL_DEHUM = '\u5236\u51b7\u4e14\u9664\u6e7f';
+        const LABEL_AC_POWER = '\u4ea4\u6d41';
+        const LABEL_COLD_AISLE = '\u51b7\u901a\u9053';
+
+        const cfg = createDefaultMicroModule3DConfig();
+        const acItem = cfg.rows.B.find((d) => d.type === 'cooling');
+        acItem.code = 'AC-7';
+        acItem.telemetryBinding = {
+            deviceId: '44',
+            deviceName: 'NetCol5000-AC7',
+            linkMode: '3',
+            metrics: [],
+        };
+
+        httpsend.getDataFrom.mockImplementation(async (host, route) => {
+            if (route === 'GetSnmpParamListKey') {
+                return {
+                    code: 100,
+                    data: [
+                        { DevID: '44', OIDName: PT_COMM_STATE, DataType: DT_ENUM, DataList: ENUM_COMM, Unit: '' },
+                        { DevID: '44', OIDName: PT_UNIT_ONOFF, DataType: DT_ENUM, DataList: ENUM_ONOFF, Unit: '' },
+                        { DevID: '44', OIDName: PT_REMOTE_ONOFF, DataType: DT_ENUM, DataList: ENUM_ONOFF, Unit: '' },
+                        { DevID: '44', OIDName: PT_GROUP_RUN_MODE, DataType: DT_ENUM, DataList: ENUM_GROUP_MODE, Unit: '' },
+                        { DevID: '44', OIDName: PT_PWR_INPUT_TYPE, DataType: DT_ENUM, DataList: ENUM_INPUT_TYPE, Unit: '' },
+                        { DevID: '44', OIDName: PT_CTRL_SENSOR_TYPE, DataType: DT_ENUM, DataList: ENUM_CTRL_TYPE, Unit: '' },
+                        { DevID: '44', OIDName: PT_ACTUAL_RUN_COUNT, DataType: DT_ANALOG, DataList: '', Unit: '' },
+                        { DevID: '44', OIDName: PT_GROUP_RUN_COUNT, DataType: DT_ANALOG, DataList: '', Unit: '' },
+                        { DevID: '44', OIDName: PT_FAN1_RUN_STATE, DataType: DT_ANALOG, DataList: '', Unit: 'rpm' },
+                        { DevID: '44', OIDName: PT_VALVE_RUN_STATE, DataType: DT_ANALOG, DataList: '', Unit: '%' },
+                        { DevID: '44', OIDName: PT_RET_HIGH_THRESH, DataType: DT_ANALOG, DataList: '', Unit: UNIT_CELSIUS },
+                    ],
+                };
+            }
+            if (route === 'GetDevCommandListKey') {
+                return {
+                    code: 100,
+                    data: [
+                        {
+                            DevID: '44',
+                            CommandType: '3',
+                            LastReceiveData: JSON.stringify({
+                                [PT_COMM_STATE]: '1.0',
+                                [PT_UNIT_ONOFF]: '2.0',
+                                [PT_REMOTE_ONOFF]: '2.0',
+                                [PT_GROUP_RUN_MODE]: '9.0',
+                                [PT_PWR_INPUT_TYPE]: '2.0',
+                                [PT_CTRL_SENSOR_TYPE]: '3.0',
+                                [PT_ACTUAL_RUN_COUNT]: '7.0',
+                                [PT_GROUP_RUN_COUNT]: '7.0',
+                                [PT_FAN1_RUN_STATE]: '2096.0',
+                                [PT_VALVE_RUN_STATE]: '64.0',
+                                [PT_RET_HIGH_THRESH]: '35.0',
+                            }),
+                        },
+                    ],
+                };
+            }
+            return { code: 100, data: [] };
+        });
+
+        await act(async () => {
+            root.render(<MicroModule3DViewport config={cfg} width={960} height={540} />);
+        });
+        await flushAsync(6);
+
+        const acCell = container.querySelector(`.mm3d-fb-device[data-uid="${acItem.uid}"]`);
+        expect(acCell).toBeTruthy();
+        await act(async () => {
+            acCell.click();
+        });
+
+        const statusTab = container.querySelector('[data-testid="mm3d-telemetry-tab-status"]');
+        const paramTab = container.querySelector('[data-testid="mm3d-telemetry-tab-param"]');
+        expect(statusTab.querySelector('.mm3d-telemetry-tab-count').textContent).toBe('6');
+        expect(paramTab.querySelector('.mm3d-telemetry-tab-count').textContent).toBe('5');
+
+        // Status tab displays human-readable enum definitions instead of 1.0 / 2.0 / 9.0,
+        // and NEVER includes analog points whose names happen to contain run/status/alarm-threshold keywords!
+        const statusDlText = container.querySelector('.mm3d-live-metrics-dl').textContent;
+        expect(statusDlText).toContain(LABEL_COMM_OK);
+        expect(statusDlText).toContain(LABEL_ON);
+        expect(statusDlText).toContain(LABEL_COOL_DEHUM);
+        expect(statusDlText).toContain(LABEL_AC_POWER);
+        expect(statusDlText).toContain(LABEL_COLD_AISLE);
+        expect(statusDlText).not.toContain('9.0');
+        expect(statusDlText).not.toContain(PT_ACTUAL_RUN_COUNT);
+        expect(statusDlText).not.toContain(PT_FAN1_RUN_STATE);
+        expect(statusDlText).not.toContain(PT_RET_HIGH_THRESH);
+
+        // Switch to Parameter tab -> all 5 analog points (including unitless counts, rpm fan speed, % valve, alarm threshold) appear here!
+        await act(async () => {
+            paramTab.click();
+        });
+        const paramDlText = container.querySelector('.mm3d-live-metrics-dl').textContent;
+        expect(paramDlText).toContain(PT_ACTUAL_RUN_COUNT);
+        expect(paramDlText).toContain('7.0');
+        expect(paramDlText).toContain(PT_GROUP_RUN_COUNT);
+        expect(paramDlText).toContain(`${ '2096.0 rpm' }`);
+        expect(paramDlText).toContain('64.0 %');
+        expect(paramDlText).toContain(`35.0 ${UNIT_CELSIUS}`);
+    });
 });
 
 

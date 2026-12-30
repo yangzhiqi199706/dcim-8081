@@ -370,3 +370,45 @@ test('opens a row history view while preserving the parent search and pauses pol
     await act(async () => jest.advanceTimersByTime(10000));
     expect(loadDetailRows).toHaveBeenCalledTimes(2);
 });
+
+test('clicking parameter count pill restores all parameters after filtering by current alarms or high load', async () => {
+    loadDetailRows.mockResolvedValue({
+        rows: [
+            { ...row('Comm Fault'), value: 'Fault', unit: '', status: 'alarm' },
+            { ...row('Supply Temp'), value: '17.0', unit: 'C', status: 'normal' },
+            { ...row('Return Temp'), value: '24.5', unit: 'C', status: 'normal' },
+        ],
+        deviceSummaries: [{ id: '1', sourceHost: '', online: 'online', parameterCount: 3, alarmCount: 1 }],
+        partial: false,
+    });
+    await act(async () => root.render(<DataDetailsDialog config={config} onClose={() => {}} />));
+
+    const allPill = container.querySelector('.data-details-ribbon-all');
+    const alarmPill = container.querySelector('.data-details-ribbon-alarm');
+    expect(allPill.getAttribute('aria-pressed')).toBe('true');
+    expect(alarmPill.getAttribute('aria-pressed')).toBe('false');
+    expect(container.querySelector('.data-details-footer').textContent).toContain('3 / 3');
+
+    // Click Current Alarms pill -> filters down to 1 alarm row
+    act(() => Simulate.click(alarmPill));
+    expect(alarmPill.getAttribute('aria-pressed')).toBe('true');
+    expect(allPill.getAttribute('aria-pressed')).toBe('false');
+    expect(container.querySelector('.data-details-footer').textContent).toContain('1 / 3');
+
+    // Also toggle high-load/abnormal sub-filter inside smart card view if rendered
+    const highLoadBtn = container.querySelector('.data-details-highload-toggle');
+    if (highLoadBtn) {
+        act(() => Simulate.click(highLoadBtn));
+        expect(highLoadBtn.getAttribute('aria-pressed')).toBe('true');
+    }
+
+    // Click Parameter Count pill -> restores all 3 parameters and resets card sub-filters
+    act(() => Simulate.click(allPill));
+    expect(allPill.getAttribute('aria-pressed')).toBe('true');
+    expect(alarmPill.getAttribute('aria-pressed')).toBe('false');
+    expect(container.querySelector('.data-details-footer').textContent).toContain('3 / 3');
+    const highLoadBtnAfter = container.querySelector('.data-details-highload-toggle');
+    if (highLoadBtnAfter) {
+        expect(highLoadBtnAfter.getAttribute('aria-pressed')).toBe('false');
+    }
+});

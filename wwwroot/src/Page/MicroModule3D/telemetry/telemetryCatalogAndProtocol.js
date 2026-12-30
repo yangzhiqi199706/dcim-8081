@@ -83,8 +83,14 @@ const COOLING_MATCH_RULES = [
     { re: /\u8bbe\u5b9a|\u5236\u51b7|\u544a\u8b66|\u6545\u969c|setpoint|alarm/i, defaultUnit: '' },
 ];
 
+const POWER_FACTOR_EXCLUDE_RE = /\u529f\u7387\u56e0\u6570|power\s*factor|\bpf\b/i;
+
 const POWER_MATCH_RULES = [
-    { re: /\u603b\u6709\u529f|\u6709\u529f\u529f\u7387|\u603b\u529f\u7387|\u529f\u7387|active.*power|total.*power|\bkw\b|power/i, defaultUnit: 'kW' },
+    {
+        re: /\u603b\u6709\u529f|\u6709\u529f\u529f\u7387|\u603b\u529f\u7387|\u529f\u7387|active.*power|total.*power|\bkw\b|power/i,
+        excludeRe: POWER_FACTOR_EXCLUDE_RE,
+        defaultUnit: 'kW',
+    },
     { re: /\u8d1f\u8f7d\u7387|\u8d1f\u8377|load/i, defaultUnit: '%' },
     { re: /\u7535\u538b|volt|\bu[abc]\b/i, defaultUnit: 'V' },
     { re: /\u7535\u6d41|current|\bi[abc]\b/i, defaultUnit: 'A' },
@@ -99,8 +105,9 @@ const SCREEN_MATCH_RULES = [
 ];
 
 const inferDefaultUnitForPoint = (pointKey, fallbackUnit = '') => {
-    if (fallbackUnit) return fallbackUnit;
     const key = String(pointKey || '');
+    if (POWER_FACTOR_EXCLUDE_RE.test(key)) return '';
+    if (fallbackUnit) return fallbackUnit;
     if (/\u6e29\u5ea6|\u56de\u98ce\u6e29|\u9001\u98ce\u6e29|temp/i.test(key)) return '\u00b0C';
     if (/\u6e7f\u5ea6|\u56de\u98ce\u6e7f|\u8d1f\u8f7d\u7387|hum|load/i.test(key)) return '%';
     if (/\u6709\u529f\u529f\u7387|\u603b\u529f\u7387|\bkw\b/i.test(key)) return 'kW';
@@ -127,6 +134,7 @@ export const autoMatchTelemetryMetrics = (availablePoints, targetType = 'cooling
     rules.forEach((rule) => {
         points.forEach((pt) => {
             if (chosen.length >= maxCount || !pt || !pt.pointKey || usedKeys.has(pt.pointKey)) return;
+            if (rule.excludeRe && rule.excludeRe.test(pt.pointKey)) return;
             if (rule.re.test(pt.pointKey)) {
                 usedKeys.add(pt.pointKey);
                 chosen.push({
@@ -352,54 +360,422 @@ export const fetchMicroModuleAreaCatalog = async (
     return value;
 };
 
-// Per-host protocol enum lookup cache for translating discrete protocol state codes (e.g. 0=Off / 1=On).
+// Per-host protocol & SNMP metadata lookup caches for decoding discrete enum scripts
+// (e.g. "1=Normal/2=Fault") and distinguishing protocol Enum (status) vs Analog (param).
 const protocolCacheByHost = new Map();
+const snmpCacheByHost = new Map();
+const PROTOCOL_META_TTL_MS = 120000;
 
 export const clearMicroModuleProtocolCache = () => {
     protocolCacheByHost.clear();
+    snmpCacheByHost.clear();
 };
 
-export const loadNormalizedProtocolForHost = async (host, requester) => {
+export const normalizeProtocolEnumNumber = (rawValue) => {
+    const str = trimStr(rawValue, 96);
+    if (!str) return null;
+    const match = str.match(/^([+-]?)(\d+)(?:\.(\d*))?$/);
+    if (!match) return null;
+    const integer = match[2].replace(/^0+(?=\d)/, '');
+    const fraction = (match[3] || '').replace(/0+$/, '');
+    const sign = match[1] === '-' && (integer !== '0' || fraction) ? '-' : '';
+    return sign + integer + (fraction ? `.${fraction}` : '');
+};
+
+export const parseProtocolEnumEntries = (rawScript) => {
+    const segments = Array.isArray(rawScript)
+        ? rawScript
+        : (typeof rawScript === 'string'
+            ? rawScript.replace(/\\\//g, '__SLASH__').split('/').map((s) => s.replace(/__SLASH__/g, '/'))
+            : []);
+    const entries = [];
+    segments.forEach((seg) => {
+        const clean = trimStr(seg, 240);
+        if (!clean) return;
+        const eqIdx = clean.indexOf('=');
+        if (eqIdx <= 0) return;
+        const code = clean.slice(0, eqIdx).trim();
+        const label = clean.slice(eqIdx + 1).trim();
+        if (!code || !label) return;
+        entries.push({
+            code,
+            numCode: normalizeProtocolEnumNumber(code),
+            label,
+        });
+    });
+    return entries;
+};
+
+export const decodeProtocolEnumText = (rawVal, enumEntries, { allowNumericFallback = true } = {}) => {
+    const cleanVal = trimStr(rawVal, 160);
+    if (!cleanVal || !Array.isArray(enumEntries) || enumEntries.length === 0) {
+        return { matched: false, text: cleanVal };
+    }
+    const exact = enumEntries.find((entry) => entry.code === cleanVal);
+    if (exact) {
+        return { matched: true, text: exact.label };
+    }
+    if (allowNumericFallback) {
+        const numVal = normalizeProtocolEnumNumber(cleanVal);
+        if (numVal !== null) {
+            const numHit = enumEntries.find((entry) => entry.numCode !== null && entry.numCode === numVal);
+            if (numHit) {
+                return { matched: true, text: numHit.label };
+            }
+        }
+    }
+    return { matched: false, text: cleanVal };
+};
+
+export const resolveProtocolPointRole = ({ rawDataType = '', enumEntries = [], unit = '' } = {}) => {
+    const dt = trimStr(rawDataType, 32);
+    const cleanUnit = trimStr(unit, 32);
+    const hasEnumEntries = Array.isArray(enumEntries) && enumEntries.length > 0;
+    // Protocol rule: DataType === "Enum" (\u679a\u4e3e) or non-empty enum script defines a Status;
+    // DataType === "Analog" (\u6a21\u62df\u91cf) or physical unit without enum script defines a Parameter.
+    if (hasEnumEntries) {
+        return { isEnum: true, isAnalog: false };
+    }
+    if (dt === '\u679a\u4e3e' || /^enum$/i.test(dt)) {
+        if (cleanUnit) {
+            return { isEnum: false, isAnalog: true };
+        }
+        return { isEnum: true, isAnalog: false };
+    }
+    if (dt === '\u6a21\u62df\u91cf' || /^analog$/i.test(dt) || Boolean(cleanUnit)) {
+        return { isEnum: false, isAnalog: true };
+    }
+    return { isEnum: false, isAnalog: false };
+};
+
+export const buildFullProtocolMetadata = (protocolResponse) => {
+    const normalizedItems = normalizeProtocol(protocolResponse);
+    const byComposite = new Map();
+    const byCodeAndKey = new Map();
+    const byKeyOnly = new Map();
+
+    const registerParamMeta = ({ protocolCode, comType, keyName, dataType, rawEnumScript, unit }) => {
+        const cleanKey = trimStr(keyName, 160);
+        if (!cleanKey) return;
+        const cleanCode = trimStr(protocolCode, 64);
+        const cleanCmd = trimStr(comType, 32);
+        const cleanDt = trimStr(dataType, 32);
+        const enumEntries = parseProtocolEnumEntries(rawEnumScript);
+        const cleanUnit = enumEntries.length > 0 ? '' : trimStr(unit, 32);
+        const role = resolveProtocolPointRole({
+            rawDataType: cleanDt,
+            enumEntries,
+            unit: cleanUnit,
+        });
+        const meta = {
+            protocolCode: cleanCode,
+            comType: cleanCmd,
+            keyName: cleanKey,
+            dataType: cleanDt,
+            enumEntries,
+            unit: cleanUnit,
+            isEnum: role.isEnum || (enumEntries.length === 0 && !role.isAnalog ? false : role.isEnum),
+            isAnalog: role.isAnalog || (!role.isEnum && enumEntries.length === 0),
+        };
+        if (cleanCode && cleanCmd) {
+            byComposite.set(`${cleanCode}\u0000${cleanCmd}\u0000${cleanKey}`, meta);
+        }
+        if (cleanCode && !byCodeAndKey.has(`${cleanCode}\u0000${cleanKey}`)) {
+            byCodeAndKey.set(`${cleanCode}\u0000${cleanKey}`, meta);
+        }
+        if (!byKeyOnly.has(cleanKey) || (meta.enumEntries.length > 0 && byKeyOnly.get(cleanKey).enumEntries.length === 0)) {
+            byKeyOnly.set(cleanKey, meta);
+        }
+    };
+
+    // Seed from normalizedProtocol items first (covers both V1 ProtocolData and V2 parseModels enum items)
+    (Array.isArray(normalizedItems) ? normalizedItems : []).forEach((item) => {
+        if (!item || !item.keyName) return;
+        registerParamMeta({
+            protocolCode: item.ProtocolCode,
+            comType: item.comType,
+            keyName: item.keyName,
+            dataType: item.dataType,
+            rawEnumScript: item.keyDesc,
+            unit: '',
+        });
+    });
+
+    // Also parse ALL V2 parseModels & V1 ProtocolData parameters so analog points (with or without units) are indexed
+    const rawList = Array.isArray(protocolResponse && protocolResponse.data)
+        ? protocolResponse.data
+        : [];
+    const visitV2Object = (obj, fallbackCode = '') => {
+        if (!obj || typeof obj !== 'object') return false;
+        if (Array.isArray(obj)) {
+            let hit = false;
+            obj.forEach((el) => { if (visitV2Object(el, fallbackCode)) hit = true; });
+            return hit;
+        }
+        if (!Array.isArray(obj.parseModels)) return false;
+        const code = fallbackCode
+            || (obj.protocolMeta && obj.protocolMeta.ProtocolCode)
+            || obj.ProtocolCode
+            || '';
+        obj.parseModels.forEach((model) => {
+            if (!model) return;
+            const cmdType = model.CommandType != null ? String(model.CommandType) : '';
+            (Array.isArray(model.Params) ? model.Params : []).forEach((param) => {
+                if (!param) return;
+                const keyName = trimStr(param.AlarmKey || param.ParamName, 160);
+                if (!keyName) return;
+                const rawUnit = typeof param.Unit === 'string' ? param.Unit.trim() : '';
+                const rawDataList = typeof param.DataList === 'string' ? param.DataList.trim() : '';
+                const unitHasEnum = rawUnit.indexOf('=') > 0;
+                const listHasEnum = rawDataList.indexOf('=') > 0;
+                registerParamMeta({
+                    protocolCode: code,
+                    comType: cmdType,
+                    keyName,
+                    dataType: param.DataType != null ? String(param.DataType) : '',
+                    rawEnumScript: listHasEnum ? rawDataList : (unitHasEnum ? rawUnit : ''),
+                    unit: unitHasEnum ? '' : rawUnit,
+                });
+            });
+        });
+        return true;
+    };
+
+    rawList.forEach((record) => {
+        if (!record || typeof record !== 'object') return;
+        const code = trimStr(record.ProtocolCode, 64);
+        if (visitV2Object(record, code)) return;
+        const rawJsonStr = typeof record.ProtocolJson === 'string' && record.ProtocolJson.trim()
+            ? record.ProtocolJson
+            : (typeof record.ProtocolData === 'string' ? record.ProtocolData : '');
+        const parsedJson = parseDeviceDataJson(rawJsonStr);
+        if (parsedJson && visitV2Object(parsedJson, code)) return;
+
+        if (typeof record.ProtocolData === 'string' && record.ProtocolData.includes('&')) {
+            const commands = record.ProtocolData.includes('|')
+                ? record.ProtocolData.split('|')
+                : [record.ProtocolData];
+            commands.forEach((cmdStr) => {
+                const parts = cmdStr.split('&');
+                if (parts.length < 3 || !parts[1] || !parts[2]) return;
+                const cmdType = trimStr(parts[0], 32);
+                const dealType = parts[1].includes('<') ? parts[1].split('<')[0] : parts[1];
+                const descIdx = ['2', '4'].includes(dealType) ? 2 : (['3', '5', '8'].includes(dealType) ? 4 : 3);
+                parts[2].split(':').forEach((paramStr) => {
+                    if (!paramStr) return;
+                    const pParts = paramStr.split(',');
+                    const keyName = trimStr(pParts[1], 160);
+                    if (!keyName) return;
+                    const descField = trimStr(pParts[descIdx], 240);
+                    const hasEnum = descField.indexOf('=') > 0;
+                    registerParamMeta({
+                        protocolCode: code,
+                        comType: cmdType,
+                        keyName,
+                        dataType: trimStr(pParts[pParts.length - 1], 32),
+                        rawEnumScript: hasEnum ? descField : '',
+                        unit: hasEnum ? '' : descField,
+                    });
+                });
+            });
+        }
+    });
+
+    return {
+        normalizedItems,
+        byComposite,
+        byCodeAndKey,
+        byKeyOnly,
+    };
+};
+
+export const buildSnmpMetadataIndex = (snmpRows) => {
+    const byDevAndKey = new Map();
+    const byKey = new Map();
+    (Array.isArray(snmpRows) ? snmpRows : []).forEach((row) => {
+        if (!row || typeof row !== 'object') return;
+        const oidName = trimStr(row.OIDName !== undefined ? row.OIDName : row.ParamName, 160);
+        if (!oidName) return;
+        const devId = trimStr(row.DevID !== undefined ? row.DevID : row.DevId, 64);
+        const dataType = trimStr(row.DataType !== undefined ? row.DataType : row.dataType, 32);
+        const rawList = typeof row.DataList === 'string' ? row.DataList : '';
+        const enumEntries = parseProtocolEnumEntries(rawList);
+        const cleanUnit = enumEntries.length > 0 ? '' : trimStr(row.Unit !== undefined ? row.Unit : row.unit, 32);
+        const role = resolveProtocolPointRole({
+            rawDataType: dataType,
+            enumEntries,
+            unit: cleanUnit,
+        });
+        const meta = {
+            devId,
+            keyName: oidName,
+            dataType,
+            enumEntries,
+            unit: cleanUnit,
+            isEnum: role.isEnum,
+            isAnalog: role.isAnalog,
+        };
+        if (devId) {
+            byDevAndKey.set(`${devId}\u0000${oidName}`, meta);
+        }
+        if (!byKey.has(oidName) || (meta.enumEntries.length > 0 && byKey.get(oidName).enumEntries.length === 0)) {
+            byKey.set(oidName, meta);
+        }
+    });
+    return { byDevAndKey, byKey };
+};
+
+export const loadProtocolMetadataForHost = async (host, requester) => {
     const cached = protocolCacheByHost.get(host);
-    if (cached && Date.now() - cached.loadedAt < 120000) {
-        return cached.items;
+    if (cached && Date.now() - cached.loadedAt < PROTOCOL_META_TTL_MS) {
+        return cached.meta;
     }
     try {
         const res = await requester(host, 'GetDeviceProtocolListKey', { ComboBox: 'all' });
         if (res && Number(res.code) === 100) {
-            const items = normalizeProtocol(res);
-            protocolCacheByHost.set(host, { items, loadedAt: Date.now() });
-            return items;
+            const meta = buildFullProtocolMetadata(res);
+            protocolCacheByHost.set(host, { meta, loadedAt: Date.now() });
+            return meta;
         }
     } catch (err) {
-        // Ignore protocol metadata error and fall back to raw values
+        // Ignore protocol metadata error and fall back to cached or empty metadata
     }
-    return cached ? cached.items : [];
+    return cached ? cached.meta : buildFullProtocolMetadata({ data: [] });
 };
 
-const translateProtocolEnumValue = (rawVal, pointKey, cmdType, protocolCode, normalizedProtocolItems) => {
-    const { valueText, unit } = splitEmbeddedUnit(rawVal);
-    if (!Array.isArray(normalizedProtocolItems) || normalizedProtocolItems.length === 0) {
-        return { valueText, unit };
-    }
-    const matched = normalizedProtocolItems.find((item) => (
-        item
-        && item.keyName === pointKey
-        && (!protocolCode || !item.ProtocolCode || item.ProtocolCode === protocolCode)
-        && (!cmdType || !item.comType || item.comType === String(cmdType))
+export const loadNormalizedProtocolForHost = async (host, requester) => {
+    const meta = await loadProtocolMetadataForHost(host, requester);
+    return meta.normalizedItems;
+};
+
+export const loadSnmpMetadataForDevices = async (host, devIds, requester) => {
+    const cleanIds = Array.from(new Set(
+        (Array.isArray(devIds) ? devIds : [])
+            .map((id) => trimStr(id, 64))
+            .filter(Boolean)
     ));
-    if (matched && Array.isArray(matched.keyDesc)) {
-        for (let i = 0; i < matched.keyDesc.length; i += 1) {
-            const pair = matched.keyDesc[i].split('=');
-            if (pair.length >= 2 && pair[0].trim() === valueText) {
-                return { valueText: pair.slice(1).join('=').trim(), unit: '' };
-            }
+    if (cleanIds.length === 0) {
+        return buildSnmpMetadataIndex([]);
+    }
+    let hostCache = snmpCacheByHost.get(host);
+    if (!hostCache) {
+        hostCache = new Map();
+        snmpCacheByHost.set(host, hostCache);
+    }
+    const now = Date.now();
+    const missingIds = cleanIds.filter((id) => {
+        const entry = hostCache.get(id);
+        return !entry || (now - entry.loadedAt >= PROTOCOL_META_TTL_MS);
+    });
+
+    if (missingIds.length > 0) {
+        try {
+            const res = await requester(host, 'GetSnmpParamListKey', {
+                DevIDs: missingIds.join(','),
+                ComboBox: 'all',
+            });
+            const rows = res && Number(res.code) === 100 && Array.isArray(res.data) ? res.data : [];
+            const rowsByDev = new Map();
+            missingIds.forEach((id) => rowsByDev.set(id, []));
+            const untaggedRows = [];
+            rows.forEach((row) => {
+                if (!row || typeof row !== 'object') return;
+                const rowDevId = trimStr(row.DevID !== undefined ? row.DevID : row.DevId, 64);
+                if (rowDevId && rowsByDev.has(rowDevId)) {
+                    rowsByDev.get(rowDevId).push(row);
+                } else if (rowDevId) {
+                    if (!rowsByDev.has(rowDevId)) rowsByDev.set(rowDevId, []);
+                    rowsByDev.get(rowDevId).push(row);
+                } else {
+                    untaggedRows.push(row);
+                }
+            });
+            rowsByDev.forEach((devRows, id) => {
+                hostCache.set(id, {
+                    rows: untaggedRows.length > 0 ? devRows.concat(untaggedRows) : devRows,
+                    loadedAt: now,
+                });
+            });
+        } catch (err) {
+            missingIds.forEach((id) => {
+                if (!hostCache.has(id)) {
+                    hostCache.set(id, { rows: [], loadedAt: now });
+                }
+            });
         }
     }
-    return { valueText, unit };
+
+    const mergedRows = [];
+    cleanIds.forEach((id) => {
+        const entry = hostCache.get(id);
+        if (entry && Array.isArray(entry.rows) && entry.rows.length > 0) {
+            mergedRows.push(...entry.rows);
+        }
+    });
+    return buildSnmpMetadataIndex(mergedRows);
 };
 
-export const buildDevicePointMapFromCommandRows = (commandRows, normalizedProtocolItems) => {
+const lookupPointProtocolMeta = ({ devId, pointKey, cmdType, protocolCode, normalizedProtocolItems, protocolMeta, snmpMeta }) => {
+    const cleanDev = trimStr(devId, 64);
+    const cleanKey = trimStr(pointKey, 160);
+    const cleanCmd = trimStr(cmdType, 32);
+    const cleanCode = trimStr(protocolCode, 64);
+
+    if (snmpMeta && snmpMeta.byDevAndKey) {
+        const byDev = cleanDev ? snmpMeta.byDevAndKey.get(`${cleanDev}\u0000${cleanKey}`) : null;
+        if (byDev) return byDev;
+        if (cleanCmd === '3' && snmpMeta.byKey && snmpMeta.byKey.has(cleanKey)) {
+            return snmpMeta.byKey.get(cleanKey);
+        }
+    }
+
+    if (protocolMeta && protocolMeta.byComposite) {
+        if (cleanCode && cleanCmd) {
+            const exact = protocolMeta.byComposite.get(`${cleanCode}\u0000${cleanCmd}\u0000${cleanKey}`);
+            if (exact) return exact;
+        }
+        if (cleanCode) {
+            const byCode = protocolMeta.byCodeAndKey.get(`${cleanCode}\u0000${cleanKey}`);
+            if (byCode) return byCode;
+        }
+        if (!cleanCode && protocolMeta.byKeyOnly.has(cleanKey)) {
+            return protocolMeta.byKeyOnly.get(cleanKey);
+        }
+    }
+
+    if (Array.isArray(normalizedProtocolItems) && normalizedProtocolItems.length > 0) {
+        const matched = normalizedProtocolItems.find((item) => (
+            item
+            && item.keyName === cleanKey
+            && (!cleanCode || !item.ProtocolCode || item.ProtocolCode === cleanCode)
+            && (!cleanCmd || !item.comType || item.comType === String(cleanCmd))
+        ));
+        if (matched) {
+            const enumEntries = parseProtocolEnumEntries(matched.keyDesc);
+            return {
+                keyName: cleanKey,
+                dataType: trimStr(matched.dataType, 32),
+                enumEntries,
+                unit: '',
+                isEnum: true,
+                isAnalog: false,
+            };
+        }
+    }
+
+    if (snmpMeta && snmpMeta.byKey && snmpMeta.byKey.has(cleanKey)) {
+        return snmpMeta.byKey.get(cleanKey);
+    }
+
+    return null;
+};
+
+export const buildDevicePointMapFromCommandRows = (
+    commandRows,
+    normalizedProtocolItems,
+    protocolMeta = null,
+    snmpMeta = null
+) => {
     const byDeviceId = new Map();
     (Array.isArray(commandRows) ? commandRows : []).forEach((row) => {
         if (!row) return;
@@ -416,19 +792,51 @@ export const buildDevicePointMapFromCommandRows = (commandRows, normalizedProtoc
         Object.keys(parsed).forEach((rawKey) => {
             const pointKey = trimStr(rawKey, 160);
             if (!pointKey) return;
-            const translated = translateProtocolEnumValue(
-                parsed[rawKey],
+            const split = splitEmbeddedUnit(parsed[rawKey]);
+            const meta = lookupPointProtocolMeta({
+                devId,
                 pointKey,
                 cmdType,
                 protocolCode,
-                normalizedProtocolItems
-            );
+                normalizedProtocolItems,
+                protocolMeta,
+                snmpMeta,
+            });
+
+            let valueText = split.valueText;
+            let unit = split.unit;
+            let isEnum = false;
+            let isAnalog = false;
+            let dataType = '';
+
+            if (meta) {
+                dataType = meta.dataType || '';
+                isEnum = Boolean(meta.isEnum);
+                isAnalog = Boolean(meta.isAnalog);
+                if (Array.isArray(meta.enumEntries) && meta.enumEntries.length > 0) {
+                    const decoded = decodeProtocolEnumText(split.valueText, meta.enumEntries, {
+                        allowNumericFallback: dataType !== '3',
+                    });
+                    valueText = decoded.text;
+                    unit = '';
+                    isEnum = true;
+                    isAnalog = false;
+                } else if (isEnum) {
+                    unit = '';
+                } else if (!unit && meta.unit) {
+                    unit = meta.unit;
+                }
+            }
+
             pointMap.set(pointKey, {
                 pointKey,
                 cmdType,
                 rawValue: parsed[rawKey],
-                valueText: translated.valueText,
-                unit: translated.unit,
+                valueText,
+                unit,
+                dataType,
+                isEnum,
+                isAnalog,
             });
         });
     });
@@ -466,34 +874,51 @@ export const buildAlarmsByDeviceId = (alarmRows) => {
     return byDevId;
 };
 
+const ANALOG_METRIC_NAME_RE = /\u9608\u503c|\u95e8\u9650|\u4e0a\u9650|\u4e0b\u9650|\u9ad8\u9650|\u4f4e\u9650|\u8bbe\u5b9a|\u6570\u76ee|\u6570\u91cf|\u6b21\u6570|\u65f6\u95f4|\u65f6\u957f|\u5bff\u547d|\u8f6c\u901f|\u5f00\u5ea6|\u8f93\u51fa|\u9891\u7387|\u7535\u538b|\u7535\u6d41|\u529f\u7387|\u7535\u80fd|\u6e29\u5ea6|\u6e7f\u5ea6|\u8d1f\u8f7d|\u5e26\u8f7d|\u7578\u53d8\u7387|\u5185\u963b|\u5bb9\u91cf|threshold|limit|setpoint|count|runtime|hours|speed|opening|freq|volt|current|power|energy|temp|hum|load|thd/i;
+
 export const classifyTelemetryMetricCategory = ({
     cmdType = '',
     pointKey = '',
     label = '',
     valueText = '',
     unit = '',
+    isEnum = false,
+    isAnalog = false,
+    dataType = '',
 } = {}) => {
+    // 1. Authoritative protocol DataType & Enum Script classification:
+    //    DataType === "Enum" (\u679a\u4e3e) or enum script -> Status;
+    //    DataType === "Analog" (\u6a21\u62df\u91cf) -> Parameter.
+    if (isEnum === true) return 'status';
+    if (isAnalog === true) return 'param';
+    const cleanDt = trimStr(dataType, 32);
+    const cleanUnit = trimStr(unit, 32);
+    if (cleanDt === '\u679a\u4e3e' || /^enum$/i.test(cleanDt)) {
+        return cleanUnit ? 'param' : 'status';
+    }
+    if (cleanDt === '\u6a21\u62df\u91cf' || /^analog$/i.test(cleanDt)) {
+        return 'param';
+    }
+
+    // 2. Fallback only when protocol metadata is absent:
+    //    Any physical measurement unit or analog threshold/count/runtime/speed metric is a Parameter.
+    if (cleanUnit) return 'param';
     const text = `${pointKey || ''} ${label || ''}`;
-    if (/\u544a\u8b66|\u62a5\u8b66|\u6545\u969c|\u8fc7\u8f7d|\u5f02\u5e38|\u8d85\u9650|\u4fdd\u62a4|\u6389\u7535|\u6f0f\u6c34|\u62a5\u9519|\u65ad\u7535|\u5931\u6548|\u635f\u574f|alarm|fault|error|warn|overload|trip|fail/i.test(text)) {
-        return 'alarm';
-    }
-    if (/\u72b6\u6001|\u5f00\u5173|\u662f\u5426|\u8fd0\u884c|\u542f\u505c|\u6a21\u5f0f|\u624b\u81ea\u52a8|\u5728\u7ebf|\u79bb\u7ebf|status|state|switch|mode|enable|run/i.test(text)) {
-        return 'status';
-    }
+    if (ANALOG_METRIC_NAME_RE.test(text)) return 'param';
+
     const typeUpper = trimStr(cmdType, 32).toUpperCase();
     const prefix = typeUpper.charAt(0);
-    // DCIM convention: A=parameter (analog), B=status (state), C=alarm
-    if (prefix === 'C') return 'alarm';
-    if (prefix === 'B') return 'status';
+    // DCIM serial command convention: A=parameter (analog), B=status (state), C=alarm/discrete
+    if (prefix === 'B' || prefix === 'C') return 'status';
     if (prefix === 'A') return 'param';
 
     const cleanVal = trimStr(valueText, 64);
     const hasNumericVal = cleanVal !== '' && cleanVal !== '--' && Number.isFinite(Number(cleanVal.replace(/,/g, '')));
-    if (
-        !hasNumericVal
-        && !unit
-        && /^(\u662f|\u5426|\u5f00|\u5173|\u5f00\u673a|\u5173\u673a|\u6b63\u5e38|\u5f02\u5e38|\u8fd0\u884c|\u505c\u6b62|\u5408\u95f8|\u5206\u95f8|\u5728\u7ebf|\u79bb\u7ebf|\u6709|\u65e0|on|off|true|false|yes|no|normal|open|close|running|stopped)$/i.test(cleanVal)
-    ) {
+    // Non-numeric decoded enum text (e.g. "Normal", "Cooling & Dehumidify", "On") is a Status
+    if (cleanVal !== '' && cleanVal !== '--' && !hasNumericVal) {
+        return 'status';
+    }
+    if (/\u544a\u8b66|\u62a5\u8b66|\u6545\u969c|\u5f02\u5e38|\u72b6\u6001|\u5f00\u5173|\u4f7f\u80fd|\u6a21\u5f0f|\u5728\u7ebf|\u79bb\u7ebf|alarm|fault|status|state|switch|mode|enable/i.test(text)) {
         return 'status';
     }
     return 'param';
@@ -534,7 +959,11 @@ export const resolveMetricsForBinding = (binding, pointMap, alarms = [], targetT
         return configured.map((m) => {
             const hit = pointMap ? pointMap.get(m.pointKey) : null;
             const valueText = hit && hit.valueText !== '' ? hit.valueText : '--';
-            const unit = m.unit || (hit && hit.unit) || '';
+            const isEnum = Boolean(hit && hit.isEnum);
+            const isAnalog = Boolean(hit && hit.isAnalog);
+            const dataType = (hit && hit.dataType) || '';
+            const rawUnit = m.unit || (hit && hit.unit) || '';
+            const unit = isEnum || POWER_FACTOR_EXCLUDE_RE.test(m.pointKey) ? '' : rawUnit;
             const cmdType = (hit && hit.cmdType) || m.cmdType || '';
             const isAlarm = isPointInAlarm(m.pointKey);
             return {
@@ -543,12 +972,18 @@ export const resolveMetricsForBinding = (binding, pointMap, alarms = [], targetT
                 valueText,
                 unit,
                 cmdType,
+                dataType,
+                isEnum,
+                isAnalog,
                 category: classifyTelemetryMetricCategory({
                     cmdType,
                     pointKey: m.pointKey,
                     label: m.label || m.pointKey,
                     valueText,
                     unit,
+                    isEnum,
+                    isAnalog,
+                    dataType,
                     isAlarm,
                 }),
                 formatted: valueText === '--' ? '--' : (unit ? `${valueText} ${unit}` : valueText),
@@ -565,7 +1000,11 @@ export const resolveMetricsForBinding = (binding, pointMap, alarms = [], targetT
     return autoPicked.map((m) => {
         const hit = pointMap.get(m.pointKey);
         const valueText = hit && hit.valueText !== '' ? hit.valueText : '--';
-        const unit = m.unit || (hit && hit.unit) || '';
+        const isEnum = Boolean(hit && hit.isEnum);
+        const isAnalog = Boolean(hit && hit.isAnalog);
+        const dataType = (hit && hit.dataType) || '';
+        const rawUnit = (hit && hit.unit) || m.unit || '';
+        const unit = isEnum || POWER_FACTOR_EXCLUDE_RE.test(m.pointKey) ? '' : rawUnit;
         const cmdType = (hit && hit.cmdType) || m.cmdType || '';
         const isAlarm = isPointInAlarm(m.pointKey);
         return {
@@ -574,12 +1013,18 @@ export const resolveMetricsForBinding = (binding, pointMap, alarms = [], targetT
             valueText,
             unit,
             cmdType,
+            dataType,
+            isEnum,
+            isAnalog,
             category: classifyTelemetryMetricCategory({
                 cmdType,
                 pointKey: m.pointKey,
                 label: m.label || m.pointKey,
                 valueText,
                 unit,
+                isEnum,
+                isAnalog,
+                dataType,
                 isAlarm,
             }),
             formatted: valueText === '--' ? '--' : (unit ? `${valueText} ${unit}` : valueText),

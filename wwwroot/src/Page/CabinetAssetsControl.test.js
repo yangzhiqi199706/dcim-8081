@@ -168,3 +168,30 @@ test('maintenance status filtering and CSV use verified per-asset repair states 
     act(()=>Simulate.change(filter,{target:{value:'all'}}));expect(host.querySelector('tbody').textContent).toContain(t('cabinetAssets.workflow_unverified'));
     expect(host.textContent).toContain(t('cabinetAssets.workflowPartial'));
 });
+
+test('asset detail renders edit buttons for department and person and hides them in read-only drilldown', async () => {
+    loadCabinetAssetDetail.mockResolvedValue({ AssetsNumber: 'N12', AssetsDescribe: 'Details', DeptName: 'IT Dept', PersonName: 'Alice' });
+    await act(async () => root.render(<CabinetAssetsControl config={{ cabinetId: '7' }} />));
+    await act(async () => Simulate.click(host.querySelector('.cabinet-assets-card')));
+    await act(async () => Simulate.click(host.querySelector('[data-cabinet-asset="12"]')));
+    const deptEdit = host.querySelector('[data-owner-edit="DeptName"]');
+    const personEdit = host.querySelector('[data-owner-edit="PersonName"]');
+    expect(deptEdit).not.toBeNull();
+    expect(personEdit).not.toBeNull();
+    expect(deptEdit.textContent).toBe(t('cabinetAssets.ownerEditAction'));
+    expect(personEdit.textContent).toBe(t('cabinetAssets.ownerEditAction'));
+    await act(async () => Simulate.click(deptEdit));
+    expect(host.textContent).toContain(t('cabinetAssets.ownerEditTitle'));
+
+    const editAssetBtn = host.querySelector('[data-asset-edit="12"]');
+    expect(editAssetBtn).not.toBeNull();
+    expect(editAssetBtn.textContent).toBe(t('cabinetAssets.editAssetAction'));
+    await act(async () => Simulate.click(editAssetBtn));
+    expect(host.textContent).toContain(t('cabinetAssets.editAssetTitle'));
+
+    await act(async () => root.render(<CabinetAssetsControl config={{ cabinetId: '7' }} onCloseDetails={() => {}} />));
+    await act(async () => Simulate.click(host.querySelector('[data-cabinet-asset="12"]')));
+    expect(host.querySelector('[data-owner-edit="DeptName"]')).toBeNull();
+    expect(host.querySelector('[data-owner-edit="PersonName"]')).toBeNull();
+    expect(host.querySelector('[data-asset-edit="12"]')).toBeNull();
+});

@@ -54,6 +54,13 @@ import {
     reconcilePreviewElements,
     selectPreviewSources
 } from './previewIncrementalRender';
+import {
+    HISTORY_PARAM_SESSION_CACHE_TTL_MS,
+    buildHistoryParamSessionCacheKey,
+    buildHistorySessionCacheKey,
+    buildSpareHistorySignature,
+    defaultPreviewSessionCache,
+} from './previewSessionCache';
 import { buildMainApiUrl } from '../config/endpoints';
 import { getLogoConfig, persistLogoRuntimeConfig } from '../config/logoConfig';
 import { applyGlobalDataSourceToShapes, readGlobalDataSource } from '../Assets/globalDataSource';
@@ -125,6 +132,14 @@ function PreviewApp() {
     const carouselOverlayRef = useRef(null);
     const displayActiveRef = useRef(true);
     const wakeUpRefreshRef = useRef(null);
+    const wakeUpTimerRef = useRef(null);
+
+    const clearWakeUpTimer = useCallback(() => {
+        if (wakeUpTimerRef.current !== null) {
+            clearTimeout(wakeUpTimerRef.current);
+            wakeUpTimerRef.current = null;
+        }
+    }, []);
 
     useEffect(() => {
         currentTitleRef.current = currentTitle;
@@ -252,8 +267,18 @@ function PreviewApp() {
                 const wasActive = displayActiveRef.current;
                 displayActiveRef.current = activeState;
                 setDisplayFrameActive(activeState);
-                if (!wasActive && activeState && typeof wakeUpRefreshRef.current === 'function') {
-                    wakeUpRefreshRef.current();
+                if (!activeState) {
+                    clearWakeUpTimer();
+                } else if (!wasActive) {
+                    clearWakeUpTimer();
+                    // Defer wakeup refresh briefly so parent tab shells (e.g. xadmin add_tab with is_refresh=true)
+                    // that immediately reload iframe.src do not fire doomed XHR requests that show as canceled.
+                    wakeUpTimerRef.current = setTimeout(() => {
+                        wakeUpTimerRef.current = null;
+                        if (displayActiveRef.current && typeof wakeUpRefreshRef.current === 'function') {
+                            wakeUpRefreshRef.current();
+                        }
+                    }, 80);
                 }
                 return;
             }
@@ -272,9 +297,19 @@ function PreviewApp() {
                 }));
             }
         };
+        const onBeforeUnload = () => {
+            clearWakeUpTimer();
+        };
         window.addEventListener('message', onMessage);
-        return () => window.removeEventListener('message', onMessage);
-    }, []);
+        window.addEventListener('beforeunload', onBeforeUnload);
+        window.addEventListener('pagehide', onBeforeUnload);
+        return () => {
+            clearWakeUpTimer();
+            window.removeEventListener('message', onMessage);
+            window.removeEventListener('beforeunload', onBeforeUnload);
+            window.removeEventListener('pagehide', onBeforeUnload);
+        };
+    }, [clearWakeUpTimer]);
 
     useEffect(() => {
         if (!isSwiper || typeof window === 'undefined' || !window.parent || window.parent === window) {
@@ -650,7 +685,22 @@ function PreviewApp() {
                 });
             }
             // Comment translated to English.
-            const getpro = async groups => {
+            const getpro = async (groups, forceRefresh = false) => {
+                const hostKeys = Object.keys(groups || {});
+                if (hostKeys.length === 1) {
+                    const onlyHost = hostKeys[0];
+                    return defaultPreviewSessionCache.getOrFetchProtocol(
+                        onlyHost,
+                        () => requestDataSourceGroups(
+                            groups,
+                            'GetDeviceProtocolListKey',
+                            () => ({ ComboBox: 'all' }),
+                            requestFromDataSource
+                        ),
+                        PreviewDeal.normalizeProtocol,
+                        { forceRefresh }
+                    );
+                }
                 return requestDataSourceGroups(
                     groups,
                     'GetDeviceProtocolListKey',
@@ -686,14 +736,14 @@ function PreviewApp() {
                     'GetSnmpParamListKey',
                     group => group.snmpDeviceIds.length > 0 ? {
                         DevIDs: group.snmpDeviceIds.join(','),
-                        DataType: t('auto.k0335'),
+                        DataType: '\u679a\u4e3e',
                         ComboBox: 'all'
                     } : null,
                     requestFromDataSource
                 );
             }
             // Comment translated to English.
-            const getHistoryData = async groups => {
+            const fetchHistoryDataRaw = async groups => {
                 let waitHistoryData = await requestDataSourceGroups(
                     groups,
                     'GetHistoryAlarmsKey',
@@ -710,24 +760,12 @@ function PreviewApp() {
                     },
                     requestFromDataSource
                 );
-                // Comment translated to English.
-                // console.log(DevSpareID)
-                // console.log(DevSpareID.length)
                 if (groups[''] && DevSpareID) {
-                    // Comment translated to English.
                     for (var kes in DevSpareID) {
-                        // DevSpareID[serverIP] = {
-                        //     devkey: [],
-                        //     cmdtype: [],
-                        //     devTodev: [],
-                        //     serverIP: serverIP
-                        // };
-                        // Comment translated to English.
-
                         let spareUrl = buildMainApiUrl('GetHistoryAlarmsKey', kes);
                         let spareDevId = [...new Set(DevSpareID[kes].devkey)];
                         let spareDevCmd = [...new Set(DevSpareID[kes].cmdtype)];
-                        let spareMap = [...new Set(DevSpareID[kes].devTodev)];// Comment translated to English.
+                        let spareMap = [...new Set(DevSpareID[kes].devTodev)];
                         let spareObj = {};
                         spareMap.forEach(item => {
                             const [key, value] = item.split('-');
@@ -735,8 +773,6 @@ function PreviewApp() {
                         });
                         console.log(t('auto.k0336'))
                         console.log(spareUrl)
-                        // console.log(spareDevId)
-                        // console.log(spareDevCmd)
                         console.log(spareObj)
 
                         let spareRes = await httpsend.handlePostSubmit(spareUrl, {
@@ -763,10 +799,26 @@ function PreviewApp() {
                 return waitHistoryData && waitHistoryData.data
                     ? waitHistoryData
                     : createEmptyPreviewResponse();
+            };
+
+            const getHistoryData = async (groups, forceRefresh = false) => {
+                const hostKeys = Object.keys(groups || {});
+                if (hostKeys.length === 1) {
+                    const onlyHost = hostKeys[0];
+                    const group = groups[onlyHost];
+                    const spareSig = onlyHost === '' ? buildSpareHistorySignature(DevSpareID) : '';
+                    const cacheKey = buildHistorySessionCacheKey(onlyHost, group, getDateTime(new Date()), spareSig);
+                    return defaultPreviewSessionCache.getOrFetchHistory(
+                        cacheKey,
+                        () => fetchHistoryDataRaw(groups),
+                        { forceRefresh }
+                    );
+                }
+                return fetchHistoryDataRaw(groups);
             }
             // Comment translated to English.
-            const getHistoryParamData = async groups => {
-                return requestDataSourceGroups(
+            const getHistoryParamData = async (groups, forceRefresh = false) => {
+                const fetchRaw = () => requestDataSourceGroups(
                     groups,
                     'GetParamDayListKey',
                     group => {
@@ -781,6 +833,17 @@ function PreviewApp() {
                     },
                     requestFromDataSource
                 );
+                const hostKeys = Object.keys(groups || {});
+                if (hostKeys.length === 1) {
+                    const onlyHost = hostKeys[0];
+                    const cacheKey = buildHistoryParamSessionCacheKey(onlyHost, groups[onlyHost], getDateTime(new Date()));
+                    return defaultPreviewSessionCache.getOrFetchHistory(
+                        cacheKey,
+                        fetchRaw,
+                        { forceRefresh, ttlMs: HISTORY_PARAM_SESSION_CACHE_TTL_MS }
+                    );
+                }
+                return fetchRaw();
             }
 
             // Comment translated to English.
@@ -829,12 +892,12 @@ function PreviewApp() {
                 const groups = { [host]: dataSourceGroups[host] };
                 const task = (key, fetch) => ({ key, run: () => fetch(groups), fallback: createEmptyPreviewResponse });
                 const batchResult = await runPreviewDataBatchWithStatus([
-                    options.protocol && !thermalOnly && task('protocol', getpro),
+                    options.protocol && !thermalOnly && task('protocol', (g) => getpro(g, Boolean(options.forceProtocol))),
                     options.realtime && monitoredHosts.has(host) && task('connection', getConnections),
                     options.realtime && task('realtime', getAllcom),
                     options.snmp && task('snmp', getSnmpParamData),
-                    options.history && task('history', getHistoryData),
-                    options.historyParam && task('historyParam', getHistoryParamData),
+                    options.history && task('history', (g) => getHistoryData(g, Boolean(options.forceHistory))),
+                    options.historyParam && task('historyParam', (g) => getHistoryParamData(g, Boolean(options.forceHistoryParam))),
                     options.param && task('param', getParamData),
                     options.alarm && task('alarm', getAlarmData)
                 ]);
@@ -861,7 +924,7 @@ function PreviewApp() {
             });
 
             const syncSlaveIdConfig = async () => {
-                let res = await httpsend.getData('GetLogoKey', {})
+                let res = await defaultPreviewSessionCache.getOrFetchLogo(() => httpsend.getData('GetLogoKey', {}));
                 if (isDisposed) return;
                 const logoData = getLogoConfig(res);
                 if (!logoData) return;
@@ -973,9 +1036,9 @@ function PreviewApp() {
                     }
                 });
             };
-            const refreshHistory = () => states.forEach((state, host) => {
+            const refreshHistory = (forceHistory = false) => states.forEach((state, host) => {
                 if (dataSourceGroups[host].historyDeviceIds.length || (!host && Object.keys(DevSpareID).length)) {
-                    void loadPreviewData(state.channels.background, { host, history: true });
+                    void loadPreviewData(state.channels.background, { host, history: true, forceHistory });
                 }
             });
             const refreshDaily = () => {
@@ -1007,7 +1070,7 @@ function PreviewApp() {
                         if (!displayActiveRef.current || carouselOverlayRef.current || (typeof document !== 'undefined' && document.hidden)) {
                             return;
                         }
-                        refreshHistory();
+                        refreshHistory(true);
                     }, 600000);
                 }
 
@@ -1118,8 +1181,19 @@ function PreviewApp() {
                     Object.keys(dataSourceGroups).forEach(host => {
                         if (!host && !localRequired) return;
                         states.set(host, createSourceState());
-                        states.get(host).alarmScope = previewAlarmScope(dynamicSources, dataSourceGroups[host]);
-                        states.get(host).normalizeProtocol = PreviewDeal.createProtocolNormalizer();
+                        const hostState = states.get(host);
+                        hostState.alarmScope = previewAlarmScope(dynamicSources, dataSourceGroups[host]);
+                        const baseNormalizer = PreviewDeal.createProtocolNormalizer();
+                        const cachedProto = !thermalOnly ? defaultPreviewSessionCache.peekProtocol(host) : null;
+                        if (cachedProto && cachedProto.response) {
+                            hostState.data.protocol = cachedProto.response;
+                            hostState.ready.add('protocol');
+                        }
+                        hostState.normalizeProtocol = (proto) => (
+                            cachedProto && cachedProto.normalized && proto === cachedProto.response
+                                ? cachedProto.normalized
+                                : baseNormalizer(proto)
+                        );
                     });
                     startPreviewRefreshTimers();
                     triggerRealtimeRefresh(true);

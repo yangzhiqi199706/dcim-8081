@@ -171,6 +171,175 @@ const scanShapeBindGroups = (shapes, scopeIds = null, cloneForWrite = false) => 
         return fullSlot;
     };
 
+    const detectColumnOrientedMatrix = (matrixCfg) => {
+        if (!matrixCfg || typeof matrixCfg !== 'object') return false;
+        if (matrixCfg.groupBy === 'column') return true;
+        if (matrixCfg.groupBy === 'row') return false;
+
+        const cols = Array.isArray(matrixCfg.columns) ? matrixCfg.columns : [];
+        const rows = Array.isArray(matrixCfg.rows) ? matrixCfg.rows : [];
+        if (rows.length === 0) return false;
+
+        if (cols.some((col) => Boolean(col && String(col.templateDevice || '').trim()))) {
+            return true;
+        }
+        if (rows.some((row) => Boolean(row && String(row.templateDevice || '').trim()))) {
+            return false;
+        }
+        if (cols.length < 2) return false;
+
+        // Uniform per-column cell.templateDevice across >= 2 rows targeting >= 2 distinct devices
+        const colDevSets = cols.map(() => new Set());
+        let rowsWithCellDevs = 0;
+        rows.forEach((row) => {
+            if (!row || !Array.isArray(row.cells)) return;
+            let rowHasDev = false;
+            row.cells.forEach((cell, cIdx) => {
+                if (!cell || !cell.templatePoint || cIdx >= cols.length) return;
+                const devHint = String(cell.templateDevice || '').trim();
+                if (devHint) {
+                    colDevSets[cIdx].add(devHint);
+                    rowHasDev = true;
+                }
+            });
+            if (rowHasDev) rowsWithCellDevs += 1;
+        });
+        if (
+            rowsWithCellDevs >= 2
+            && colDevSets.every((s) => s.size <= 1)
+            && new Set(colDevSets.map((s) => [...s][0]).filter(Boolean)).size >= 2
+        ) {
+            return true;
+        }
+
+        // Side-by-side multi-device comparison table: rows = metrics, columns = devices,
+        // so >= 50% of multi-cell rows bind the same templatePoint across different columns.
+        let multiCellRowCount = 0;
+        let duplicatePointRowCount = 0;
+        rows.forEach((row) => {
+            if (!row || !Array.isArray(row.cells)) return;
+            const rowPointKeys = [];
+            row.cells.forEach((cell) => {
+                if (!cell || !cell.templatePoint) return;
+                const pk = normalizePointKey(cell.templatePoint);
+                if (pk) rowPointKeys.push(pk);
+            });
+            if (rowPointKeys.length < 2) return;
+            multiCellRowCount += 1;
+            if (new Set(rowPointKeys).size < rowPointKeys.length) {
+                duplicatePointRowCount += 1;
+            }
+        });
+
+        return multiCellRowCount > 0 && (duplicatePointRowCount * 2 >= multiCellRowCount);
+    };
+
+    const registerMatrixBindGroups = (matrixCfg, opts) => {
+        const {
+            shapeId,
+            shapeTitle,
+            className,
+            baseDev = '',
+            groupPrefix,
+            colGroupPrefix,
+            cellGroupPrefix = null,
+            tokenPrefix,
+            titlePrefix = '',
+        } = opts;
+        const cols = Array.isArray(matrixCfg.columns) ? matrixCfg.columns : [];
+        const rows = Array.isArray(matrixCfg.rows) ? matrixCfg.rows : [];
+
+        if (detectColumnOrientedMatrix(matrixCfg)) {
+            const maxCols = rows.reduce(
+                (mx, r) => Math.max(mx, Array.isArray(r && r.cells) ? r.cells.length : 0),
+                cols.length
+            );
+            for (let cIdx = 0; cIdx < maxCols; cIdx += 1) {
+                const col = cols[cIdx] || {};
+                const colLabel = col.label || col.id || `C${cIdx + 1}`;
+                const cellDevsInCol = new Set();
+                let boundCellsInCol = 0;
+                rows.forEach((row) => {
+                    const cell = row && Array.isArray(row.cells) ? row.cells[cIdx] : null;
+                    if (!cell || !cell.templatePoint) return;
+                    boundCellsInCol += 1;
+                    const cd = String(cell.templateDevice || '').trim();
+                    if (cd) cellDevsInCol.add(cd);
+                });
+                if (boundCellsInCol === 0) continue;
+
+                const uniformCellDev = cellDevsInCol.size === 1 ? [...cellDevsInCol][0] : '';
+                const colExplicitDev = String(col.templateDevice || uniformCellDev || baseDev || '').trim();
+                const grpTitle = titlePrefix ? `${titlePrefix} \u00b7 ${colLabel}` : colLabel;
+                const grpHint = colExplicitDev || (titlePrefix ? `${titlePrefix} ${colLabel}`.trim() : colLabel) || shapeTitle;
+
+                rows.forEach((row, rIdx) => {
+                    if (!row || !Array.isArray(row.cells)) return;
+                    const cell = row.cells[cIdx];
+                    if (!cell || !cell.templatePoint) return;
+                    const rowLabel = row.label || row.id || `Row ${rIdx + 1}`;
+                    const cellDev = String(cell.templateDevice || '').trim();
+                    const grp = ensureGroup({
+                        groupId: `${colGroupPrefix}::${col.id || cIdx}`,
+                        shapeId,
+                        shapeTitle,
+                        groupTitle: grpTitle,
+                        className,
+                        explicitTemplateDevice: colExplicitDev,
+                        deviceHint: grpHint,
+                        sequenceIndex: cIdx,
+                    });
+                    registerSlot(grp, {
+                        token: `${tokenPrefix}::${rIdx}::${cIdx}`,
+                        slotLabel: rowLabel,
+                        pointName: String(cell.templatePoint).trim(),
+                        explicitTemplateDevice: cellDev && cellDev !== colExplicitDev ? cellDev : '',
+                        currentBinding: cell.dataKey || null,
+                        apply: (records) => { if (records[0]) cell.dataKey = records[0]; },
+                    });
+                });
+            }
+            return;
+        }
+
+        rows.forEach((row, rIdx) => {
+            if (!row || !Array.isArray(row.cells)) return;
+            row.cells.forEach((cell, cIdx) => {
+                if (!cell || !cell.templatePoint) return;
+                const colLabel = (cols[cIdx] && cols[cIdx].label) || cell.id || `C${cIdx + 1}`;
+                const explicitDev = cell.templateDevice || row.templateDevice || baseDev;
+                const rowBaseTitle = row.label || row.id || `Row ${rIdx + 1}`;
+                const useCellGroup = Boolean(cellGroupPrefix && cell.templateDevice);
+                const grpId = useCellGroup
+                    ? `${cellGroupPrefix}::${rIdx}_${cIdx}`
+                    : `${groupPrefix}::${row.id || rIdx}`;
+                const rawTitle = useCellGroup
+                    ? `${row.label || row.id} \u00b7 ${colLabel}`
+                    : rowBaseTitle;
+                const grpTitle = titlePrefix ? `${titlePrefix} \u00b7 ${rawTitle}` : rawTitle;
+                const grpHint = explicitDev || (titlePrefix ? `${titlePrefix} ${row.label || ''}`.trim() : (row.label || shapeTitle));
+                const grp = ensureGroup({
+                    groupId: grpId,
+                    shapeId,
+                    shapeTitle,
+                    groupTitle: grpTitle,
+                    className,
+                    explicitTemplateDevice: explicitDev,
+                    deviceHint: grpHint,
+                    sequenceIndex: rIdx,
+                });
+                registerSlot(grp, {
+                    token: `${tokenPrefix}::${rIdx}::${cIdx}`,
+                    slotLabel: colLabel,
+                    pointName: String(cell.templatePoint).trim(),
+                    explicitTemplateDevice: cell.templateDevice || '',
+                    currentBinding: cell.dataKey || null,
+                    apply: (records) => { if (records[0]) cell.dataKey = records[0]; },
+                });
+            });
+        });
+    };
+
     workingShapes.forEach((shape) => {
         if (!shape || !shape.moduleJson) return;
         if (scopeSet && !scopeSet.has(shape.id)) return;
@@ -319,38 +488,15 @@ const scanShapeBindGroups = (shapes, scopeIds = null, cloneForWrite = false) => 
 
         // 2. dataMatrix
         if (className === 'dataMatrix' && mAttrs.dataMatrix && Array.isArray(mAttrs.dataMatrix.rows)) {
-            const cols = Array.isArray(mAttrs.dataMatrix.columns) ? mAttrs.dataMatrix.columns : [];
-            mAttrs.dataMatrix.rows.forEach((row, rIdx) => {
-                if (!row || !Array.isArray(row.cells)) return;
-                row.cells.forEach((cell, cIdx) => {
-                    if (!cell || !cell.templatePoint) return;
-                    const colLabel = (cols[cIdx] && cols[cIdx].label) || cell.id || `C${cIdx + 1}`;
-                    const explicitDev = cell.templateDevice || row.templateDevice || mAttrs.dataMatrix.templateDevice || topExplicitDev;
-                    const grpId = cell.templateDevice
-                        ? `${shape.id}::matrixCell::${rIdx}_${cIdx}`
-                        : `${shape.id}::matrixRow::${row.id || rIdx}`;
-                    const grpTitle = cell.templateDevice
-                        ? `${row.label || row.id} · ${colLabel}`
-                        : (row.label || row.id || `Row ${rIdx + 1}`);
-                    const grp = ensureGroup({
-                        groupId: grpId,
-                        shapeId: shape.id,
-                        shapeTitle,
-                        groupTitle: grpTitle,
-                        className,
-                        explicitTemplateDevice: explicitDev,
-                        deviceHint: explicitDev || row.label || shapeTitle,
-                        sequenceIndex: rIdx,
-                    });
-                    registerSlot(grp, {
-                        token: `${shape.id}::matrix::${rIdx}::${cIdx}`,
-                        slotLabel: colLabel,
-                        pointName: String(cell.templatePoint).trim(),
-                        explicitTemplateDevice: cell.templateDevice || '',
-                        currentBinding: cell.dataKey || null,
-                        apply: (records) => { if (records[0]) cell.dataKey = records[0]; },
-                    });
-                });
+            registerMatrixBindGroups(mAttrs.dataMatrix, {
+                shapeId: shape.id,
+                shapeTitle,
+                className,
+                baseDev: mAttrs.dataMatrix.templateDevice || topExplicitDev,
+                groupPrefix: `${shape.id}::matrixRow`,
+                colGroupPrefix: `${shape.id}::matrixCol`,
+                cellGroupPrefix: `${shape.id}::matrixCell`,
+                tokenPrefix: `${shape.id}::matrix`,
             });
         }
 
@@ -534,32 +680,15 @@ const scanShapeBindGroups = (shapes, scopeIds = null, cloneForWrite = false) => 
                 if (!tab) return;
                 const tabDev = tab.templateDevice || mAttrs.tabPanel.templateDevice || topExplicitDev;
                 if (tab.matrixConfig && Array.isArray(tab.matrixConfig.rows)) {
-                    const cols = Array.isArray(tab.matrixConfig.columns) ? tab.matrixConfig.columns : [];
-                    tab.matrixConfig.rows.forEach((row, rIdx) => {
-                        if (!row || !Array.isArray(row.cells)) return;
-                        row.cells.forEach((cell, cIdx) => {
-                            if (!cell || !cell.templatePoint) return;
-                            const colLabel = (cols[cIdx] && cols[cIdx].label) || cell.id || `C${cIdx + 1}`;
-                            const explicitDev = cell.templateDevice || row.templateDevice || tabDev;
-                            const grp = ensureGroup({
-                                groupId: `${shape.id}::tabMatrix::${tIdx}::${row.id || rIdx}`,
-                                shapeId: shape.id,
-                                shapeTitle,
-                                groupTitle: `${tab.label || `Tab ${tIdx + 1}`} · ${row.label || row.id}`,
-                                className,
-                                explicitTemplateDevice: explicitDev,
-                                deviceHint: explicitDev || `${tab.label || ''} ${row.label || ''}`.trim(),
-                                sequenceIndex: rIdx,
-                            });
-                            registerSlot(grp, {
-                                token: `${shape.id}::tabMatrix::${tIdx}::${rIdx}::${cIdx}`,
-                                slotLabel: colLabel,
-                                pointName: String(cell.templatePoint).trim(),
-                                explicitTemplateDevice: cell.templateDevice || '',
-                                currentBinding: cell.dataKey || null,
-                                apply: (records) => { if (records[0]) cell.dataKey = records[0]; },
-                            });
-                        });
+                    registerMatrixBindGroups(tab.matrixConfig, {
+                        shapeId: shape.id,
+                        shapeTitle,
+                        className,
+                        baseDev: tab.matrixConfig.templateDevice || tabDev,
+                        groupPrefix: `${shape.id}::tabMatrix::${tIdx}`,
+                        colGroupPrefix: `${shape.id}::tabMatrixCol::${tIdx}`,
+                        tokenPrefix: `${shape.id}::tabMatrix::${tIdx}`,
+                        titlePrefix: tab.label || `Tab ${tIdx + 1}`,
                     });
                 }
                 if (tab.signalConfig && Array.isArray(tab.signalConfig.items)) {
@@ -1164,6 +1293,8 @@ const LOCATION_TOKENS = [
     '\u70ed\u901a\u9053', // Hot aisle
     'a\u6392', // Row A
     'b\u6392', // Row B
+    'a\u8def', // Bus A
+    'b\u8def', // Bus B
     '\u524d', // Front
     '\u4e2d', // Mid
     '\u540e', // Rear
@@ -1518,6 +1649,9 @@ export const applyMultiDeviceBatchBinding = (shapes, config = {}) => {
             }
 
             if (effectiveDevIds.length === 0) {
+                if (slot.alreadyBound) {
+                    slot.existingDeviceIds.forEach((id) => touchedAlarmDeviceIds.add(id));
+                }
                 details.push({
                     id: slot.shapeId,
                     groupId: group.groupId,

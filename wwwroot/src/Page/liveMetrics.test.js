@@ -59,6 +59,67 @@ test('KPI aggregation never silently drops a disconnected input, secondary is in
     expect(card(0).secondaryDisplayValue).toContain('10');
     expect(card(1).displayValue).toContain('30');
 });
+test('KPI avg/max/min/countEq skip missing or unplugged probes and max/min display the winning source point', () => {
+    const rackA1 = { key:'1', name:'A1-Top-Temp', cmdtype:'A' };
+    const rackB6 = { key:'1', name:'B6-Top-Temp', cmdtype:'A' };
+    const rackB12 = { key:'1', name:'B12-Top-Temp', cmdtype:'A' };
+    const probes = [rackA1, rackB6, rackB12];
+    const partialRow = [{
+        DevID:'1', id:'5', CommandType:'A', LastCommandTime:now,
+        LastReceiveData:{ 'A1-Top-Temp':'22.4(C)', 'B6-Top-Temp':'27.8(C)' },
+    }];
+    const maxShape = chart('kpiCard', probes, {
+        kpiCard:{ aggregateMode:'max', unit:'C', decimals:1, secondaryLabel:'Old', secondaryDataKey:rackA1 },
+    });
+    const minShape = chart('kpiCard', probes, {
+        kpiCard:{ aggregateMode:'min', unit:'C', decimals:1, secondaryLabel:'Old', secondaryDataKey:rackB6 },
+    });
+    const avgShape = chart('kpiCard', probes, {
+        kpiCard:{ aggregateMode:'avg', unit:'C', decimals:1 },
+    });
+    const unrelatedSec = { key:'1', name:'Leakage', cmdtype:'A' };
+    const maxWithUnrelatedSec = chart('kpiCard', probes, {
+        kpiCard:{ aggregateMode:'max', unit:'C', decimals:1, secondaryLabel:'Leakage', secondaryDecimals:2, secondaryDataKey:unrelatedSec },
+    });
+
+    const maxCard = run(maxShape, partialRow).attrs.kpiCard;
+    expect(maxCard.displayValue).toBe('27.8 C');
+    expect(maxCard.secondaryLabel).toBe(t('industrialWidgets.maxSourceLabel'));
+    expect(maxCard.secondaryDisplayValue).toBe('B6-Top-Temp');
+
+    const minCard = run(minShape, partialRow).attrs.kpiCard;
+    expect(minCard.displayValue).toBe('22.4 C');
+    expect(minCard.secondaryLabel).toBe(t('industrialWidgets.minSourceLabel'));
+    expect(minCard.secondaryDisplayValue).toBe('A1-Top-Temp');
+
+    const avgCard = run(avgShape, partialRow).attrs.kpiCard;
+    expect(avgCard.displayValue).toBe('25.1 C');
+
+    // When secondaryDataKey points to an unrelated metric (not in bindings), auto mode preserves it.
+    const unrelatedRow = [{
+        DevID:'1', id:'5', CommandType:'A', LastCommandTime:now,
+        LastReceiveData:{ 'A1-Top-Temp':'22.4(C)', 'B6-Top-Temp':'27.8(C)', Leakage:'0.04(A)' },
+    }];
+    const keepCard = run(maxWithUnrelatedSec, unrelatedRow).attrs.kpiCard;
+    expect(keepCard.displayValue).toBe('27.8 C');
+    expect(keepCard.secondaryLabel).toBe('Leakage');
+    expect(keepCard.secondaryDisplayValue).toContain('0.04');
+
+    // When ALL bound probes are missing, max/avg still report missing.
+    expect(run(maxShape, []).attrs.kpiCard.displayValue).toBe(t('connection.missing'));
+
+    // countEq tolerates a missing sensor and counts the valid matches instead of blanking out.
+    const mods = [
+        { key:'1', name:'M1', cmdtype:'A' },
+        { key:'1', name:'M2', cmdtype:'A' },
+        { key:'1', name:'M3', cmdtype:'A' },
+    ];
+    const modShape = chart('kpiCard', mods, {
+        kpiCard:{ aggregateMode:'countEq', countTarget:'0', unit:'', decimals:0, totalSuffix:' / 3' },
+    });
+    const modRow = [{ DevID:'1', id:'5', CommandType:'A', LastCommandTime:now, LastReceiveData:{ M1:'0', M2:'0' } }];
+    expect(run(modShape, modRow).attrs.kpiCard.displayValue).toBe('2 / 3');
+});
 test('identical device ids on two hosts contribute separately', () => {
     const shape = chart('pie',[point,{...point,sourceHost:'192.168.0.31'}]);
     const other = createMetricReader([{ DevID:1,CommandType:'A',collectData:{Power:88} }],[],{});

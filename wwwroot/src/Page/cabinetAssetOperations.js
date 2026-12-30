@@ -93,7 +93,7 @@ export const runCabinetMutation = async (context, task) => {
     try { return await task(session); } finally { busy.delete(key); }
 };
 export const commitCabinetMutation = async (context, route, payload, session, write, verify) => {
-    if (!['CreateRepairPlanKey', 'SubmitReturnAssetKey', 'FinishRepairPlanKey', 'ReturnFacilityRepairKey', 'CreateGroundingAssetsKey','ChangeAssetsLocationKey'].includes(route)) return fail('invalidRequest');
+    if (!['CreateRepairPlanKey', 'SubmitReturnAssetKey', 'FinishRepairPlanKey', 'ReturnFacilityRepairKey', 'CreateGroundingAssetsKey', 'ChangeAssetsLocationKey', 'ChangeGroundingAssetsKey', 'ChangeAssetsStoreKey', 'RelationMaintenanceKey', 'CancelRelationMaintenanceKey'].includes(route)) return fail('invalidRequest');
     if (cabinetSession() !== session) return fail('authRequired');
     const transport = write || ((path, body) => httpsend.getData(path, { ...body, token: session }, { timeout: 20000, silentErrors: true }));
     const markUncertain = () => {

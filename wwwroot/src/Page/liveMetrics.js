@@ -75,18 +75,24 @@ export function renderLiveMetric(shape, localReader, context, resolveWidget) {
     const format = (child.className === 'kpiCard' ? attrs.kpiCard : attrs.dataFormat) || {};
     const aggregate = chart.cat !== 'waterBall' && bindings.length > 1 && format.aggregateMode && format.aggregateMode !== 'single';
     const main = (ratio || aggregate ? bindings : bindings.slice(0, 1)).map(read);
-    const failed = main.find(item => item.reason === 'offline') || main.find(item => item.reason);
+    const isPartialSafe = aggregate && ['avg', 'max', 'min', 'countEq'].includes(format.aggregateMode);
+    const validMain = main.filter((item) => !item.reason && (format.aggregateMode === 'countEq' || parseNumericCandidate(item.value) !== null));
+    const failed = isPartialSafe
+        ? (validMain.length === 0 ? (main.find(item => item.reason === 'offline') || main.find(item => item.reason)) : null)
+        : (main.find(item => item.reason === 'offline') || main.find(item => item.reason));
     if (child.className === 'kpiCard') {
         const resolved = resolveWidget(shape, b => read(b).value, b => read(b).raw);
         const card = resolved.moduleJson.attrs.kpiCard;
-        const invalidTotal = ['sum','min','max','avg'].includes(card.aggregateMode)
-            && main.some(item => parseNumericCandidate(item.value) === null);
+        const invalidTotal = isPartialSafe
+            ? validMain.length === 0
+            : (['sum', 'min', 'max', 'avg'].includes(card.aggregateMode)
+                && main.some(item => parseNumericCandidate(item.value) === null));
         if (failed || invalidTotal) {
             const status = notice(failed ? failed.reason : 'missing', cfg);
             card.displayValue = status.label;
             card.valueColor = status.color;
         }
-        if (card.secondaryDataKey) {
+        if (card.secondaryDataKey && !card.secondaryFromAggregate) {
             const secondary = read(card.secondaryDataKey);
             if (secondary.reason) card.secondaryDisplayValue = notice(secondary.reason, cfg).label;
         }
@@ -99,7 +105,9 @@ export function renderLiveMetric(shape, localReader, context, resolveWidget) {
     }
     if (!main.length) return shape;
     const numeric = main.map(item => parseNumericCandidate(item.value));
-    const invalid = numeric.some(value => !Number.isFinite(value) || (ratio && value < 0));
+    const invalid = isPartialSafe
+        ? validMain.length === 0
+        : numeric.some(value => !Number.isFinite(value) || (ratio && value < 0));
     if (failed || (invalid && !(aggregate && !ratio && format.aggregateMode === 'countEq'))) {
         const reason = failed ? failed.reason : 'missing';
         chart.connection = notice(reason, cfg);

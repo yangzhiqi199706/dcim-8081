@@ -207,35 +207,73 @@ export const formatDataTextValue = (rawValue, formatConfig) => {
     };
 };
 
-export const computeAggregateValue = (rawValues, aggregateMode = 'single', countTarget = '1', alternateValues = null) => {
+export const computeAggregateDetail = (rawValues, aggregateMode = 'single', countTarget = '1', alternateValues = null) => {
     const list = Array.isArray(rawValues) ? rawValues : [rawValues];
     const altList = Array.isArray(alternateValues) ? alternateValues : null;
     const mode = AGGREGATE_MODES.includes(aggregateMode) ? aggregateMode : 'single';
+    const totalCount = list.length;
+
     if (mode === 'single') {
-        return list.length > 0 ? list[0] : null;
+        const val = list.length > 0 ? list[0] : null;
+        const valid = val !== null && val !== undefined && String(val).trim() !== '';
+        return { value: val, winnerIndex: valid ? 0 : -1, validCount: valid ? 1 : 0, totalCount };
     }
     if (mode === 'countEq') {
-        return list.reduce((acc, item, idx) => {
+        let matched = 0;
+        let validCount = 0;
+        list.forEach((item, idx) => {
             const alt = altList ? altList[idx] : undefined;
+            const hasVal = (item !== null && item !== undefined && String(item).trim() !== '')
+                || (alt !== null && alt !== undefined && String(alt).trim() !== '');
+            if (hasVal) validCount += 1;
             const hit = evaluateOperator(item, 'eq', countTarget)
                 || (alt !== undefined && alt !== item && evaluateOperator(alt, 'eq', countTarget));
-            return hit ? acc + 1 : acc;
-        }, 0);
+            if (hit) matched += 1;
+        });
+        return { value: matched, winnerIndex: -1, validCount, totalCount };
     }
-    const nums = list
-        .map((item, idx) => {
-            const primary = parseNumericCandidate(item);
-            if (primary !== null) return primary;
-            return altList ? parseNumericCandidate(altList[idx]) : null;
-        })
-        .filter((v) => v !== null);
-    if (nums.length === 0) return null;
-    if (mode === 'sum') return nums.reduce((a, b) => a + b, 0);
-    if (mode === 'max') return Math.max(...nums);
-    if (mode === 'min') return Math.min(...nums);
-    if (mode === 'avg') return nums.reduce((a, b) => a + b, 0) / nums.length;
-    return nums[0];
+
+    const entries = [];
+    list.forEach((item, idx) => {
+        const primary = parseNumericCandidate(item);
+        const num = primary !== null ? primary : (altList ? parseNumericCandidate(altList[idx]) : null);
+        if (num !== null) entries.push({ index: idx, value: num });
+    });
+    if (entries.length === 0) {
+        return { value: null, winnerIndex: -1, validCount: 0, totalCount };
+    }
+    if (mode === 'sum') {
+        return {
+            value: entries.reduce((acc, entry) => acc + entry.value, 0),
+            winnerIndex: -1,
+            validCount: entries.length,
+            totalCount,
+        };
+    }
+    if (mode === 'max') {
+        let best = entries[0];
+        for (let i = 1; i < entries.length; i += 1) {
+            if (entries[i].value > best.value) best = entries[i];
+        }
+        return { value: best.value, winnerIndex: best.index, validCount: entries.length, totalCount };
+    }
+    if (mode === 'min') {
+        let best = entries[0];
+        for (let i = 1; i < entries.length; i += 1) {
+            if (entries[i].value < best.value) best = entries[i];
+        }
+        return { value: best.value, winnerIndex: best.index, validCount: entries.length, totalCount };
+    }
+    if (mode === 'avg') {
+        const sum = entries.reduce((acc, entry) => acc + entry.value, 0);
+        return { value: sum / entries.length, winnerIndex: -1, validCount: entries.length, totalCount };
+    }
+    return { value: entries[0].value, winnerIndex: entries[0].index, validCount: entries.length, totalCount };
 };
+
+export const computeAggregateValue = (rawValues, aggregateMode = 'single', countTarget = '1', alternateValues = null) => (
+    computeAggregateDetail(rawValues, aggregateMode, countTarget, alternateValues).value
+);
 
 export const resolveChartPointLabel = (binding, index, defaultLabel, chartAliases) => {
     if (binding && typeof binding.alias === 'string' && binding.alias.trim()) {

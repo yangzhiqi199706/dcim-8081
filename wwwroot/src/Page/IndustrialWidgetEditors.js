@@ -977,6 +977,16 @@ export function KpiCardEditor({ shape, onChange }) {
                     {AGGREGATE_MODES.map((m) => <option key={m} value={m}>{t(`dataEnhance.agg_${m}`)}</option>)}
                 </select>
             </div>
+            {(cfg.aggregateMode === 'max' || cfg.aggregateMode === 'min') && (
+                <div className="attrBox">
+                    <label>{t('industrialWidgets.showExtremeSource')}</label>
+                    <select value={cfg.showExtremeSource} onChange={(e) => patch({ showExtremeSource: e.target.value })}>
+                        <option value="auto">{t('industrialWidgets.extremeAuto')}</option>
+                        <option value="on">{t('industrialWidgets.extremeOn')}</option>
+                        <option value="off">{t('industrialWidgets.extremeOff')}</option>
+                    </select>
+                </div>
+            )}
             <div className="attrBox">
                 <label>{t('dataEnhance.templatePoint')}</label>
                 <PointBindControl

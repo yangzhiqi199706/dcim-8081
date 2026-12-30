@@ -143,3 +143,30 @@ test('treats 100% battery remaining capacity, initial capacity, and health (SOH/
         tone: 'danger',
     });
 });
+
+test('respects protocol DataType (Enum vs Analog) when splitting signals vs metrics and keeps analog fan rpm out of status pills', () => {
+    const fan1Prefix = '\u7a7a\u8c03\u5ba4\u5185\u98ce\u673a1';
+    const rows = [
+        { ...makeRow('\u7a7a\u8c03\u7535\u6e90\u6a21\u57571\u8f93\u5165\u7c7b\u578b', '\u4ea4\u6d41', ''), isEnum: true, isAnalog: false, dataType: '\u679a\u4e3e' },
+        { ...makeRow('\u7a7a\u8c03\u7fa4\u63a7\u8fd0\u884c\u72b6\u6001', '\u5236\u51b7\u4e14\u9664\u6e7f', ''), isEnum: true, isAnalog: false, dataType: '\u679a\u4e3e' },
+        { ...makeRow('\u7a7a\u8c03\u672c\u7fa4\u7ec4\u5b9e\u9645\u8fd0\u884c\u673a\u7ec4\u6570\u76ee', '1', ''), isEnum: false, isAnalog: true, dataType: '\u6a21\u62df\u91cf' },
+        { ...makeRow('\u56de\u98ce\u9ad8\u6e29\u544a\u8b66\u9608\u503c', '35.0', '\u2103'), isEnum: false, isAnalog: true, dataType: '\u6a21\u62df\u91cf' },
+        { ...makeRow(`${fan1Prefix}\u8fd0\u884c\u72b6\u6001`, '2096.0', 'rpm'), isEnum: false, isAnalog: true, dataType: '\u6a21\u62df\u91cf' },
+        { ...makeRow(`${fan1Prefix}\u7d2f\u8ba1\u8fd0\u884c\u65f6\u95f4`, '1280', 'h'), isEnum: false, isAnalog: true, dataType: '\u6a21\u62df\u91cf' },
+    ];
+
+    const model = buildSmartCardModel(rows);
+    expect(model.signalRows.map(item => item.row.name)).toEqual([
+        '\u7a7a\u8c03\u7535\u6e90\u6a21\u57571\u8f93\u5165\u7c7b\u578b',
+        '\u7a7a\u8c03\u7fa4\u63a7\u8fd0\u884c\u72b6\u6001',
+    ]);
+    expect(model.metricCards.map(item => item.row.name)).toEqual([
+        '\u7a7a\u8c03\u672c\u7fa4\u7ec4\u5b9e\u9645\u8fd0\u884c\u673a\u7ec4\u6570\u76ee',
+        '\u56de\u98ce\u9ad8\u6e29\u544a\u8b66\u9608\u503c',
+    ]);
+    // Fan 1 entity card treats 2096.0 rpm as primary speed metric, NOT status pill!
+    expect(model.entityCards).toHaveLength(1);
+    expect(model.entityCards[0].statusItem).toBeUndefined();
+    expect(model.entityCards[0].primaryItem.row.value).toBe('2096.0');
+    expect(model.entityCards[0].primaryItem.row.unit).toBe('rpm');
+});

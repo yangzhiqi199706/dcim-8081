@@ -4,6 +4,7 @@ import { isFrameActive } from './frameActivity';
 
 const routes = ['GetCabinetListKey', 'GetCabinetDetailKey', 'GetCabinetUKey', 'GetAssetVisualizationKey', 'GetAssetsAllDetailKey',
     'GetAssetsStoreDetailKey', 'GetGroundingAssetsListKey', 'GetAssetsLocationKey', 'GetDeptListKey', 'GetEmpListKey', 'GetStoreLocationListKey',
+    'GetSupplierListKey', 'GetTenantListKey', 'GetMaintenanceListKey',
     'GetAssetChangeInfoKey', 'GetRepairPlanKey', 'GetRepairPlanDetailKey', 'GetAssetsPutoutListKey',
     'GetAssetsSurplusStatisticKey', 'GetAssetStatusCountKey', 'GetAssetsStoreListKey', 'GetBrandModelListKey', 'GetCabinetOverviewKey'];
 export const createCabinetRequestQueue = (limit = 6) => {

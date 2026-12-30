@@ -224,6 +224,8 @@ export default function CabinetAssetIntakeDialog({
     const [asset, setAsset] = useState(null);
     const [review, setReview] = useState(null);
     const [completed, setCompleted] = useState(null);
+    const [catalogModal, setCatalogModal] = useState(null);
+    const [catalogFrameKey, setCatalogFrameKey] = useState(0);
 
     const [loading, setLoading] = useState('');
     const [loadingModels, setLoadingModels] = useState(false);
@@ -1121,16 +1123,21 @@ export default function CabinetAssetIntakeDialog({
                                 <div className="ca-tools ca-intake-catalog">
                                     <span>{text('intakeCatalogHint')}</span>
                                     {catalogPages.map(([label, path]) => (
-                                        <a
+                                        <button
+                                            type="button"
                                             key={label}
-                                            href={buildMainApiUrl(path)}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
+                                            className="ca-intake-catalog-link"
+                                            data-catalog-page={path}
+                                            disabled={busy}
+                                            onClick={() => {
+                                                setCatalogModal({ label, path });
+                                                setCatalogFrameKey(n => n + 1);
+                                            }}
                                         >
                                             {text(label)}
-                                        </a>
+                                        </button>
                                     ))}
-                                    <button type="button" disabled={busy || Boolean(loading)} onClick={reload}>
+                                    <button type="button" className="ca-intake-catalog-refresh" disabled={busy || Boolean(loading)} onClick={reload}>
                                         {text('refresh')}
                                     </button>
                                 </div>
@@ -1429,6 +1436,71 @@ export default function CabinetAssetIntakeDialog({
                     </>
                 )}
             </div>
+            {catalogModal && (
+                <Modal
+                    open
+                    centered
+                    title={`${text('intakeCatalogModalTitle')} \u00b7 ${text(catalogModal.label)}`}
+                    width={1180}
+                    footer={null}
+                    onCancel={() => {
+                        setCatalogModal(null);
+                        reload();
+                    }}
+                    maskClosable={false}
+                    zIndex={2400}
+                    className={`cabinet-assets-modal ca-catalog-modal ${appearance.className}`}
+                    style={appearance.style}
+                >
+                    <div
+                        className="ca-catalog-shell"
+                        onClick={event => event.stopPropagation()}
+                        onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}
+                        onWheel={event => event.stopPropagation()}
+                    >
+                        <div className="ca-catalog-toolbar">
+                            <div className="ca-catalog-tabs" role="tablist" aria-label={text('intakeCatalogModalTitle')}>
+                                {catalogPages.map(([label, path]) => (
+                                    <button
+                                        type="button"
+                                        role="tab"
+                                        key={label}
+                                        aria-selected={catalogModal.path === path}
+                                        data-catalog-tab={path}
+                                        onClick={() => {
+                                            setCatalogModal({ label, path });
+                                            setCatalogFrameKey(n => n + 1);
+                                        }}
+                                    >
+                                        {text(label)}
+                                    </button>
+                                ))}
+                            </div>
+                            <div className="ca-catalog-toolbar-actions">
+                                <button type="button" onClick={() => setCatalogFrameKey(n => n + 1)}>
+                                    {text('refresh')}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="ca-operation-primary"
+                                    onClick={() => {
+                                        setCatalogModal(null);
+                                        reload();
+                                    }}
+                                >
+                                    {text('intakeCatalogDone')}
+                                </button>
+                            </div>
+                        </div>
+                        <iframe
+                            key={`${catalogModal.path}:${catalogFrameKey}`}
+                            className="ca-catalog-frame"
+                            src={buildMainApiUrl(catalogModal.path)}
+                            title={text(catalogModal.label)}
+                        />
+                    </div>
+                </Modal>
+            )}
         </Modal>
     );
 }

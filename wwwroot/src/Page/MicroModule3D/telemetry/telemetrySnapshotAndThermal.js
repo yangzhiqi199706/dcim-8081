@@ -28,7 +28,8 @@ import {
     collectCockpitManualBindings,
     fetchMicroModuleAreaCatalog,
     isPointMatchedByLiveAlarm,
-    loadNormalizedProtocolForHost,
+    loadProtocolMetadataForHost,
+    loadSnmpMetadataForDevices,
     resolveLightStripSnapshot,
     resolveMetricsForBinding,
     splitEmbeddedUnit,
@@ -133,15 +134,21 @@ export const pollMicroModuleTelemetrySnapshot = async (
 
     const hostPromises = Array.from(hostToDevIds.entries()).map(async ([host, idSet]) => {
         const devIds = Array.from(idSet);
-        const [protocolItems, cmdRes, alarmRes] = await Promise.all([
-            loadNormalizedProtocolForHost(host, requester),
+        const [protocolMeta, snmpMeta, cmdRes, alarmRes] = await Promise.all([
+            loadProtocolMetadataForHost(host, requester),
+            loadSnmpMetadataForDevices(host, devIds, requester),
             requester(host, 'GetDevCommandListKey', { ComboBox: 'all', DevIDs: devIds.join(',') }).catch(() => null),
             requester(host, 'GetAlarmListKey', { type: '1', ComboBox: 'all' }).catch(() => null),
         ]);
         const cmdRows = cmdRes && Number(cmdRes.code) === 100 && Array.isArray(cmdRes.data) ? cmdRes.data : [];
         const alarmRows = alarmRes && Number(alarmRes.code) === 100 && Array.isArray(alarmRes.data) ? alarmRes.data : [];
         hostResults.set(host, {
-            pointsByDevId: buildDevicePointMapFromCommandRows(cmdRows, protocolItems),
+            pointsByDevId: buildDevicePointMapFromCommandRows(
+                cmdRows,
+                protocolMeta ? protocolMeta.normalizedItems : [],
+                protocolMeta,
+                snmpMeta
+            ),
             alarmsByDevId: buildAlarmsByDeviceId(alarmRows),
             rawAlarmRows: alarmRows,
         });
@@ -218,7 +225,10 @@ export const pollMicroModuleTelemetrySnapshot = async (
             prioritized.forEach((m) => {
                 const hit = pointMap.get(m.pointKey);
                 const valueText = hit && hit.valueText !== '' ? hit.valueText : '--';
-                const unit = m.unit || (hit && hit.unit) || '';
+                const isEnum = Boolean(hit && hit.isEnum);
+                const isAnalog = Boolean(hit && hit.isAnalog);
+                const dataType = (hit && hit.dataType) || '';
+                const unit = isEnum ? '' : ((hit && hit.unit) || m.unit || '');
                 const cmdType = (hit && hit.cmdType) || m.cmdType || '';
                 const isAlarm = isPointMatchedByLiveAlarm(binding.deviceId, m.pointKey, rawAlarmRows, alarms);
                 pushMetric({
@@ -227,12 +237,18 @@ export const pollMicroModuleTelemetrySnapshot = async (
                     valueText,
                     unit,
                     cmdType,
+                    dataType,
+                    isEnum,
+                    isAnalog,
                     category: classifyTelemetryMetricCategory({
                         cmdType,
                         pointKey: m.pointKey,
                         label: m.label || m.pointKey,
                         valueText,
                         unit,
+                        isEnum,
+                        isAnalog,
+                        dataType,
                         isAlarm,
                     }),
                     formatted: valueText === '--' ? '--' : (unit ? `${valueText} ${unit}` : valueText),
@@ -242,7 +258,10 @@ export const pollMicroModuleTelemetrySnapshot = async (
             discovered.forEach((pt) => {
                 if (!pt || !pt.pointKey || seen.has(pt.pointKey)) return;
                 const valueText = pt.valueText !== undefined && pt.valueText !== '' ? pt.valueText : '--';
-                const unit = pt.unit || '';
+                const isEnum = Boolean(pt.isEnum);
+                const isAnalog = Boolean(pt.isAnalog);
+                const dataType = pt.dataType || '';
+                const unit = isEnum ? '' : (pt.unit || '');
                 const cmdType = pt.cmdType || '';
                 const isAlarm = isPointMatchedByLiveAlarm(binding.deviceId, pt.pointKey, rawAlarmRows, alarms);
                 pushMetric({
@@ -251,12 +270,18 @@ export const pollMicroModuleTelemetrySnapshot = async (
                     valueText,
                     unit,
                     cmdType,
+                    dataType,
+                    isEnum,
+                    isAnalog,
                     category: classifyTelemetryMetricCategory({
                         cmdType,
                         pointKey: pt.pointKey,
                         label: pt.label || pt.pointKey,
                         valueText,
                         unit,
+                        isEnum,
+                        isAnalog,
+                        dataType,
                         isAlarm,
                     }),
                     formatted: valueText === '--' ? '--' : (unit ? `${valueText} ${unit}` : valueText),
@@ -547,9 +572,11 @@ export const pollMicroModuleTelemetrySnapshot = async (
         const rawVal = matched ? (matched.valueText !== undefined ? matched.valueText : matched.value) : '';
         const split = splitEmbeddedUnit(rawVal);
         const defaultRawAlarms = (defaultHostData && defaultHostData.rawAlarmRows) || [];
+        const isEnum = Boolean(matched && matched.isEnum);
         cockpitPointsByKey[composite] = {
             valueText: split.valueText || (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== '' ? String(rawVal).trim() : ''),
-            unit: unit || (matched && matched.unit) || split.unit || '',
+            unit: isEnum ? '' : (unit || (matched && matched.unit) || split.unit || ''),
+            isEnum,
             online: Boolean(pointMap && pointMap.size > 0),
             hasAlarm: isPointMatchedByLiveAlarm(deviceId, pointKey, defaultRawAlarms, alarms),
         };
