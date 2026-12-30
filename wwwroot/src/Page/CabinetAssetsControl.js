@@ -9,6 +9,7 @@ import './CabinetAssets.css';
 import CabinetAssetOperationDialog from './CabinetAssetOperationDialog';
 import CabinetAssetOwnerDialog from './CabinetAssetOwnerDialog';
 import CabinetAssetEditDialog from './CabinetAssetEditDialog';
+import CabinetAssetRouteDialog from './CabinetAssetRouteDialog';
 import CabinetAssetWorkflowDialog from './CabinetAssetWorkflowDialog';
 import CabinetRackingDialog from './CabinetRackingDialog';
 import CabinetAssetIntakeDialog, { getLastIntakeOwner } from './CabinetAssetIntakeDialog';
@@ -127,7 +128,7 @@ function CabinetAssetsDialog({ name, config, data, enabled, error, loading, onRe
     const [detail, setDetail] = useState({ id: '', data: null, error: '', loading: false }), [retry, setRetry] = useState(0);
     const [exportState, setExportState] = useState('');
     const [operation, setOperation] = useState(null), [operationMessage, setOperationMessage] = useState('');
-    const [ownerEdit, setOwnerEdit] = useState(null), [assetEdit, setAssetEdit] = useState(null), [detailMessage, setDetailMessage] = useState('');
+    const [ownerEdit, setOwnerEdit] = useState(null), [assetEdit, setAssetEdit] = useState(null), [routeQuery, setRouteQuery] = useState(null), [detailMessage, setDetailMessage] = useState('');
     const [statusFilter,setStatusFilter]=useState('all'),[records,setRecords]=useState(null);
     const [rack,setRack]=useState(null);
     const [intake, setIntake] = useState(null);
@@ -169,6 +170,7 @@ function CabinetAssetsDialog({ name, config, data, enabled, error, loading, onRe
     const workflowAssets=allAssets.map(asset=>({...asset,workflowStatus:assetWorkflowStatus(asset,currentWorkflow.repairs[asset.id])}));
     const selectedAsset = workflowAssets.find(asset => asset.id === selected);
     useEffect(()=>{if(records && !allAssets.some(asset=>asset.id===records.asset.id))setRecords(null);},[assetKey,records,allAssets]);
+    useEffect(() => { if (routeQuery && !allAssets.some(asset => asset.id === routeQuery.id)) setRouteQuery(null); }, [assetKey, routeQuery, allAssets]);
     useEffect(() => { if (!selectedAsset) { setSelected(''); setOwnerEdit(null); setAssetEdit(null); } }, [assetKey, selectedAsset]);
     useEffect(() => { setDetailMessage(''); }, [selected]);
     useEffect(() => {
@@ -197,6 +199,8 @@ function CabinetAssetsDialog({ name, config, data, enabled, error, loading, onRe
     const showRecords=(asset,kind)=>{setOperationMessage('');setRecords({asset,kind});};
     const actions = (asset, includeEdit = false) => <span className="ca-asset-actions"><button type="button" className="ca-action" disabled={!canLocate}
         onClick={()=>setLocation({key:layoutKey,kind:'asset',assetId:asset.id,name:asset.name||asset.id,positions:asset.positions})}>{text('locateAction')}</button>
+        <button type="button" className="ca-action" data-asset-routes={asset.id} disabled={!enabled}
+            onClick={()=>{setOperationMessage('');setDetailMessage('');setRouteQuery(asset);}}>{text('routeQueryAction')}</button>
         {!readOnly && <><button type="button" className="ca-action" disabled={!enabled} onClick={()=>showRecords(asset,'changes')}>{text('assetRecords')}</button>
         {asset.statuses.includes('maintenance')?<button type="button" className="ca-action" disabled={!enabled} onClick={()=>showRecords(asset,'repairs')}>{text('repairProgress')}</button>
             :['repair', 'offrack'].map(action => <button type="button" key={action} className="ca-action"
@@ -299,6 +303,8 @@ function CabinetAssetsDialog({ name, config, data, enabled, error, loading, onRe
                 onSuccess={() => { setOperation(null);setSelected('');setOperationMessage(text('operationSucceeded')); }} />}
             {records && <CabinetAssetWorkflowDialog cabinetId={cabinetId} asset={records.asset} allowedIds={JSON.parse(assetKey)} initialKind={records.kind}
                 enabled={enabled && !loading && Boolean(summary && summary.valid)} backgroundColor={backgroundColor} onClose={()=>setRecords(null)} onChanged={()=>setSelected('')}/>}
+            {routeQuery && <CabinetAssetRouteDialog asset={routeQuery} allowedIds={JSON.parse(assetKey)}
+                backgroundColor={backgroundColor} onClose={()=>setRouteQuery(null)} />}
             {intake && <CabinetAssetIntakeDialog cabinetId={cabinetId} cabinet={data && data.cabinet} cabinetName={name}
                 summary={summary} preferredStart={intake.preferredStart}
                 enabled={enabled && !loading} backgroundColor={backgroundColor} onClose={() => setIntake(null)}

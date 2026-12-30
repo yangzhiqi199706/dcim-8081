@@ -6,6 +6,7 @@ const routes = ['GetCabinetListKey', 'GetCabinetDetailKey', 'GetCabinetUKey', 'G
     'GetAssetsStoreDetailKey', 'GetGroundingAssetsListKey', 'GetAssetsLocationKey', 'GetDeptListKey', 'GetEmpListKey', 'GetStoreLocationListKey',
     'GetSupplierListKey', 'GetTenantListKey', 'GetMaintenanceListKey',
     'GetAssetChangeInfoKey', 'GetRepairPlanKey', 'GetRepairPlanDetailKey', 'GetAssetsPutoutListKey',
+    'GetRouteListKey', 'GetRouteVisualKey',
     'GetAssetsSurplusStatisticKey', 'GetAssetStatusCountKey', 'GetAssetsStoreListKey', 'GetBrandModelListKey', 'GetCabinetOverviewKey'];
 export const createCabinetRequestQueue = (limit = 6) => {
     const maximum = Number.isInteger(limit) && limit >= 1 && limit <= 16 ? limit : 6;

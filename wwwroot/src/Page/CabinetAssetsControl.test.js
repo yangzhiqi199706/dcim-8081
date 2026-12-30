@@ -9,7 +9,7 @@ import { downloadCsv } from './dataDetailsExport';
 import {loadPendingRepair} from './cabinetAssetWorkflow';
 jest.mock('./cabinetAssetWorkflow',()=>({...jest.requireActual('./cabinetAssetWorkflow'),loadPendingRepair:jest.fn()}));
 jest.mock('./dataDetailsExport', () => ({ ...jest.requireActual('./dataDetailsExport'), downloadCsv: jest.fn() }));
-jest.mock('./cabinetAssetsApi', () => ({ cabinetSession: () => 'test', readCabinetOverview: jest.fn(), readCabinetSnapshot: jest.fn(), loadCabinetAssetDetail: jest.fn() }));
+jest.mock('./cabinetAssetsApi', () => ({ cabinetSession: () => 'test', readCabinetOverview: jest.fn(), readCabinetSnapshot: jest.fn(), loadCabinetAssetDetail: jest.fn(), cabinetAssetRequest: jest.fn().mockResolvedValue({ code: 100, data: { info: [], page: { total: 0 } } }) }));
 jest.mock('../Assets/httpsend',()=>({getData:jest.fn()}));
 jest.mock('antd', () => ({ Modal: ({open,title,children,onCancel}) => open ? <section role="dialog"><h2>{title}</h2><button onClick={onCancel}>Close</button>{children}</section> : null }));
 let host, root;
@@ -194,4 +194,9 @@ test('asset detail renders edit buttons for department and person and hides them
     expect(host.querySelector('[data-owner-edit="DeptName"]')).toBeNull();
     expect(host.querySelector('[data-owner-edit="PersonName"]')).toBeNull();
     expect(host.querySelector('[data-asset-edit="12"]')).toBeNull();
+    const readOnlyRouteBtn = host.querySelector('.ca-detail [data-asset-routes="12"]');
+    expect(readOnlyRouteBtn).not.toBeNull();
+    expect(readOnlyRouteBtn.textContent).toBe(t('cabinetAssets.routeQueryAction'));
+    await act(async () => Simulate.click(readOnlyRouteBtn));
+    expect(host.textContent).toContain(t('cabinetAssets.routeQueryTitle'));
 });
