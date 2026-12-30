@@ -1,3 +1,4 @@
+import { buildGlassWaterBall } from '../glassWaterBall';
 import {
     chartStylePresets,
     clampNumber,
@@ -19,7 +20,7 @@ const getFirstWaterBallValue = (chartInfo = {}) => {
         }
         return getNumericValue(first, 0);
     }
-    return 0;
+    return getNumericValue(data, 0);
 };
 
 export const getWaterBallRatio = (chartInfo = {}) => {
@@ -233,6 +234,10 @@ export const buildWaterBallOption = (chartInfo = {}) => {
     const radius = Math.round(Math.min(width, height) * 0.42);
     const shapeKey = chartInfo.waterBallShape || 'circle';
     const tokens = getWaterBallStyleTokens(chartInfo);
+    if (chartInfo.depthStyle === '3d') {
+        const text = chartInfo.valueUnit ? `${getFirstWaterBallValue(chartInfo)}${chartInfo.valueUnit}` : `${Math.round(ratio * 100)}%`;
+        return buildGlassWaterBall(chartInfo, tokens, ratio, text, getAnimationMode(chartInfo), buildWaterBallClipShape);
+    }
     const clipShape = buildWaterBallClipShape(shapeKey, cx, cy, radius);
     const backgroundShape = {
         ...buildWaterBallClipShape(shapeKey, cx, cy, radius, 'water-ball-background'),
@@ -259,7 +264,8 @@ export const buildWaterBallOption = (chartInfo = {}) => {
             coordinateSystem: 'none',
             silent: true,
             data: [ratio],
-            renderItem: () => ({ type: 'group', children: [] })
+            // An empty group would keep the previous glass layers on a style switch.
+            renderItem: () => null
         }],
         graphic: [
             {
@@ -356,7 +362,8 @@ export const buildWaterBallOption = (chartInfo = {}) => {
                     fill: tokens.labelColor,
                     fontSize: getPositiveNumber(chartInfo.dataFontSize, 24),
                     fontFamily: chartInfo.dataFontFamily || chartInfo.fontFamily || 'Arial',
-                    fontWeight: chartInfo.fontStyle && String(chartInfo.fontStyle).indexOf('bold') > -1 ? 700 : 600,
+                    fontWeight: chartInfo.fontStyle ? (/bold/i.test(chartInfo.fontStyle) ? 700 : 400) : 600,
+                    fontStyle: /italic/i.test(chartInfo.fontStyle) ? 'italic' : 'normal',
                     textAlign: 'center',
                     textVerticalAlign: 'middle',
                     textShadowBlur: 10,

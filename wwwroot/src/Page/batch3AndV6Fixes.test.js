@@ -252,7 +252,7 @@ describe('Batch 3 and V6/thermal integration fixes', () => {
 
     test('export-ai-catalog classifies all 4 V6 widgets as batch-bindable industrial widgets', () => {
         const catalog = buildCatalog();
-        expect(catalog.componentCount).toBe(63);
+        expect(catalog.componentCount).toBe(66);
         expect(catalog.v6Components).toEqual(['dualArcGauge', 'comboBarLine', 'envRadarCard', 'spatialZoneMap']);
         ['dualArcGauge', 'comboBarLine', 'envRadarCard', 'spatialZoneMap'].forEach((cls) => {
             const entry = catalog.components.find((c) => c.className === cls);

@@ -1,4 +1,4 @@
-import { createCopies, gridPlan, paint, searchFields } from './designerAssist';
+import { arrayBounds, arrayPoints, canNumber, createArrayCopies, matchArrayPoints, resolveDeviceColumn, supportsGroupArray, createCopies, gridPlan, paint, searchFields } from './designerAssist';
 import { applyBatchDeviceBinding } from './dataEnhancements';
 import { monitorRequests } from './PreviewDiagnostics';
 
@@ -62,6 +62,49 @@ test('repeated template names support independent manual command selection', () 
     const rows = match().details;
     const result = match({[rows[0].token]: 1, [rows[1].token]: 0});
     expect(result.shapes[0].moduleJson.attrs.dataKey.map(p => p.cmdtype)).toEqual(['B', 'A']);
+});
+
+test('group arrays keep offsets, independent groups, numbering and point assignments', () => {
+    const title = shape('label');
+    title.moduleJson.children[0].className = 'Text';
+    title.moduleJson.attrs.dataKey = [];
+    const value = shape('temp');
+    value.y = 60;
+    value.moduleJson.children[0].className = 'Text';
+    value.moduleJson.children[0].attrs.name = 'description';
+    const sources = [title, value];
+    const bounds = arrayBounds([{ x:12, y:30, width:60, height:20 }, { x:12, y:60, width:65, height:20 }]);
+    expect(bounds).toEqual({ x:12, y:30, width:65, height:50 });
+    expect(canNumber(title)).toBe(true);
+    expect(canNumber(value)).toBe(false);
+    const points = arrayPoints(sources);
+    const candidates = [{ name:'temp' }];
+    const bindings = ['56','57'].map(key => matchArrayPoints(points, candidates, () => ({ key })));
+    const copies = createArrayCopies(sources, gridPlan(bounds, 400, 300, 3, 1, 5, 5).cells, 'unique_', bindings, true);
+    expect(copies.map(c => c.x)).toEqual([82,82,152,152]);
+    expect(copies.map(c => c.y)).toEqual([30,60,30,60]);
+    expect(new Set(copies.map(c => c.id)).size).toBe(4);
+    expect(copies[0].groupId).toEqual(copies[1].groupId);
+    expect(copies[0].groupId).not.toEqual(copies[2].groupId);
+    expect(copies[0].groupId).not.toEqual('g');
+    expect(copies[0].moduleJson.children[0].attrs.text).toBe('A10');
+    expect(copies[3].moduleJson.attrs.dataKey[0].key).toBe('57');
+    expect(value.moduleJson.attrs.dataKey[0].key).toBe('55');
+    expect(matchArrayPoints(points, candidates.concat(candidates), () => ({}))).toBeNull();
+    expect(matchArrayPoints(points, [], () => ({}))).toBeNull();
+    expect(supportsGroupArray({ ...value, clickEvnt:[{}] })).toBe(false);
+    const other = JSON.parse(JSON.stringify(value));
+    other.moduleJson.attrs.dataKey[0].sourceHost = 'other';
+    expect(arrayPoints([other, value])).toEqual([]);
+});
+
+test('device list paste preserves row order and rejects duplicates and ambiguous devices', () => {
+    const devices = ['UPS01','UPS02','UPS03','UPS03','2'].map((DeviceName, id) => ({ id, DeviceName }));
+    expect(resolveDeviceColumn('UPS02\r\n0\n', devices, 3).selected).toEqual(['1','0']);
+    expect(resolveDeviceColumn('UPS01\n0', devices, 3).errorLine).toBe(2);
+    expect(resolveDeviceColumn('UPS01', devices, 0).errorLine).toBe(1);
+    expect(resolveDeviceColumn('UPS03', devices, 0).errorLine).toBe(1);
+    expect(resolveDeviceColumn('2', devices, 0).errorLine).toBe(1);
 });
 
 test('prefers unique typed command point when an untyped DeviceLastData duplicate exists', () => {

@@ -10,10 +10,11 @@ const inspectorTheme = {
         colorText: '#E8EDF3', colorTextSecondary: '#9AA8B7', colorBorder: '#3B4652', borderRadius: 6, controlHeight: 34, fontSize: 13 },
 };
 
-export function SelectedComponentHeader({ shape, count = 0 }) {
+export function SelectedComponentHeader({ shape, count = 0, sameCount = 0, selectSame }) {
     const first = shape && shape.moduleJson && (shape.moduleJson.children || [])[0];
     const attrs = (first && first.attrs) || {};
     const industrialLabelMap = {
+        leakRope: shape && shape.moduleJson && shape.moduleJson.attrs && shape.moduleJson.attrs.leakRope && shape.moduleJson.attrs.leakRope.sections !== undefined ? 'rope.locating' : 'rope.title',
         flowLine: 'industrialWidgets.flowLine',
         dataMatrix: 'industrialWidgets.dataMatrix',
         signalGrid: 'industrialWidgets.signalGrid',
@@ -43,6 +44,8 @@ export function SelectedComponentHeader({ shape, count = 0 }) {
     const thermal = shape && shape.moduleJson && shape.moduleJson.attrs && shape.moduleJson.attrs.temperatureMap;
     const componentName = first && first.className === 'thermalMap'
         ? t(thermal && thermal.freeform ? 'thermal.free' : 'thermal.title')
+        : first && ['faultTimeline','energyRanking'].includes(first.className)
+        ? t('ops.' + first.className)
         : first && first.className === 'doorAttendance'
         ? t('doorAttendance.title')
         : (first && industrialLabelMap[first.className]
@@ -57,11 +60,16 @@ export function SelectedComponentHeader({ shape, count = 0 }) {
         <div><strong title={name}>{name}</strong><small title={shape ? String(shape.id) : ''}>
             {shape && !count ? `ID: ${shape.id}` : t('inspector.selectedComponent')}
         </small></div>
+        {sameCount > 1 && <button type="button" className="vi-select-same" title={t('bulk.selectSameHint')}
+            onClick={selectSame}>{t('bulk.selectSame').replace('{n}', sameCount)}</button>}
     </div>;
 }
 
-export default function InspectorPanel({ tab, onTabChange, tabFlash, children }) {
+export default function InspectorPanel({ tab, onTabChange, tabFlash, children, selectionKey }) {
     const panelRef = useRef(null);
+    useLayoutEffect(() => {
+        if (tab === 1) panelRef.current.querySelector('.inspector-content').scrollTop = 0;
+    }, [tab, selectionKey]);
     useLayoutEffect(() => {
         const panel = panelRef.current;
         const shell = panel.parentElement;

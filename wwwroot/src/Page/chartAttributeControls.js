@@ -1,3 +1,24 @@
+// A common tick-label edit sets both axes. Later per-axis edits stay independent.
+export const chartFieldPatch = (attrs, code, value) => (
+    code === 'markFontColor' && (attrs.cat === 'line' || attrs.cat === 'bar')
+        ? { markFontColor: value, xColor: value, yColor: value }
+        : { [code]: value }
+);
+
+// The existing bar shape is the source of truth for both the selector and the switch.
+export const isDepthBarStyle = style => ['gradientCylinder', 'cylinder', 'prism', 'stereoGroup'].includes(style);
+
+export const barStylePatch = (attrs, nextStyle) => {
+    const current = attrs.chartBarStyle || 'original';
+    const alternate = attrs.alternateBarStyle;
+    const depth = isDepthBarStyle(current);
+    const chartBarStyle = nextStyle || (alternate && isDepthBarStyle(alternate) !== depth
+        ? alternate : (depth ? 'original' : 'gradientCylinder'));
+    return isDepthBarStyle(chartBarStyle) === depth
+        ? { chartBarStyle }
+        : { chartBarStyle, alternateBarStyle: current };
+};
+
 export const chartAttributeControlDefs = [
     {
         attrName: '\u56fe\u8868\u5916\u89c2',

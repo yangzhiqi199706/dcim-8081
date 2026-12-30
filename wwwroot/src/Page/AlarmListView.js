@@ -11,10 +11,12 @@ import './AlarmListPlayback.css';
 import AlarmListTools from './AlarmListTools';
 import { normalizeAlarmListTools, selectAlarmListRows } from './alarmListQuery';
 import { isFrameActive, subscribeFrameActivity } from './frameActivity';
+import { RelatedAlarms } from './operations/RelatedAlarms';
+import { o, Tabs, Panel } from './operations/shared';
 
 const EMPTY_CATALOG = {};
 
-export default function AlarmListView({ attrs = {}, scope: value, playback, tools, backgroundColor }) {
+export default function AlarmListView({ attrs = {}, scope: value, playback, tools, backgroundColor, correlation, Timeline }) {
     const scope = normalizeAlarmListScope(value);
     const sourceHost = scope.sourceHost || '';
     const separate = separateDeviceColumn(attrs.width);
@@ -22,10 +24,15 @@ export default function AlarmListView({ attrs = {}, scope: value, playback, tool
     const [metadata, setMetadata] = useState({ host: null, catalog: {}, loading: false, failed: false });
     const [reload, setReload] = useState(0);
     const [details, setDetails] = useState(null);
+    const [replay, setReplay] = useState(null);
     const settings = normalizeAlarmListTools(tools);
+    const enabled = !!(correlation && correlation.enabled);
+    const [mode, setMode] = useState('related');
+    const related = enabled && mode === 'related' && !attrs.alarmUnavailable;
+    const hasTools = settings.quickFilter || enabled;
     const missingNames = useMemo(() => Array.isArray(attrs.data)
         && attrs.data.some(row => row && alarmDeviceId(row) && !alarmDeviceName(row)), [attrs.data]);
-    const needsMetadata = missingNames || needsAreas || Boolean(details) || settings.quickFilter;
+    const needsMetadata = enabled || missingNames || needsAreas || Boolean(details) || settings.quickFilter;
     useEffect(() => {
         if (!details) return undefined;
         // Refresh can remove the focused button; keep Escape available on the preview body.
@@ -60,7 +67,7 @@ export default function AlarmListView({ attrs = {}, scope: value, playback, tool
     }, [sourceHost, needsMetadata, reload]);
     const current = metadata.host === sourceHost ? metadata : { catalog: EMPTY_CATALOG, loading: needsMetadata, failed: false };
     const scopeKey = JSON.stringify({ sourceHost, areaIds: scope.areaIds, deviceIds: scope.deviceIds });
-    const toolsKey = JSON.stringify([scopeKey, settings.quickFilter, settings.severeFirst]);
+    const toolsKey = JSON.stringify([scopeKey, settings.quickFilter, settings.severeFirst, enabled]);
     const [temporary, setTemporary] = useState(null);
     useEffect(() => { setTemporary(null); }, [toolsKey]);
     const filters = temporary && temporary.key === toolsKey ? temporary : { key: toolsKey, query: '', level: '', severeFirst: settings.severeFirst };
@@ -70,10 +77,12 @@ export default function AlarmListView({ attrs = {}, scope: value, playback, tool
     const liveRows = useMemo(() => selectAlarmListRows(scopedRows, current.catalog, {
         query: filters.query, level: filters.level, severeFirst: filters.severeFirst,
     }), [scopedRows, current.catalog, filters.query, filters.level, filters.severeFirst]);
-    const { rows, viewportRef, pending, events } = useAlarmListPlayback(liveRows, playback, toolsKey + filterKey, Boolean(details));
+    const { rows, viewportRef, pending, events } = useAlarmListPlayback(liveRows, playback, toolsKey + filterKey + mode, Boolean(details || replay));
     const displayRows = useMemo(() => normalizeAlarmDetails(rows, current.catalog), [rows, current.catalog]);
+    const unavailable = enabled && attrs.alarmUnavailable && !rows.length;
     const openDetails = (event, row) => {
         event.stopPropagation();
+        if (unavailable) return;
         if (event.button && event.button !== 0) return;
         setDetails({ initialRow: row ? normalizeAlarmDetails([row])[0].key : '' });
     };
@@ -82,26 +91,35 @@ export default function AlarmListView({ attrs = {}, scope: value, playback, tool
         if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.stopPropagation(); openDetails(event); }
     };
     const isFilteredEmpty = Boolean(filters.query.trim() || filters.level);
-    const showNormalEmpty = !rows.length && !(needsAreas && current.loading) && !isFilteredEmpty && (settings.compactCard || Boolean(settings.emptyNormalText));
+    const unresolved = attrs.alarmUnavailable || (needsAreas && (current.loading || current.failed));
+    const showNormalEmpty = !rows.length && !unresolved && !isFilteredEmpty && (settings.compactCard || Boolean(settings.emptyNormalText));
     const normalEmptyLabel = settings.emptyNormalText || t('alarmListTools.emptyNormalDefault');
-    return <><div className={'alarmList alarm-list-playback' + (settings.quickFilter ? ' alarm-list-has-tools' : '') + (settings.compactCard ? ' alarm-list-compact' : '')}
-        role={settings.quickFilter ? 'group' : 'button'} tabIndex={settings.quickFilter ? undefined : 0}
-        aria-label={t(settings.quickFilter ? 'alarmDetails.title' : 'alarmDetails.open')} aria-haspopup={settings.quickFilter ? undefined : 'dialog'}
+    return <><div className={'alarmList alarm-list-playback' + (hasTools ? ' alarm-list-has-tools' : '') + (settings.compactCard && !related ? ' alarm-list-compact' : '')}
+        role={hasTools ? 'group' : 'button'} tabIndex={hasTools ? undefined : 0}
+        aria-label={t(hasTools ? 'alarmDetails.title' : 'alarmDetails.open')} aria-haspopup={hasTools ? undefined : 'dialog'}
         {...events}
-        onClick={event => openDetails(event)} onKeyDown={settings.quickFilter ? undefined : openWithKeyboard}
+        onClick={event => openDetails(event)} onKeyDown={hasTools ? undefined : openWithKeyboard}
         style={{ width: attrs.width, height: attrs.height, backgroundColor: 'transparent' }}>
-        {settings.showCountBadge && (
+        {enabled && <div className="ops ops-row ops-alarm-tabs" onClick={e => e.stopPropagation()}>
+            <Tabs items={['related', 'original']} value={mode} onChange={setMode} />
+            {attrs.alarmUnavailable && !unavailable && <small className="ops-warning">{o('alarmStale')}</small>}
+        </div>}
+        {settings.showCountBadge && !unresolved && (
             <span className={'alarm-list-count-badge ' + (liveRows.length > 0 ? 'is-alert' : 'is-normal')}>
                 {liveRows.length > 0
                     ? t('alarmListTools.badgeCount').replace('{count}', String(liveRows.length))
                     : t('alarmListTools.badgeNormal')}
             </span>
         )}
-        {settings.quickFilter && <AlarmListTools filters={filters} onChange={changeFilters} count={liveRows.length} appearance={settings} />}
+        {settings.quickFilter && !unavailable && <AlarmListTools filters={filters} onChange={changeFilters} count={liveRows.length} appearance={settings} />}
         <div className="alarm-list-viewport" ref={viewportRef} role={settings.quickFilter ? 'button' : undefined}
             tabIndex={settings.quickFilter ? 0 : undefined} aria-label={settings.quickFilter ? t('alarmDetails.open') : undefined}
             aria-haspopup={settings.quickFilter ? 'dialog' : undefined} onKeyDown={settings.quickFilter ? openWithKeyboard : undefined}>
-            {settings.compactCard ? (
+            {unavailable ? <div className="ops ops-message ops-warning" role="status">{o('alarmStale')}</div>
+            : related && rows.length ? <RelatedAlarms key={scopeKey + filterKey} rows={rows} display={displayRows} catalog={current.catalog}
+                onReplay={Timeline ? setReplay : null}
+                config={correlation} host={sourceHost} severeFirst={filters.severeFirst} open={openDetails} size={attrs.tbodySize} />
+            : settings.compactCard ? (
                 <div className="alarm-list-compact-list" style={{ fontSize: attrs.tbodySize || 12 }}>
                     {rows.length ? rows.map((row, index) => (
                         <div key={index} className={'alarm-list-compact-item ' + (row.colorName || '')} onClick={event => openDetails(event, row)}>
@@ -151,5 +169,8 @@ export default function AlarmListView({ attrs = {}, scope: value, playback, tool
         {pending > 0 && <span className="alarm-list-pending" role="status">{t('alarmListPlayback.pending').replace('{count}', String(pending))}</span>}
     </div>{details && <AlarmDetailsDialog key={JSON.stringify(scope)} rawRows={attrs.data} scope={scope} catalog={current.catalog} backgroundColor={backgroundColor}
         metadataLoading={current.loading} metadataFailed={current.failed} initialRow={details.initialRow} initialFilters={filters}
-        onReloadCatalog={() => setReload(value => value + 1)} onClose={() => setDetails(null)} />}</>;
+        onReloadCatalog={() => setReload(value => value + 1)} onClose={() => setDetails(null)} />}
+        {Timeline && replay && replay.sourceHost === sourceHost && <Panel title={o('faultTimeline')} onClose={() => setReplay(null)}>
+            <Timeline config={replay} initialTime={replay.time} width="100%" height="min(66vh,620px)" />
+        </Panel>}</>;
 }

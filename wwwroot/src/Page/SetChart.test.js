@@ -6,11 +6,39 @@ import {
     buildWaterBallOption,
     getWaterBallRatio,
     getBarDataLabelPosition,
+    lineDisplayOptions,
     selectChartAlarmData,
     shouldRenderChart
 } from './SetChart';
 import * as echarts from 'echarts';
 import { t } from '../i18n';
+import { chartFieldPatch } from './chartAttributeControls';
+
+test('line charts apply saved limits, scaling, unit and reference lines', () => {
+    const display = lineDisplayOptions({
+        cat: 'line', valueAxisScale: true, valueAxisMin: '0', valueAxisMax: '180',
+        valueUnit: 'kVA', markLines: [{ value: '81', color: '#1199bb', label: 'Limit' }]
+    });
+    expect(display.yAxis).toMatchObject({ scale: true, min: 0, max: 180 });
+    expect(display.markLine.data[0]).toMatchObject({ yAxis: 81, label: { formatter: 'Limit: 81', color: '#1199bb' } });
+    expect(display.label.formatter).toBe('{c}kVA');
+    expect(lineDisplayOptions({}).markLine).toBeNull();
+    expect(lineDisplayOptions({}).label.formatter).toBeUndefined();
+});
+
+test('pie data labels respect a supplied suffix and leave the default formatter alone', () => {
+    expect(buildPieSeriesOption({valueUnit:'kW'}).label.formatter).toBe('{c}kW');
+    expect(buildPieSeriesOption({}).label.formatter).toBeUndefined();
+});
+
+test('a common tick color can be followed by an independent axis edit', () => {
+    ['line','bar'].forEach(cat => {
+        const props = chartFieldPatch({cat}, 'markFontColor', '#1199bb');
+        expect(props).toEqual({markFontColor:'#1199bb', xColor:'#1199bb', yColor:'#1199bb'});
+        expect(chartFieldPatch({cat}, 'xColor', '#ffffff')).toEqual({xColor:'#ffffff'});
+    });
+    expect(chartFieldPatch({cat:'gauge'}, 'markFontColor', '#1199bb')).toEqual({markFontColor:'#1199bb'});
+});
 
 describe('shouldRenderChart', () => {
     test('keeps full rendering when no changed chart list is supplied', () => {
@@ -49,6 +77,14 @@ describe('applyChartVisualStyle', () => {
         expect(getWaterBallRatio({ data: [{ value: 20 }], waterBallFixedValue: 100 })).toBe(0.2);
         expect(getWaterBallRatio({ data: [{ value: 150 }], waterBallFixedValue: 100 })).toBe(1);
         expect(getWaterBallRatio({ data: [{ value: -5 }], waterBallFixedValue: 100 })).toBe(0);
+    });
+
+    test('keeps regular, bold and italic water ball labels distinct', () => {
+        const label = fontStyle => buildWaterBallOption({ width: 160, height: 160, fontStyle })
+            .graphic.find(item => item.name === 'water-ball-label').style;
+        expect(label('normal').fontWeight).toBe(400);
+        expect(label('bold italic')).toMatchObject({ fontWeight: 700, fontStyle: 'italic' });
+        expect(label().fontWeight).toBe(600);
     });
 
     test('builds water ball option with configurable shape, colors, and label text', () => {
@@ -1070,4 +1106,12 @@ describe('applyChartVisualStyle', () => {
         expect(entranceSeries).toBeTruthy();
         expect(entranceSeries.data).toEqual([[90, 'A', 0], [60, 'B', 1], [30, 'C', 2]]);
     });
+});
+test('category status follows its label when bars change direction or sort order', () => {
+    const value = 'UPS [offline]';
+    for (const barDirection of ['horizontal', 'vertical']) {
+        const axes = buildBarAxisOption({barDirection,categoryNotices:[{value,color:'#1199bb'}]}, ['Other',value]);
+        const category = barDirection === 'horizontal' ? axes.yAxis : axes.xAxis;
+        expect(category.data).toEqual(['Other',{value,textStyle:{color:'#1199bb'}}]);
+    }
 });

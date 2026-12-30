@@ -1,3 +1,4 @@
+import { validateRoom } from './BlenderRoom/model';
 import {validateCabinetElements} from './cabinetValidation';
 import {validateMicroModule3DPageElements} from './MicroModule3D/validate';
 
@@ -178,6 +179,10 @@ export const validatePageElements = (elements, options = {}) => {
             findings.push(createFinding('out-of-bounds', 'warning', elementId, index));
         }
 
+        const roomFinding = validateRoom(element);
+        if (roomFinding) {
+            findings.push(createFinding(roomFinding, roomFinding === 'invalid-data-binding' ? 'error' : 'warning', elementId, index));
+        }
         const dataBindingStatus = getDataBindingStatus(element);
         if (dataBindingStatus === 'missing') {
             findings.push(createFinding('missing-data-binding', 'error', elementId, index));

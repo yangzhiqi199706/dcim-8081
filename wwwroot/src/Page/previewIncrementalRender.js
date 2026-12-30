@@ -33,7 +33,7 @@ const getDependencies = (shape) => {
         return params ? PARAM_DEPENDENCIES : LIVE_DEPENDENCIES;
     }
     if (firstChild && firstChild.className === 'thermalMap') return ['realtime'];
-    if (firstChild && firstChild.className === 'paoHtml') return LIVE_DEPENDENCIES;
+    if (firstChild && ['paoHtml', 'blenderRoom'].includes(firstChild.className)) return LIVE_DEPENDENCIES;
     if (firstChild && firstChild.className === 'trendKpiCard') {
         const deps = ['realtime', 'alarm', 'history'];
         const extra = attrs && attrs.trendKpiCard ? attrs.trendKpiCard : null;

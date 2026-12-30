@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { t } from '../i18n';
 import { PropertySection } from './PropertySection';
+import DepthStyleSwitch from './DepthStyleSwitch';
+import { editSections, parseSections, reverseRoute } from './locatingRope';
+import './ropeControls.css';
 import { PointBindControl, PointBindPickerModal, formatBoundPointBadge } from './PointBindPicker';
 import {
     AGGREGATE_MODES,
@@ -574,6 +577,96 @@ export function StatusImageTemplateEditor({ shape, onChange }) {
     );
 }
 
+function LocatorEditor({ shape, cfg, patch, onChange, editing }) {
+    const [role, setRole] = useState('');
+    const bindings = shape.moduleJson.attrs.dataKey || [];
+    const layout = parseSections(cfg.sections);
+    const sections = cfg.sections.split(/[,\uFF0C]/);
+    const setLengths = value => patch(editSections(cfg, value));
+    const find = key => bindings.find(b => b && b.ropeRole === key);
+    const labels = { status: t('rope.point'), distance: t('rope.distance') };
+    const bind = dataKey => {
+        const next = bindings.filter(b => b && b.ropeRole !== role);
+        if (dataKey) next.push({ ...dataKey, ropeRole: role });
+        updateModuleAttrs(shape, { dataKey: next }, onChange);
+    };
+    return <React.Fragment>
+        <div className="attrBox"><label>{t('rope.sections')}</label>
+            <input type="text" value={cfg.sections} onChange={e => setLengths(e.target.value)} />
+        </div>
+        <small>{layout ? layout.ends.length + ' ' + t('rope.count') + ' / ' + Number(layout.total.toFixed(3)) + ' m' : t('rope.invalid')}</small>
+        <div className="ropeLengths">
+            {sections.length <= 100 && sections.map((value, i) => {
+                const title = t('rope.segment').replace('{n}', i + 1);
+                return <label key={i}>
+                    <span>{title}</span>
+                    <input type="text" inputMode="decimal" aria-label={title} value={value}
+                        onChange={e => {
+                            const next = sections.slice();
+                            next[i] = e.target.value;
+                            if (!/[,\uFF0C]/.test(next[i])) setLengths(next.join(','));
+                        }} />
+                    <small>m</small>
+                    <small>{layout && Number((layout.ends[i - 1] || 0).toFixed(3)) + '–' + Number(layout.ends[i].toFixed(3))}</small>
+                </label>;
+            })}
+        </div>
+        {!editing && sections.length > 1 && <div className="ropeHint">
+            <span>{t('rope.dragHint')}</span>
+            <button className="iw-editor-mini-btn" type="button" disabled={!layout || !cfg.joints}
+                onClick={() => patch({ joints: null })}>{t('rope.reset')}</button>
+        </div>}
+        <div className="attrBox"><label>{t('rope.calibrated')}</label>
+            <input type="checkbox" disabled={!layout} checked={!!cfg.calibrated} onChange={e => patch({ calibrated: e.target.checked })} />
+        </div>
+        <div className="attrBox"><label>{t('rope.reverse')}</label>
+            <input type="checkbox" checked={cfg.reverse} disabled={!layout} onChange={() => patch(reverseRoute(cfg))} />
+        </div>
+        <div className="attrBox"><label>{t('rope.unit')}</label>
+            <select value={cfg.meterScale} onChange={e => patch({ meterScale: Number(e.target.value) })}>
+                <option value="1">m</option><option value="0.1">dm</option><option value="0.01">cm</option><option value="0.001">mm</option>
+            </select>
+        </div>
+        <div className="attrBox"><label>{t('rope.alarmMode')}</label>
+            <input type="checkbox" checked={cfg.alarmMode} onChange={e => patch({ alarmMode: e.target.checked })} />
+        </div>
+        {(cfg.alarmMode ? ['distance'] : ['status', 'distance']).map(key => <div key={key} style={{ margin: '8px 0' }}>
+            <button type="button" className="iw-editor-mini-btn" onClick={() => setRole(key)}>{labels[key]}</button>
+            <div style={{ overflowWrap: 'anywhere' }}>{find(key) ? formatBoundPointBadge(find(key)) : t('rope.choose')}</div>
+        </div>)}
+        <small>{t(cfg.alarmMode ? 'rope.alarmHelp' : 'rope.locatingHelp')}</small>
+        <PointBindPickerModal open={!!role} title={labels[role]} currentDataKey={find(role)}
+            onSelect={({ dataKey }) => bind(dataKey)} onClear={find(role) ? () => bind(null) : undefined}
+            onClose={() => setRole('')} />
+    </React.Fragment>;
+}
+
+export function LeakRopeEditor({ shape, onChange, editing, onEdit }) {
+    const cfg = shape.moduleJson.attrs.leakRope;
+    const patch = next => updateModuleAttrs(shape, { leakRope: { ...cfg, ...next } }, onChange);
+    const locating = cfg.sections !== undefined;
+    return <PropertySection title={t(locating ? 'rope.locating' : 'rope.title')}>
+        {onEdit && <div className="ropeRouteTools">
+            <button type="button" className="iw-editor-mini-btn" aria-pressed={editing}
+                onClick={() => onEdit(editing ? null : shape.id)}>{t(editing ? 'rope.done' : 'rope.editRoute')}</button>
+            <span>{t(editing ? 'rope.editHint' : 'rope.editTip')}</span>
+        </div>}
+        {locating && <LocatorEditor shape={shape} cfg={cfg} patch={patch} onChange={onChange} editing={editing} />}
+        <div className="attrBox"><label>{t('rope.spiral')}</label>
+            <input type="checkbox" checked={cfg.spiral} onChange={e => patch({ spiral: e.target.checked })} />
+        </div>
+        <div className="attrBox"><label>{t('industrialWidgets.strokeWidth')}</label>
+            <input type="number" min="2" max="32" value={cfg.thickness}
+                onChange={e => patch({ thickness: Math.min(32, Math.max(2, Number(e.target.value))) })} />
+        </div>
+        {!cfg.alarmMode && ['normal', 'wet', 'broken'].map(key => <div className="attrBox" key={key}>
+            <label>{t('rope.' + key)}</label>
+            <input type="text" value={cfg[key]} onChange={e => patch({ [key]: e.target.value })} />
+        </div>)}
+        {!cfg.alarmMode && <small>{t('rope.note')}</small>}
+    </PropertySection>;
+}
+
 export function FlowLineEditor({ shape, onChange }) {
     const [pickOpen, setPickOpen] = useState(false);
     const mAttrs = (shape && shape.moduleJson && shape.moduleJson.attrs) || {};
@@ -1064,6 +1157,8 @@ export function ProgressBarEditor({ shape, onChange }) {
                 <label>{t('dataEnhance.label')}</label>
                 <input type="text" value={cfg.label} onChange={(e) => patch({ label: e.target.value })} />
             </div>
+            <DepthStyleSwitch enabled={cfg.depthStyle === '3d'}
+                onChange={checked => patch({ depthStyle: checked ? '3d' : 'flat' })} />
             <div className="attrBox">
                 <label>{t('industrialWidgets.orientation')}</label>
                 <select value={cfg.orientation} onChange={(e) => patch({ orientation: e.target.value })}>

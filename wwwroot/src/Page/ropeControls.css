@@ -1,0 +1,136 @@
+.designerShell .ropeJoint {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    width: 21px;
+    height: 21px;
+    padding: 0;
+    border: 2px solid #67fff3;
+    border-radius: 50%;
+    box-shadow: 0 1px 4px #061221b3;
+    background: #103942;
+    color: #fff;
+    font: 600 11px/17px Arial, sans-serif;
+    text-align: center;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    pointer-events: auto;
+}
+.designerShell .ropeJoint:hover, .designerShell .ropeJoint:active, .designerShell .ropeJoint:focus-visible {
+    background: #2dd4bf;
+    border-color: white;
+    color: #092930;
+    z-index: 1;
+}
+.designerShell .ropeJoint:active { cursor: grabbing; }
+.designerShell .ropeLengths {
+    max-height: 182px;
+    overflow: auto;
+    margin: 6px 0;
+    font-size: 12px;
+}
+.designerShell .ropeLengths label {
+    display: grid;
+    grid-template-columns: 48px minmax(48px, 1fr) 12px minmax(60px, 1fr);
+    gap: 4px;
+    align-items: center;
+    padding: 3px 0;
+}
+.designerShell .ropeLengths input {
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
+    border: 1px solid var(--designer-border);
+    background: #1d2225;
+    color: var(--designer-text);
+    border-radius: 4px;
+    padding: 4px 6px;
+}
+.designerShell .ropeLengths small, .designerShell .ropeHint {
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--designer-muted);
+    overflow-wrap: anywhere;
+}
+.designerShell .ropeHint button { display: block; margin: 5px 0; }
+.designerShell .ropeHint button:disabled { opacity: .5; cursor: default; }
+
+.designerShell .ropeRouteTools {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+    color: var(--designer-muted);
+    font-size: 12px;
+    line-height: 1.5;
+}
+.designerShell .ropeRouteTools button { flex-shrink: 0; }
+.designerShell .ropeRouteTools button[aria-pressed=true] {
+    color: #062e2e;
+    border-color: #56ead6;
+    background: #56ead6;
+}
+.designerShell .ropeSegment {
+    position: absolute;
+    transform-origin: left center;
+    touch-action: none;
+    pointer-events: auto;
+    user-select: none;
+    outline: 0;
+}
+.designerShell .ropeSegment.isShort {
+    clip-path: inset(0 25%);
+    z-index: 4;
+}
+.designerShell .ropeSegment:hover::after,
+.designerShell .ropeSegment.isDragging::after {
+    content: "";
+    position: absolute;
+    inset: 1px 0;
+    border: 1px solid #68fbea;
+    border-radius: 5px;
+    background: #49f9e014;
+    box-shadow: 0 0 0 1px #073749bd, 0 0 7px #2dd4bf55;
+    pointer-events: none;
+}
+.designerShell .ropeVertex {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    display: grid;
+    place-items: center;
+    width: 15px;
+    height: 15px;
+    min-width: 0;
+    padding: 0;
+    border: 2px solid #fff;
+    border-radius: 3px;
+    color: #fff;
+    background: #0b9e98;
+    box-shadow: 0 0 0 1px #17344a, 0 2px 4px #06122180;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    pointer-events: auto;
+    z-index: 2;
+}
+.designerShell .ropeVertex.isEndpoint { background: #207adc; }
+.designerShell .ropeVertex.isInsert {
+    width: 19px;
+    height: 19px;
+    border: 1px solid #54e6dd;
+    border-radius: 50%;
+    font: 600 16px/16px Arial, sans-serif;
+    color: #88fff5;
+    background: #0b3741;
+    cursor: copy;
+    z-index: 1;
+}
+.designerShell .ropeVertex:hover, .designerShell .ropeVertex:focus-visible,
+.designerShell .ropeVertex:active {
+    color: #152735;
+    background: #6ff9dc;
+    outline: 2px solid #0d827e;
+    outline-offset: 1px;
+    z-index: 3;
+}
+.designerShell .ropeVertex:active { cursor: grabbing; }

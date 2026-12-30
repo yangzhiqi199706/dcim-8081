@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { createPaletteItem } from './paletteLibrary';
 
 export const BASIC_COMPONENTS_NAV_ID = 1;
@@ -25,7 +26,7 @@ const NAV_ID_TO_CATEGORY = {
     [DOOR_COMPONENTS_NAV_ID]: 'door',
 };
 
-const ASSET_CLASSES = ['cabinetAssets', 'microModule3D', 'assetKpiStrip', 'assetCapacityChart'];
+const ASSET_CLASSES = ['cabinetAssets', 'microModule3D', 'blenderRoom', 'assetKpiStrip', 'assetCapacityChart'];
 const DOOR_CLASSES = ['doorAttendance', 'doorStatusCard', 'doorRemoteControl', 'doorStatsChart'];
 const INDUSTRIAL_CLASSES = [
     'headerBar',
@@ -58,6 +59,8 @@ const MONITORING_CLASSES = [
     'setpointRegulator',
     'paraHtml',
     'paoHtml',
+    'faultTimeline',
+    'energyRanking',
 ];
 
 const ASSET_KIND_ORDER = {
@@ -201,6 +204,8 @@ export const getPaletteSortOrder = (item, categoryKey) => {
         if (className === 'Image' && name === 'ipImage') return 9;
         if (className === 'paraHtml') return 10;
         if (className === 'paoHtml') return 11;
+        if (className === 'faultTimeline') return 12;
+        if (className === 'energyRanking') return 13;
         return 999;
     }
 
@@ -221,6 +226,7 @@ export const getPaletteSortOrder = (item, categoryKey) => {
     if (categoryKey === 'asset') {
         if (className === 'cabinetAssets') return 0;
         if (className === 'microModule3D') return 0.5;
+        if (className === 'blenderRoom') return 0.75;
         if (className === 'assetCapacityChart') {
             return ASSET_KIND_ORDER[attrs.kind] || 99;
         }
@@ -270,6 +276,43 @@ export const getCategoryPaletteItems = (navId, basicItems = [], templateItems = 
             return rankDiff !== 0 ? rankDiff : left.index - right.index;
         })
         .map(({ item, originSource }) => createPaletteItem(item, getLegacyPaletteSource(item, originSource)));
+};
+
+const getComponentAliases = (item, child, attrs) => {
+    if (child.className === 'signalGrid' || attrs.name === 'complexTextValue' || attrs.name === 'statusImage') {
+        return t('paletteSearch.digital');
+    }
+    if (child.className === 'dataMatrix' || (attrs.name === 'description' && hasDataKeyBinding(item))) {
+        return t('paletteSearch.analog');
+    }
+    if (child.className === 'alarmList') return t('paletteSearch.alarm') + ' ' + t('ops.correlation');
+    if (child.className === 'cellArray') return t('ops.battery') + ' ' + t('ops.resistance');
+    if (['topoNode','flowLine'].includes(child.className)) return t('ops.powerTrace') + ' ' + t('ops.powerLink');
+    if (child.className === 'assetCapacityChart' && attrs.kind === 'overview') return t('ops.rackCheck');
+    if (attrs.cat === 'alarmpie') return t('paletteSearch.alarm');
+    if (['leakWater', 'wetHtml', 'thermalMap'].includes(child.className)) return t('paletteSearch.' + child.className);
+    return '';
+};
+
+export const filterComponentGroups = (groups, selectedNav, query) => {
+    const current = groups.filter(group => group.id === selectedNav);
+    const keyword = query.trim().toLowerCase();
+    if (!keyword) return current;
+    const terms = keyword.split(/\s+/);
+    return current.concat(groups.filter(group => group.id !== selectedNav)).map(group => ({
+        ...group,
+        items: group.items.filter(item => {
+            const child = getFirstChild(item);
+            const attrs = child.attrs || {};
+            // Do not search encoded icon data or example values in the built-in presets.
+            const aliases = getComponentAliases(item, child, attrs).toLowerCase();
+            const text = [item.moduleName, child.className, attrs.name, attrs.kind, attrs.cat, attrs.title, aliases]
+                .join(' ').toLowerCase();
+            return terms.every(term => term === 'di' || term === 'ai'
+                ? aliases.split(' ').includes(term)
+                : text.includes(term) || group.title.toLowerCase().startsWith(term));
+        }),
+    })).filter(group => group.items.length);
 };
 
 const scorePaletteMatch = (shape, candidate) => {

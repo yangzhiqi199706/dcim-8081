@@ -21,6 +21,20 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); jest.useRealTimers(); });
 
+test('a failed correlated query cannot be mistaken for zero active alarms and recovers after the next poll', async () => {
+    const view = (data, alarmUnavailable) => <AlarmListView attrs={{data,alarmUnavailable}}
+        tools={{quickFilter:true,compactCard:true,showCountBadge:true}} correlation={{enabled:true,rules:[]}}/>;
+    await act(async()=>root.render(view([],true)));
+    expect(container.textContent).toContain(t('ops.alarmStale'));
+    expect(container.querySelector('.alarm-list-count-badge')).toBeNull();
+    expect(container.querySelector('.alarm-list-compact-list')).toBeNull();
+    expect(container.querySelector('input')).toBeNull();
+    await act(async()=>root.render(view(rows,false)));
+    expect(container.textContent).not.toContain(t('ops.alarmStale'));
+    expect(container.textContent).toContain('UPS alarm');
+    expect(container.querySelector('input')).not.toBeNull();
+});
+
 test('keeps default global behavior, filters device ids without metadata requests, and isolates multiple lists', async () => {
     const data = rows.map((row, index) => ({ ...row, DeviceName: index ? 'Room B sensor' : 'UPS' }));
     await act(async () => root.render(<><AlarmListView attrs={{ data }} /><AlarmListView attrs={{ data }} scope={{ deviceIds: ['21'] }} /></>));

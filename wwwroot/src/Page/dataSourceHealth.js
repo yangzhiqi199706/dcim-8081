@@ -1,6 +1,8 @@
+import { bindingHost, nestedBindings, indexSnapshots } from './bindingInventory';
 export const HEALTH_STATUSES = ['available', 'missing', 'invalid', 'unavailable', 'unknown'];
 
 const bindingRequirements = {
+    thermal: [['devkey', 'commandId', 'cmdtype', 'name']],
     dataKey: [
         ['key', 'name', 'type', 'cmdtype', 'src'],
         ['parkey'],
@@ -87,7 +89,9 @@ const hasMatchingDataPoint = (device, binding) => {
     });
 };
 
-const getBindingHealth = (binding, attrCode, devicesById) => {
+const getBindingHealth = (binding, attrCode, snapshots) => {
+    const devicesById = snapshots.get(bindingHost(binding));
+    if (!devicesById) return 'unknown';
     if (isRemoteBinding(binding)) return 'unknown';
     if (attrCode === 'pageKey' || attrCode === 'eventKey') return 'unknown';
 
@@ -96,6 +100,13 @@ const getBindingHealth = (binding, attrCode, devicesById) => {
     const device = devicesById.get(String(deviceId));
     if (!device) return 'unavailable';
 
+    if (binding.commandId) {
+        const records = Array.isArray(device.DeviceLastDataArr) ? device.DeviceLastDataArr : [];
+        const commands = records.filter(row => row && (row.commandId != null || row.CommandId != null));
+        if (!commands.length) return 'unknown';
+        const matches = commands.filter(row => String(row.commandId != null ? row.commandId : row.CommandId) === String(binding.commandId));
+        return hasMatchingDataPoint({ DeviceLastDataArr: matches }, binding) ? 'available' : 'unavailable';
+    }
     if (attrCode === 'dataDevKey') return 'available';
     if ((attrCode === 'dataKey' || attrCode === 'dataParamsKey') && hasValue(binding.name)) {
         return hasMatchingDataPoint(device, binding) ? 'available' : 'unavailable';
@@ -105,7 +116,7 @@ const getBindingHealth = (binding, attrCode, devicesById) => {
 
 const getBindingSummary = (bindingGroups) => {
     const names = bindingGroups.reduce((result, group) => result.concat(group.bindings), [])
-        .map((binding) => binding && binding.name)
+        .map(binding => binding && binding.name && (bindingHost(binding) ? bindingHost(binding) + ' / ' : '') + binding.name)
         .filter(hasValue)
         .map((name) => String(name).trim());
     return [...new Set(names)].join(', ');
@@ -127,31 +138,33 @@ const getInitialCounts = () => HEALTH_STATUSES.reduce((counts, status) => ({
 }), {});
 
 export const getDataSourceHealthReport = (elements, devices) => {
-    const devicesById = new Map((Array.isArray(devices) ? devices : [])
-        .filter((device) => device && hasValue(device.id))
-        .map((device) => [String(device.id), device]));
-    const hasSnapshot = Array.isArray(devices);
-
+    const snapshots = indexSnapshots(devices);
     const items = (Array.isArray(elements) ? elements : [])
-        .map((element, index) => ({ element, index, attrCodes: getDataPointAttributeCodes(element) }))
-        .filter(({ element, attrCodes }) => element && element.moduleJson && attrCodes.length > 0)
-        .map(({ element, index, attrCodes }) => {
+        .map((element, index) => {
+            if (!element || !element.moduleJson) return null;
             const attrs = element.moduleJson.attrs || {};
-            const bindingGroups = attrCodes.map((attrCode) => ({
+            const attrCodes = getDataPointAttributeCodes(element);
+            const bindingGroups = attrCodes.map(attrCode => ({
                 attrCode,
-                bindings: Array.isArray(attrs[attrCode]) ? attrs[attrCode] : [],
+                bindings: Array.isArray(attrs[attrCode]) ? attrs[attrCode] : (Array.isArray(attrs.dataKey) ? attrs.dataKey : []),
             }));
+            const child = (element.moduleJson.children || [])[0];
+            if (!attrCodes.length && child && child.className === 'thermalMap' && Array.isArray(attrs.dataKey) && attrs.dataKey.length) {
+                bindingGroups.push({ attrCode: 'thermal', bindings: attrs.dataKey });
+            }
+            const nested = nestedBindings(element);
+            if (nested.length) bindingGroups.push({ attrCode: 'dataKey', bindings: nested });
+            if (!bindingGroups.length) return null;
             const bindingSummary = getBindingSummary(bindingGroups);
             const isMissing = bindingGroups.some((group) => group.bindings.length === 0);
             const hasInvalidBinding = bindingGroups.some((group) => group.bindings
                 .some((binding) => !isValidBinding(binding, group.attrCode)));
             const bindingStates = bindingGroups.reduce((states, group) => states.concat(group.bindings
-                .map((binding) => getBindingHealth(binding, group.attrCode, devicesById))), []);
+                .map((binding) => getBindingHealth(binding, group.attrCode, snapshots))), []);
             let status = 'available';
 
             if (isMissing) status = 'missing';
             else if (hasInvalidBinding) status = 'invalid';
-            else if (!hasSnapshot) status = 'unknown';
             else if (bindingStates.includes('unavailable')) status = 'unavailable';
             else if (bindingStates.includes('unknown')) status = 'unknown';
 
@@ -162,7 +175,7 @@ export const getDataSourceHealthReport = (elements, devices) => {
                 bindingSummary,
                 status,
             };
-        });
+        }).filter(Boolean);
 
     const counts = items.reduce((result, item) => ({
         ...result,

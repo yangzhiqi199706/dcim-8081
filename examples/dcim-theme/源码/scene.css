@@ -1,0 +1,13 @@
+html,body{height:100%;width:100%;margin:0;overflow:hidden;font-family:"Microsoft YaHei","Noto Sans SC",sans-serif}
+html{background:#050c28;color-scheme:dark}
+body{display:grid;place-items:center}
+html[data-skin=day]{background:#e7effb;color-scheme:light}
+#room{isolation:isolate;position:relative;overflow:hidden;user-select:none}
+.konvajs-content{margin:0}
+.canvasStage>div{position:relative}
+:root[data-skin=day] .iw-kpi-card{border-color:#c8d9ef!important;background:linear-gradient(130deg,#fff 42%,#f4f8ff)!important;box-shadow:0 3px 8px #3858880c!important}
+:root[data-skin=day] .iw-kpi-card .iw-kpi-topbar{background:linear-gradient(90deg,#357ff0,transparent)!important}
+:root[data-skin=day] .iw-kpi-card .iw-kpi-value{color:#1458c7!important;text-shadow:none!important}
+:root[data-skin=day] .iw-kpi-card .iw-kpi-icon{color:#2265c7!important;background:#e9f2ff!important;border-color:#dceaff!important}
+:root[data-skin=day] .iw-kpi-card .iw-kpi-secondary{color:#385984!important}
+:root[data-skin=day] .iw-root,:root[data-skin=day] .iw-root *{text-shadow:none!important}

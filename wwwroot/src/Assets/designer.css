@@ -1055,6 +1055,8 @@
 }
 
 .designerShell .canvasStage {
+    /* Keep widget and inline editor z-indexes local to the design canvas. */
+    isolation: isolate;
     height: calc(100vh - var(--designer-ribbon-height) - 30px);
 }
 

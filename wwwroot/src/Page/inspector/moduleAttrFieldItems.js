@@ -339,7 +339,7 @@ export function appendStandardModuleAttrField(attrList, {
                         <td><input type="text" name="conditionNum" style={{ width: '80%' }} defaultValue={trone.conditionNum} onChange={e => dispatch({ type: 'patch', formData: { val: e.target.value, name: 'conditionNum', id: trone.id } })} /></td>
                         <td><img src={trone.statusSelectColor} style={{ width: 32, height: 32 }}
                             alt={a.conditionNum}
-                            onClick={() => { setshowImgBox(1); setimgUrlId(trone.id); }}
+                            onClick={() => { sethandleImgWhere(''); setshowImgBox(1); setimgUrlId(trone.id); }}
                         /></td>
                     </tr>);
                 })}

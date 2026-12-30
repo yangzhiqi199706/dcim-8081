@@ -46,7 +46,7 @@ export const buildValueAxis = (chartInfo, axisName) => {
 
 export const buildChartMarkLineOption = (chartInfo) => {
     const list = Array.isArray(chartInfo && chartInfo.markLines) ? chartInfo.markLines : [];
-    const axisKey = chartInfo && chartInfo.barDirection === 'horizontal' ? 'xAxis' : 'yAxis';
+    const axisKey = chartInfo && chartInfo.cat !== 'line' && chartInfo.barDirection === 'horizontal' ? 'xAxis' : 'yAxis';
     const items = list.map((ml) => {
         const val = Number(ml && ml.value);
         if (!Number.isFinite(val)) return null;
@@ -58,8 +58,25 @@ export const buildChartMarkLineOption = (chartInfo) => {
         };
     }).filter(Boolean);
     if (!items.length) return null;
-    return { silent: true, symbol: ['none', 'none'], data: items };
+    return {
+        silent: true, symbol: ['none', 'none'], data: items,
+        ...(['cylinder', 'gradientCylinder'].includes(chartInfo.chartBarStyle) ? { label: { position: 'insideEndTop' } } : {})
+    };
 };
+
+const unitLabel = info => info.valueUnit ? { formatter: '{c}' + info.valueUnit } : {};
+
+export const lineDisplayOptions = info => ({
+    yAxis: buildValueAxis(info, 'y'),
+    markLine: buildChartMarkLineOption(info),
+    label: {
+        show: true,
+        position: 'top',
+        color: info.dataColor,
+        fontSize: info.dataFontSize,
+        ...unitLabel(info)
+    }
+});
 
 export const buildCategoryAxis = (chartInfo, axisName, categories) => ({
     axisLine: buildAxisLine(chartInfo[`${axisName}show`], chartInfo[`${axisName}axisLine`]),
@@ -70,6 +87,10 @@ export const buildCategoryAxis = (chartInfo, axisName, categories) => ({
 });
 
 export const buildBarAxisOption = (chartInfo, categories) => {
+    if (Array.isArray(chartInfo.categoryNotices) && chartInfo.categoryNotices.length && Array.isArray(categories)) {
+        const colors = new Map(chartInfo.categoryNotices.map(item => [item.value, item.color]));
+        categories = categories.map(value => colors.has(value) ? { value, textStyle: { color: colors.get(value) } } : value);
+    }
     if (chartInfo.barDirection === 'horizontal') {
         return {
             xAxis: buildValueAxis(chartInfo, 'x'),
@@ -104,6 +125,7 @@ export const buildPieSeriesOption = (chartInfo = {}) => {
         label: {
             show: chartInfo.dataSwitch === '2',
             position: 'inside',
+            ...unitLabel(chartInfo),
             color: chartInfo.dataColor,
             fontSize: chartInfo.dataFontSize
         },
@@ -302,15 +324,11 @@ export const renderChartByCategory = (element, chartInfo, moduleJson, alarmData)
         }
         if (chartInfo.titleSwitch === '2') top = 50;
         if (chartInfo.iconSwitch === '2') top = 50;
+        const display = lineDisplayOptions(chartInfo);
+        if (display.markLine && data[0] && typeof data[0] === 'object') data[0].markLine = display.markLine;
         if (chartInfo.dataSwitch === '2') {
             data.forEach(item => {
-                if (!item || typeof item !== 'object') return;
-                item.label = {
-                    show: true,
-                    position: 'top',
-                    color: chartInfo.dataColor,
-                    fontSize: chartInfo.dataFontSize
-                };
+                if (item && typeof item === 'object') item.label = { ...display.label };
             });
         }
         if (chartInfo.areaSwitch === '2') {
@@ -368,7 +386,7 @@ export const renderChartByCategory = (element, chartInfo, moduleJson, alarmData)
                 boundaryGap: true,
                 data: chartInfo.xdata
             },
-            yAxis: buildValueAxis(chartInfo, 'y'),
+            yAxis: display.yAxis,
             series: data
         };
 
@@ -441,7 +459,7 @@ export const renderChartByCategory = (element, chartInfo, moduleJson, alarmData)
                     position: getBarDataLabelPosition(chartInfo),
                     color: chartInfo.dataColor,
                     fontSize: chartInfo.dataFontSize,
-                    ...(chartInfo.valueUnit ? { formatter: `{c}${chartInfo.valueUnit}` } : {})
+                        ...unitLabel(chartInfo)
                 };
             });
         }
@@ -558,6 +576,7 @@ export const renderChartByCategory = (element, chartInfo, moduleJson, alarmData)
                         label: {
                             show: chartInfo.dataSwitch === '2' ? true : false,
                             fontSize: chartInfo.dataFontSize || chartInfo.datafontSize,
+                            ...unitLabel(chartInfo),
                             fontWeight: 'bold',
                             color: chartInfo.dataColor
                         }

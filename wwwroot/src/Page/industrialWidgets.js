@@ -1,3 +1,6 @@
+import { resolveLocation } from './locatingRope';
+import { powerBindings } from './operations/powerConfig';
+import { ropeState } from './leakRope';
 import {
     AGGREGATE_MODES,
     RULE_OPERATORS,
@@ -53,6 +56,7 @@ export {
 };
 
 export const INDUSTRIAL_WIDGET_CLASSES = [
+    'leakRope',
     'flowLine',
     'dataMatrix',
     'signalGrid',
@@ -277,28 +281,8 @@ export const normalizeDataMatrixConfig = (config) => {
             { id: 'c2', label: 'L2' },
             { id: 'c3', label: 'L3' },
         ];
-    const rows = Array.isArray(src.rows) && src.rows.length > 0
-        ? src.rows.map((row, rIdx) => ({
-            id: row.id || `row_${rIdx + 1}`,
-            label: row.label || `Row ${rIdx + 1}`,
-            ...(row && row.templateDevice ? { templateDevice: String(row.templateDevice) } : {}),
-            cells: columns.map((col, cIdx) => {
-                const rawCell = Array.isArray(row.cells) ? row.cells[cIdx] : null;
-                return {
-                    id: (rawCell && rawCell.id) || `${row.id || `r${rIdx + 1}`}_${col.id}`,
-                    templatePoint: (rawCell && rawCell.templatePoint) || '',
-                    ...(rawCell && rawCell.templateDevice ? { templateDevice: String(rawCell.templateDevice) } : {}),
-                    dataKey: (rawCell && rawCell.dataKey) || null,
-                    value: rawCell && rawCell.value !== undefined ? rawCell.value : '--',
-                    ...(rawCell && rawCell.displayValue !== undefined ? { displayValue: rawCell.displayValue } : {}),
-                    unit: (rawCell && rawCell.unit) || '',
-                    decimals: rawCell && rawCell.decimals !== undefined ? rawCell.decimals : 1,
-                    color: (rawCell && rawCell.color) || '',
-                    thresholds: Array.isArray(rawCell && rawCell.thresholds) ? rawCell.thresholds : [],
-                    where: Array.isArray(rawCell && rawCell.where) ? rawCell.where : [],
-                };
-            }),
-        }))
+    const rowSource = Array.isArray(src.rows) && src.rows.length > 0
+        ? src.rows
         : [
             {
                 id: 'r1',
@@ -328,6 +312,27 @@ export const normalizeDataMatrixConfig = (config) => {
                 ],
             },
         ];
+    const rows = rowSource.map((row, rIdx) => ({
+        ...(row.templateDevice ? { templateDevice: String(row.templateDevice) } : {}),
+        id: row.id || `row_${rIdx + 1}`,
+        label: row.label || `Row ${rIdx + 1}`,
+        cells: columns.map((col, cIdx) => {
+            const rawCell = Array.isArray(row.cells) ? row.cells[cIdx] : null;
+            return {
+                id: (rawCell && rawCell.id) || `${row.id || `r${rIdx + 1}`}_${col.id}`,
+                ...(rawCell && rawCell.templateDevice ? { templateDevice: String(rawCell.templateDevice) } : {}),
+                templatePoint: (rawCell && rawCell.templatePoint) || '',
+                dataKey: (rawCell && rawCell.dataKey) || null,
+                value: rawCell && rawCell.value !== undefined ? rawCell.value : '--',
+                ...(rawCell && rawCell.displayValue !== undefined ? { displayValue: rawCell.displayValue } : {}),
+                unit: (rawCell && rawCell.unit) || '',
+                decimals: rawCell && rawCell.decimals !== undefined ? rawCell.decimals : 1,
+                color: (rawCell && rawCell.color) || '',
+                thresholds: Array.isArray(rawCell && rawCell.thresholds) ? rawCell.thresholds : [],
+                where: Array.isArray(rawCell && rawCell.where) ? rawCell.where : [],
+            };
+        }),
+    }));
     return {
         title: src.title || '',
         ...(src.templateDevice ? { templateDevice: String(src.templateDevice) } : {}),
@@ -352,34 +357,29 @@ export const normalizeDataMatrixConfig = (config) => {
 // 3. SignalGrid (P1)
 export const normalizeSignalGridConfig = (config) => {
     const src = config && typeof config === 'object' ? config : {};
-    const items = Array.isArray(src.items) && src.items.length > 0
-        ? src.items.map((item, idx) => ({
-            id: item.id || `sig_${idx + 1}`,
-            label: item.label || `Signal ${idx + 1}`,
-            templatePoint: item.templatePoint || '',
-            ...(item && item.templateDevice ? { templateDevice: String(item.templateDevice) } : {}),
-            dataKey: item.dataKey || null,
-            operator: RULE_OPERATORS.includes(item.operator) ? item.operator : 'eq',
-            triggerValue: item.triggerValue === undefined || item.triggerValue === null ? '1' : String(item.triggerValue),
-            normalText: item.normalText || 'OK',
-            alarmText: item.alarmText || 'ALARM',
-            subTemplatePoint: item.subTemplatePoint || '',
-            ...(item && item.subTemplateDevice ? { subTemplateDevice: String(item.subTemplateDevice) } : {}),
-            subDataKey: item.subDataKey || null,
-            subUnit: item.subUnit || '',
-            subValue: item.subValue === undefined ? '' : String(item.subValue),
-            ...(item.subDisplayValue !== undefined ? { subDisplayValue: item.subDisplayValue } : {}),
-            ...(item.currentValue !== undefined ? { currentValue: item.currentValue } : {}),
-            activeAlarm: Boolean(item.activeAlarm),
-        }))
-        : [
-            { id: 'sig_1', label: 'EPO', templatePoint: '', dataKey: null, operator: 'eq', triggerValue: '1', normalText: 'OK', alarmText: 'ALARM', activeAlarm: false },
-            { id: 'sig_2', label: 'Mains Fail', templatePoint: '', dataKey: null, operator: 'eq', triggerValue: '1', normalText: 'OK', alarmText: 'ALARM', activeAlarm: false },
-            { id: 'sig_3', label: 'Overload', templatePoint: '', dataKey: null, operator: 'eq', triggerValue: '1', normalText: 'OK', alarmText: 'ALARM', activeAlarm: false },
-            { id: 'sig_4', label: 'Bypass Fault', templatePoint: '', dataKey: null, operator: 'eq', triggerValue: '1', normalText: 'OK', alarmText: 'ALARM', activeAlarm: false },
-            { id: 'sig_5', label: 'Batt Low', templatePoint: '', dataKey: null, operator: 'eq', triggerValue: '1', normalText: 'OK', alarmText: 'ALARM', activeAlarm: false },
-            { id: 'sig_6', label: 'Batt Temp', templatePoint: '', dataKey: null, operator: 'eq', triggerValue: '1', normalText: 'OK', alarmText: 'ALARM', activeAlarm: false },
-        ];
+    // Presets and saved rows must expose the same defaults on every edit.
+    const rows = Array.isArray(src.items) && src.items.length > 0
+        ? src.items
+        : ['EPO', 'Mains Fail', 'Overload', 'Bypass Fault', 'Batt Low', 'Batt Temp'].map(label => ({ label }));
+    const items = rows.map((item, idx) => ({
+        ...(item.templateDevice ? { templateDevice: String(item.templateDevice) } : {}),
+        id: item.id || `sig_${idx + 1}`,
+        label: item.label || `Signal ${idx + 1}`,
+        templatePoint: item.templatePoint || '',
+        dataKey: item.dataKey || null,
+        operator: RULE_OPERATORS.includes(item.operator) ? item.operator : 'eq',
+        triggerValue: item.triggerValue === undefined || item.triggerValue === null ? '1' : String(item.triggerValue),
+        normalText: item.normalText || 'OK',
+        alarmText: item.alarmText || 'ALARM',
+        ...(item.subTemplateDevice ? { subTemplateDevice: String(item.subTemplateDevice) } : {}),
+        subTemplatePoint: item.subTemplatePoint || '',
+        subDataKey: item.subDataKey || null,
+        subUnit: item.subUnit || '',
+        subValue: item.subValue === undefined ? '' : String(item.subValue),
+        ...(item.subDisplayValue !== undefined ? { subDisplayValue: item.subDisplayValue } : {}),
+        ...(item.currentValue !== undefined ? { currentValue: item.currentValue } : {}),
+        activeAlarm: Boolean(item.activeAlarm),
+    }));
     const semanticMode = src.semanticMode === 'running' ? 'running' : 'alarm';
     const isRunning = semanticMode === 'running';
     return {
@@ -459,6 +459,7 @@ export const normalizeProgressBarConfig = (config) => {
     return {
         orientation: src.orientation === 'vertical' ? 'vertical' : 'horizontal',
         variant: src.variant === 'segmented' ? 'segmented' : 'smooth',
+        depthStyle: src.depthStyle === '3d' ? '3d' : 'flat',
         label: src.label || 'Load',
         ...(src.templateDevice ? { templateDevice: String(src.templateDevice) } : {}),
         value: rawVal === null || Number.isFinite(rawVal) ? rawVal : null,
@@ -473,6 +474,7 @@ export const normalizeProgressBarConfig = (config) => {
         warnColor: src.warnColor || '#F7B955',
         dangerThreshold: Number.isFinite(Number(src.dangerThreshold)) ? Number(src.dangerThreshold) : 90,
         dangerColor: src.dangerColor || '#FF5C72',
+        activeAlarm: src.activeAlarm === true,
         labelColor: src.labelColor || '#9DBCE8',
         valueColor: src.valueColor || '#EAF4FF',
         fontSize: Math.max(10, Math.min(22, Number(src.fontSize) || 13)),
@@ -629,6 +631,7 @@ export const normalizeCellArrayConfig = (config) => {
         pageSize: Math.max(4, Math.min(64, Number(src.pageSize) || 12)),
         showToolbar: src.showToolbar !== false,
         allowDrilldown: src.allowDrilldown !== false,
+        ...(src.comparison ? { comparison: src.comparison } : {}),
         normalColor: src.normalColor || '#34E5B8',
         alarmColor: src.alarmColor || '#FF5C72',
         accentColor: src.accentColor || '#47DCFF',
@@ -771,6 +774,22 @@ export const resolveIndustrialWidgetPreview = (shapeProps, readPointValue, readR
         }
         return readPointValue(binding);
     };
+
+    if (cls === 'leakRope') {
+        const cfg = mAttrs.leakRope || {};
+        if (cfg.sections === undefined) {
+            mAttrs.ropeState = ropeState(cfg, bindings.map(readRaw));
+            return shapeProps;
+        }
+        const status = bindings.find(b => b && b.ropeRole === 'status');
+        const distance = bindings.find(b => b && b.ropeRole === 'distance');
+        const raw = distance && !mAttrs.distanceUnavailable ? readRaw(distance) : null;
+        mAttrs.ropeState = cfg.alarmMode
+            ? (mAttrs.distanceAlarm === true ? 'wet' : mAttrs.distanceAlarm === false && raw != null && String(raw).trim() ? 'normal' : 'unknown')
+            : ropeState(cfg, status ? [readRaw(status)] : []);
+        mAttrs.ropeLocation = mAttrs.ropeState === 'wet' ? resolveLocation(cfg, raw) : null;
+        return shapeProps;
+    }
 
     if (cls === 'flowLine') {
         const cfg = normalizeFlowLineConfig(mAttrs.flowLine);
@@ -1082,6 +1101,8 @@ export const collectIndustrialWidgetBindings = (shape) => {
         });
     }
     if (firstChild.className === 'cellArray' && mAttrs.cellArray && Array.isArray(mAttrs.cellArray.items)) {
+        const comparison = mAttrs.cellArray.comparison;
+        if (comparison && comparison.enabled && comparison.modeBinding) bindings.push(comparison.modeBinding);
         mAttrs.cellArray.items.forEach((item) => {
             if (!item) return;
             if (item.primaryDataKey) bindings.push(item.primaryDataKey);
@@ -1095,6 +1116,7 @@ export const collectIndustrialWidgetBindings = (shape) => {
         (mAttrs.deviceCard.metrics || []).forEach((m) => { if (m && m.dataKey) bindings.push(m.dataKey); });
     }
     if (firstChild.className === 'topoNode' && mAttrs.topoNode) {
+        powerBindings(mAttrs.powerNode).forEach(binding => bindings.push(binding));
         if (mAttrs.topoNode.statusDataKey) bindings.push(mAttrs.topoNode.statusDataKey);
         (mAttrs.topoNode.metrics || []).forEach((m) => { if (m && m.dataKey) bindings.push(m.dataKey); });
     }

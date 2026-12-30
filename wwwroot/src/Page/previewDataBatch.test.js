@@ -158,6 +158,22 @@ test('skips general monitoring only when every page shape is known to be asset-o
     expect(isAssetOnlyPreview([shape('Rect')])).toBe(false);
 });
 
+test('only unbound bar samples can skip monitoring after the first render', () => {
+    const { isSampleBarOnlyPreview } = require('./previewDataBatch');
+    const background = { className: 'Rect', attrs: { id: 'canvasBackground' } };
+    const sample = (dataKey = [], overrides = {}) => ({
+        className: 'Group', attrs: { moduleJson: { attrs: { dataKey }, children: [
+            { className: 'Echart', attrs: { cat: 'bar', data: [{ type: 'bar', data: [6.82] }], ...overrides } }
+        ] } }
+    });
+    expect(isSampleBarOnlyPreview([background, sample(), sample()])).toBe(true);
+    expect(isSampleBarOnlyPreview([background])).toBe(false);
+    expect(isSampleBarOnlyPreview([sample(), sample([{ key: 10 }])])).toBe(false);
+    expect(isSampleBarOnlyPreview([sample(), sample([], { cat: 'line' })])).toBe(false);
+    expect(isSampleBarOnlyPreview([sample([], { previewSampleWhenUnbound: false })])).toBe(false);
+    expect(isSampleBarOnlyPreview([sample(), { className: 'Group', attrs: {} }])).toBe(false);
+});
+
 test('a slow alarm or remote live request does not block another live channel', async () => {
     const local = createSourceState(), remote = createSourceState();
     let finish;

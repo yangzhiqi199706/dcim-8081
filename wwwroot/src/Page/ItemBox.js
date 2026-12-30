@@ -1,3 +1,4 @@
+import { armingTemplate } from './armingControl';
 import React, { useEffect, useRef, useState } from 'react';
 import { nav } from './ItemNav';
 import BasicComponents from './Data/BasicComponents';
@@ -10,6 +11,7 @@ import { StarFilled, StarOutlined } from '@ant-design/icons';
 import { Button, Cascader, message, Tree, Upload } from 'antd';
 import Close from '@mui/icons-material/Close';
 import PaletteComponentRow from './PaletteComponentRow';
+import './paletteSearch.css';
 import {
     createPaletteItem,
     filterPaletteItems,
@@ -18,6 +20,7 @@ import {
     writePaletteFavorites,
 } from './paletteLibrary';
 import {
+    filterComponentGroups,
     findMatchingPaletteTarget,
     getCategoryPaletteItems,
     isAssetPaletteComponent,
@@ -54,6 +57,8 @@ function ItemBox(props) {
     const [selectedNav, setSelectedNav] = useState(0);
     const [selectedData, setSelectedData] = useState([]);
     const [paletteQuery, setPaletteQuery] = useState('');
+    const palettePanel = useRef(null);
+    const paletteInput = useRef(null);
     const [highlightedFavoriteId, setHighlightedFavoriteId] = useState('');
     const [paletteFavorites, setPaletteFavorites] = useState(() => readPaletteFavorites());
     const paletteListRef = useRef(null);
@@ -82,13 +87,19 @@ function ItemBox(props) {
     const showingComponentCategory = isComponentPaletteNavId(selectedNav);
     const localizedBasicComponents = React.useMemo(() => localizeDeep(BasicComponents), []);
     const localizedScreenTemplates = React.useMemo(() => localizeDeep(ScreenTemplate), []);
-    const componentPaletteData = React.useMemo(() => (
-        showingComponentCategory
-            ? getCategoryPaletteItems(selectedNav, localizedBasicComponents, localizedScreenTemplates)
-            : []
-    ), [showingComponentCategory, selectedNav, localizedBasicComponents, localizedScreenTemplates]);
-    const paletteData = showingComponentCategory ? componentPaletteData : selectedData;
-    const visiblePaletteData = React.useMemo(() => filterPaletteItems(paletteData, paletteQuery), [paletteData, paletteQuery]);
+    const componentGroups = React.useMemo(() => showingComponentCategory
+        ? nav.filter(entry => isComponentPaletteNavId(entry.id)).map(({ id, title }) => ({
+            id, title, items: getCategoryPaletteItems(id, localizedBasicComponents, localizedScreenTemplates),
+        })) : [], [showingComponentCategory, localizedBasicComponents, localizedScreenTemplates]);
+    const visibleGroups = React.useMemo(() => filterComponentGroups(componentGroups, selectedNav, paletteQuery),
+        [componentGroups, selectedNav, paletteQuery]);
+    const visiblePaletteData = React.useMemo(() => showingComponentCategory ? [] : filterPaletteItems(selectedData, paletteQuery),
+        [showingComponentCategory, selectedData, paletteQuery]);
+    const searchLabel = t(showingComponentCategory ? 'paletteSearch.placeholder' : 'itemBox.searchPlaceholder');
+    const updateSearch = value => {
+        setPaletteQuery(value);
+        if (showingComponentCategory) palettePanel.current.scrollTop = 0;
+    };
     const exportablePages = pagedata
         .filter((page) => page && page.PageTxt && String(page.PageType) === '1')
         .map((page) => ({
@@ -279,6 +290,7 @@ function ItemBox(props) {
         setSelectedNav(id);
         setPaletteQuery('');
         if (isComponentPaletteNavId(id)) {
+            palettePanel.current.scrollTop = 0;
             return;
         }
         switch (id) {
@@ -462,6 +474,7 @@ function ItemBox(props) {
             }
         }
 
+        if (type === 'tpl') imgData = [armingTemplate(), ...imgData];
         setPaletteData(imgData, type);
     };
 
@@ -545,6 +558,7 @@ function ItemBox(props) {
                 t('templates.powerCabinetBranch'),
                 t('templates.normalAc'),
                 t('templates.microModule'),
+                t('arming.name'),
             ];
             if (protectedTplNames.includes(txt)) {
                 message.error(t('itemBox.defaultTemplateNotDeletable'));
@@ -805,17 +819,28 @@ function ItemBox(props) {
                     </li>
                 ))}
             </ul>
-            <div>
+            <div ref={palettePanel}>
                 {selectedNav !== 0 && (
-                    <div className={`paletteSearchToolbar ${selectedNav === 4 || selectedNav === 6 || selectedNav === 7 ? 'paletteSearchToolbar-withActions' : ''}`}>
+                    <div className={`paletteSearchToolbar ${showingComponentCategory ? 'paletteAllSearch' : ''} ${selectedNav === 4 || selectedNav === 6 || selectedNav === 7 ? 'paletteSearchToolbar-withActions' : ''}`}>
                         <input
+                            ref={paletteInput}
                             type="search"
                             data-palette-search
                             value={paletteQuery}
-                            onChange={(event) => setPaletteQuery(event.target.value)}
-                            placeholder={t('itemBox.searchPlaceholder')}
-                            aria-label={t('itemBox.searchPlaceholder')}
+                            onChange={event => updateSearch(event.target.value)}
+                            onKeyDown={event => {
+                                if (showingComponentCategory && event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    updateSearch('');
+                                }
+                            }}
+                            placeholder={searchLabel}
+                            aria-label={searchLabel}
                         />
+                        {showingComponentCategory && paletteQuery && <button type="button" className="paletteClearSearch"
+                            title={t('paletteSearch.clear')} aria-label={t('paletteSearch.clear')}
+                            onClick={() => { updateSearch(''); paletteInput.current.focus(); }}><CloseCircleOutlined /></button>}
                     </div>
                 )}
                 {selectedNav === 6 && (
@@ -912,12 +937,20 @@ function ItemBox(props) {
                     </div>
                 )}
 
-                {(showingComponentCategory || selectedNav === 8) && <div className="paletteComponentList" role="list" ref={paletteListRef}>
+                {visibleGroups.map(group => <div key={group.id} className="paletteComponentList" role="list" aria-label={group.title}>
+                    {paletteQuery.trim() && <div className="paletteSearchGroup" role="presentation">
+                        <span>{group.title}</span><span>{group.items.length}</span>
+                    </div>}
+                    {group.items.map(v => <PaletteComponentRow key={v.favoriteId} item={v}
+                        favorite={isPaletteFavorite(v)} onFavorite={toggleFavorite} onDrag={props.onChangeDragUrl} />)}
+                </div>)}
+                {selectedNav === 8 && <div className="paletteComponentList" role="list">
                     {visiblePaletteData.map(v => <PaletteComponentRow key={v.favoriteId} item={v}
                         highlighted={Boolean(highlightedFavoriteId && v.favoriteId === highlightedFavoriteId)}
                         favorite={isPaletteFavorite(v)} onFavorite={toggleFavorite} onDrag={props.onChangeDragUrl} />)}
                 </div>}
-                {selectedNav !== 0 && paletteQuery && visiblePaletteData.length === 0 && <div className="paletteEmptyState">{t('itemBox.noSearchResults')}</div>}
+                {selectedNav !== 0 && paletteQuery && !visibleGroups.length && !visiblePaletteData.length &&
+                    <div className="paletteEmptyState" role="status">{t('itemBox.noSearchResults')}</div>}
                 {(selectedNav === 5 || selectedNav === 6) && hoverPreviewImg && <div className="galleryHoverPreview" style={{ left: hoverPreviewPos.x, top: hoverPreviewPos.y }}>
                     <img src={hoverPreviewImg} alt="" className="galleryPreviewImg" />
                 </div>}

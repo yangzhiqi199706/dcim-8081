@@ -253,7 +253,6 @@ const buildBarShapeChildren = (shape, isHorizontal, styleKey, glowColor, tailCol
         fill: 'rgba(255, 255, 255, 0.22)',
         opacity: 0.75
     };
-    const capSize = Math.max(4, Math.min(isHorizontal ? shape.height * 0.5 : shape.width * 0.5, 10));
     const x1 = shape.x;
     const y1 = shape.y;
     const x2 = shape.x + shape.width;
@@ -267,25 +266,6 @@ const buildBarShapeChildren = (shape, isHorizontal, styleKey, glowColor, tailCol
             shape: { ...shape, r: Math.min(shape.width, shape.height) * 0.42 },
             style: baseStyle
         }];
-    }
-    if (styleKey === 'cylinder') {
-        return [
-            { type: 'rect', shape, style: baseStyle },
-            {
-                type: 'ellipse',
-                shape: isHorizontal
-                    ? { cx: x1, cy: my, rx: capSize * 0.48, ry: shape.height / 2 }
-                    : { cx: mx, cy: y1, rx: shape.width / 2, ry: capSize * 0.48 },
-                style: { ...edgeStyle, fill: 'rgba(148, 238, 255, 0.55)' }
-            },
-            {
-                type: 'ellipse',
-                shape: isHorizontal
-                    ? { cx: x2, cy: my, rx: capSize * 0.62, ry: shape.height / 2 }
-                    : { cx: mx, cy: y2, rx: shape.width / 2, ry: capSize * 0.62 },
-                style: { ...edgeStyle, opacity: 0.32 }
-            }
-        ];
     }
     if (styleKey === 'diamond') {
         const h = Math.min(isHorizontal ? shape.width * 0.22 : shape.height * 0.22, isHorizontal ? shape.height : shape.width);
@@ -530,7 +510,7 @@ export const buildBarMotionSeries = (series, option, preset, index, mode, styleK
                     type: 'group',
                     children
                 };
-                if (['rounded', 'cylinder'].includes(styleKey)) {
+                if (styleKey === 'rounded') {
                     shapeGroup.clipPath = { type: 'rect', shape: clippedShape };
                 }
                 return shapeGroup;
@@ -623,7 +603,7 @@ export const buildBarShapeSeries = (series, option, preset, index, styleKey) => 
                 type: 'group',
                 children: buildBarShapeChildren(clippedShape, isHorizontal, styleKey, glowColor, tailColor)
             };
-            if (['rounded', 'cylinder'].includes(styleKey)) {
+            if (styleKey === 'rounded') {
                 group.clipPath = { type: 'rect', shape: clippedShape };
             }
             return group;

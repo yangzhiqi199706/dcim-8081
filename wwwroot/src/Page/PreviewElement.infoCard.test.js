@@ -4,7 +4,7 @@ import { Simulate } from 'react-dom/test-utils';
 import PreviewElement from './PreviewElement';
 import httpsend from '../Assets/httpsend';
 
-jest.mock('../Assets/httpsend', () => ({ getData: jest.fn(), getDataFrom: jest.fn(), getDataVideo: jest.fn() }));
+jest.mock('../Assets/httpsend', () => ({ getData: jest.fn(), getDataFrom: jest.fn(), getDataVideo: jest.fn(), viewURL: () => '/platform/' }));
 jest.mock('@mui/icons-material/Close', () => () => null);
 jest.mock('react-konva', () => ({ Group: jest.requireActual('react').forwardRef(({ children, onClick, onTap }, ref) => <div ref={ref} className="preview-group" onClick={onClick}><button className="tap" onClick={event => { event.stopPropagation(); onTap(event); }}>Tap</button>{jest.requireActual('react').Children.toArray(children).filter(child => child.type !== 'Text')}</div>), Rect: () => null }));
 jest.mock('react-konva-utils', () => ({ Html: ({ children }) => <div>{children}</div> }));
@@ -56,3 +56,22 @@ test('gives enabled information cards priority over existing navigation events a
     expect(container.querySelector('[role="dialog"]')).not.toBeNull();
     expect(httpsend.getData).not.toHaveBeenCalled();
 });
+
+for (const legacy of [false, true]) {
+    test('opens and closes both video channels in order via ' + (legacy ? 'legacy module tap' : 'element click'), async () => {
+        const current = shape();
+        current.moduleJson.attrs.infoCardEnabled = false;
+        const ids = ['34020000001110000001_34020000001310000002', '34020000001110000001_34020000001310000001'];
+        const target = legacy ? current.moduleJson : current;
+        target.clickEvnt = ids.map(videoChannel => ({ videoChannel }));
+        await act(async () => render(current));
+        expect(container.querySelector('iframe')).toBeNull();
+        act(() => Simulate.click(container.querySelector(legacy ? '.tap' : '.preview-group'), { button: 0 }));
+        const player = container.querySelector('iframe');
+        expect(player.getAttribute('src')).toBe('/platform/donghuan-dcim-video.html?ids=' + ids.join(','));
+        expect(player.allowFullscreen).toBe(true);
+        act(() => Simulate.click(container.querySelector('.layui-layer-setwin')));
+        expect(container.querySelector('iframe')).toBeNull();
+        expect(httpsend.getData).not.toHaveBeenCalled();
+    });
+}

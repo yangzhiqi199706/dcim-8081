@@ -33,7 +33,9 @@ describe('preview data loading integration', () => {
         expect(source).not.toContain('setImagesdata(JSON.parse(JSON.stringify(newtplimages)))');
         expect(source).toContain('}, 600000);');
         expect(source).toContain('}, 3600000);');
-        expect(source).toContain('chartCommit.current(imagesdata)');
+        expect(source).toContain('chartCommit.current(imagesdata, chartSkin)');
+        expect(source).toContain('}, [imagesdata, chartSkin]);');
+        expect(source).toContain('setChart(charts, null, alarmData, { changedChartIds: renderIds, delay: 0 })');
         expect(source).not.toContain('previewChartTimer');
         expect(source).toContain('void loadPreviewData(state.channels.realtime, {');
         expect(source).toContain('void loadPreviewData(state.channels.background, {');

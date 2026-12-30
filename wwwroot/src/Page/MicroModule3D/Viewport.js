@@ -774,7 +774,10 @@ export default function MicroModule3DViewport({
             data-testid="micromodule3d-viewport"
             data-view-mode={sceneState.viewMode}
             onKeyDown={handleKeyDown}
-            onBlur={() => {
+            onBlur={(event) => {
+                // A canvas pointerdown can move focus from a toolbar button back to this viewport.
+                const next = event.relatedTarget;
+                if (next && next.nodeType && event.currentTarget.contains(next)) return;
                 if (gestureRef.current) gestureRef.current.handleBlur();
             }}
         >

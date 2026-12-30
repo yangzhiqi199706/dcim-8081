@@ -323,6 +323,88 @@
   align-items: flex-end;
 }
 
+.iw-progress.is-depth {
+  gap: min(6px, 12%);
+  font-variant-numeric: tabular-nums;
+}
+
+.iw-progress.is-depth > span,
+.iw-progress.is-depth .iw-progress-header > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.iw-progress.is-depth .iw-progress-header strong {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.iw-depth-track {
+  --iw-light: 180deg;
+  --iw-fade: 90deg;
+  display: flex;
+  flex: 1;
+  min-height: 7px;
+  padding: 1px;
+  border-radius: 999px;
+  overflow: hidden;
+  box-shadow: inset 0 1px 3px rgba(2,9,20,.7), 0 1px rgba(155,204,235,.12);
+}
+
+.iw-progress.is-horizontal .iw-depth-track {
+  max-height: 14px;
+}
+
+.iw-progress.is-vertical .iw-depth-track {
+  --iw-light: 90deg;
+  --iw-fade: 0deg;
+  flex-direction: column-reverse;
+  width: min(20px, 65%);
+}
+
+.iw-progress.is-vertical.is-compact {
+  flex-direction: row-reverse;
+}
+
+.iw-progress.is-vertical.is-compact .iw-depth-track {
+  height: 100%;
+  flex: 0 0 min(18px, 30%);
+}
+
+.iw-progress.is-vertical.is-compact > span:first-child {
+  flex-shrink: 0;
+}
+
+.iw-depth-track.is-segmented {
+  gap: min(3px, calc(24% / var(--iw-segments)));
+  border-radius: 2px;
+  padding: 0;
+  box-shadow: none;
+}
+
+.iw-depth-track.is-segmented > span {
+  flex: 1;
+  border-radius: 2px;
+  background: var(--iw-track);
+  box-shadow: inset 0 1px 2px rgba(1,12,26,.5);
+}
+
+.iw-depth-track > span.is-lit {
+  border-radius: 999px;
+  background: linear-gradient(var(--iw-light), rgba(255,255,255,.16), transparent 45%, rgba(0,18,40,.22)),
+    linear-gradient(var(--iw-fade), rgba(8,39,71,.32), transparent 90%) currentColor;
+  box-shadow: inset 0 1px rgba(255,255,255,.2), 0 0 6px currentColor;
+  transition: width .25s ease, height .25s ease;
+}
+
+.iw-depth-track.is-segmented > span.is-lit {
+  border-radius: 2px;
+  background: linear-gradient(var(--iw-light), rgba(255,255,255,.14), transparent 44%, rgba(0,18,40,.24)) currentColor;
+  box-shadow: inset 0 1px rgba(255,255,255,.2);
+}
+
 /* HeaderBar */
 .iw-header-bar {
   position: relative;

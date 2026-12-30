@@ -1,3 +1,4 @@
+import { repairAssetKpiLabels } from '../batchGeometry';
 import { t } from '../../i18n';
 import { isTechCanvasBackground } from '../industrialWidgets';
 import { normalizeStageForPersistence, resolveLogicalStageSize } from '../stagePersistence';
@@ -11,7 +12,7 @@ export const isReplaceableTextChild = (child) => {
 };
 
 export const collectSingleDistinctSelectionText = (shapes, ids) => {
-    const candidates = (shapes || []).filter((shape) => ids.includes(shape.id));
+    const candidates = (shapes || []).filter((shape) => shape.draggable !== false && ids.includes(shape.id));
     const eligible = candidates.filter((shape) => {
         const children = shape && shape.moduleJson && shape.moduleJson.children;
         return Array.isArray(children) && children.some(isReplaceableTextChild);
@@ -39,7 +40,7 @@ export const replaceTextInSelectedShapes = (shapes, ids, findStr, replaceStr) =>
     }
     let changed = 0;
     const next = (shapes || []).map((shape) => {
-        if (!ids.includes(shape.id)) return shape;
+        if (shape.draggable === false || !ids.includes(shape.id)) return shape;
         const children = shape && shape.moduleJson && shape.moduleJson.children;
         if (!Array.isArray(children)) return shape;
         let touched = false;
@@ -139,7 +140,7 @@ export const parseStagePagePayload = (dragAttrs, rekeyInstances = false) => {
             if (!element || !element.attrs) return;
             if (element.attrs.id !== 'canvasBackground') {
                 if (element.attrs.moduleJson) {
-                    const loadedAttr = JSON.parse(JSON.stringify(element.attrs));
+                    const loadedAttr = repairAssetKpiLabels(JSON.parse(JSON.stringify(element.attrs)));
                     tplimages.push(rekeyInstances ? rekeyMicroModule3DShape(loadedAttr) : loadedAttr);
                 }
             } else {
@@ -175,48 +176,6 @@ export const parseStagePagePayload = (dragAttrs, rekeyInstances = false) => {
         alarmCatch: '1',
         shapes: [],
     };
-};
-
-export const buildPagedevReplacementOptions = (sourceShapes, devList, useSlaveId) => {
-    const pagedev = [];
-    (sourceShapes || []).forEach((shapeProps) => {
-        if (shapeProps && shapeProps.moduleJson && shapeProps.moduleJson.attrs && shapeProps.moduleJson.attrs.dataKey) {
-            const dataKey = shapeProps.moduleJson.attrs.dataKey;
-            if (dataKey && dataKey.length === 1) {
-                dataKey.forEach((el) => {
-                    if (el && (el.key || el.deveventskey)) {
-                        const currentKey = el.key || el.deveventskey;
-                        const currentKeyStr = String(currentKey);
-                        const findpagedevindex = pagedev.findIndex((v) => String(v.value) === currentKeyStr);
-                        if (findpagedevindex === -1) {
-                            const finddevindex = devList.findIndex((v) => String(v.value) === currentKeyStr);
-                            if (finddevindex === -1) {
-                                const finddevonlyindex = useSlaveId ? devList.findIndex((v) => String(v.onlyCode) === currentKeyStr) : -1;
-                                if (finddevonlyindex !== -1) {
-                                    pagedev.push({
-                                        value: devList[finddevonlyindex].onlyCode,
-                                        label: devList[finddevonlyindex].label,
-                                        code: devList[finddevonlyindex].code,
-                                        codeName: devList[finddevonlyindex].codeName,
-                                        children: devList,
-                                    });
-                                }
-                            } else {
-                                pagedev.push({
-                                    value: currentKey,
-                                    label: devList[finddevindex].label,
-                                    code: devList[finddevindex].code,
-                                    codeName: devList[finddevindex].codeName,
-                                    children: devList,
-                                });
-                            }
-                        }
-                    }
-                });
-            }
-        }
-    });
-    return pagedev;
 };
 
 export const buildDmPageCascaderOptions = (rows) => {

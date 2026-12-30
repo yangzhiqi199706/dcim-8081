@@ -134,6 +134,45 @@ describe('MicroModule3D real Three.js r128 geometry, raycast occlusion, cutaway,
         delete window.__DISABLE_MICROMODULE_WEBGL__;
     });
 
+    test('first drag survives control-to-viewport focus transfer but stops on external blur', runAsync(async () => {
+        const root = createRoot(host);
+        const scene = { current: null };
+        const cfg = createDefaultMicroModule3DConfig();
+        cfg.view.autoRotate = false;
+        try {
+            act(() => {
+                root.render(<MicroModule3DViewport config={cfg} width={960} height={540}
+                    sceneApiRef={scene} rendererFactory={createHeadlessRendererFactory()} />);
+            });
+            await act(async () => { await scene.current.whenReady(); });
+            const viewport = host.querySelector('.mm3d-viewport');
+            const button = host.querySelector('.mm3d-control-bar button');
+            const mount = host.querySelector('.mm3d-stage-mount');
+            const pointer = (type, x) => mount.dispatchEvent(new MouseEvent(type, {
+                bubbles: true, clientX: x, clientY: 200, button: 0,
+            }));
+            const blur = (from, to) => from.dispatchEvent(new FocusEvent('focusout', {
+                bubbles: true, relatedTarget: to,
+            }));
+            const azimuth = () => scene.current.getCameraAngles().azimuthDeg;
+            const before = azimuth();
+            act(() => {
+                pointer('pointerdown', 200);
+                blur(button, viewport);
+                pointer('pointermove', 250);
+            });
+            expect(azimuth()).toBe(before - 21);
+            act(() => {
+                blur(viewport, document.body);
+                pointer('pointermove', 300);
+                pointer('pointerup', 300);
+            });
+            expect(azimuth()).toBe(before - 21);
+        } finally {
+            act(() => { root.unmount(); });
+        }
+    }));
+
     test('P1-01: end-door screens, solid panels, and frames occlude cabinets behind them while visible A03 still picks 42 U', runAsync(async () => {
         const cfg = createDefaultMicroModule3DConfig();
         const layout = computeMicroModuleLayout(cfg);

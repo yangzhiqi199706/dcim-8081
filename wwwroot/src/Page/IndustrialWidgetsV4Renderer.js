@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { t } from '../i18n';
 import { formatDataTextValue } from './dataEnhancements';
+import { BatteryComparison } from './operations/BatteryComparison';
+import { o } from './operations/shared';
 import {
     normalizeCellArrayConfig,
     normalizeDeviceCardConfig,
@@ -45,8 +47,23 @@ export function renderDeviceEmblemSvg(emblem, color = '#47DCFF', size = 20) {
     );
 }
 
-export function CellArrayView({ config, width, height, interactive = false }) {
+export function CellArrayView({ config, readings, width, height, interactive = false }) {
     const cfg = normalizeCellArrayConfig(config);
+    const [original, setOriginal] = useState(false);
+    const [compareView, setCompareView] = useState({});
+    const locatedCell = React.useRef(null);
+    const enhanced = cfg.comparison && cfg.comparison.enabled;
+    if (enhanced && interactive) {
+        cfg.items = cfg.items.map((item, i) => {
+            const statusKnown = !!(readings && readings.alarmKnown && readings.alarmKnown[i]);
+            return { ...item, statusKnown, activeAlarm:statusKnown && item.activeAlarm,
+                primaryColor:statusKnown ? item.primaryColor : undefined,
+                primaryDisplayValue:item.primaryDataKey && readings ? item.primaryDisplayValue || '--' : '--',
+                secondaryDisplayValue:item.secondaryDataKey && readings ? item.secondaryDisplayValue || '--' : '--',
+                extraMetrics:(item.extraMetrics || []).map(m => ({ ...m, displayValue:m.dataKey && readings ? m.displayValue || '--' : '--' }))
+            };
+        });
+    }
     const [page, setPage] = useState(0);
     const [onlyAbnormal, setOnlyAbnormal] = useState(false);
     const [selectedCellId, setSelectedCellId] = useState(null);
@@ -62,24 +79,46 @@ export function CellArrayView({ config, width, height, interactive = false }) {
     const totalPages = Math.max(1, Math.ceil(filteredItems.length / cfg.pageSize));
     const safePage = Math.min(page, totalPages - 1);
     const visibleItems = filteredItems.slice(safePage * cfg.pageSize, (safePage + 1) * cfg.pageSize);
+    const located = enhanced && original && !onlyAbnormal ? cfg.items[compareView.index] : null;
+    useEffect(() => {
+        const card = locatedCell.current;
+        if (!card || !card.parentElement) return;
+        const grid = card.parentElement;
+        grid.scrollTop = Math.max(0, card.offsetTop - (grid.clientHeight - card.offsetHeight) / 2);
+    }, [original, compareView.index, safePage, onlyAbnormal]);
+
+    if (enhanced && !original) return <BatteryComparison config={cfg} readings={readings}
+        width={width} height={height} interactive={interactive} initialView={compareView} onOriginal={view => {
+            setCompareView(view);
+            if (Number.isInteger(view.index)) {
+                setOnlyAbnormal(false);
+                setPage(Math.floor(view.index / cfg.pageSize));
+            }
+            setOriginal(true);
+        }} />;
 
     return (
         <div
-            className="iw-root iw-cell-array"
+            className={enhanced ? 'iw-root iw-cell-array ops-original' : 'iw-root iw-cell-array'}
             style={{ width, height, backgroundColor: cfg.bgColor }}
         >
-            {cfg.showToolbar && (
+            {(cfg.showToolbar || enhanced) && (
                 <div className="iw-cell-toolbar">
                     <div className="iw-cell-summary">
                         {cfg.title && <span className="iw-cell-title">{cfg.title}</span>}
                         <span className="iw-cell-chip is-ok">
-                            {t('industrialWidgets.normalCount').replace('{count}', String(cfg.items.length - alarmCount))}
+                            {t('industrialWidgets.normalCount').replace('{count}', String(cfg.items.filter(item => item.statusKnown !== false).length - alarmCount))}
                         </span>
+                        {enhanced && interactive && cfg.items.some(item => !item.statusKnown) && <span className="iw-cell-chip is-muted">
+                            {o('unknown')} {cfg.items.filter(item => !item.statusKnown).length}
+                        </span>}
                         <span className={`iw-cell-chip ${alarmCount > 0 ? 'is-alarm' : 'is-muted'}`}>
                             {t('industrialWidgets.alarmCount').replace('{count}', String(alarmCount))}
                         </span>
                     </div>
                     <div className="iw-cell-controls">
+                        {enhanced && <button type="button" className="iw-cell-btn"
+                            onClick={() => setOriginal(false)}>{o('compareCells')}</button>}
                         <button
                             type="button"
                             className={`iw-cell-btn${onlyAbnormal ? ' is-active' : ''}`}
@@ -122,10 +161,12 @@ export function CellArrayView({ config, width, height, interactive = false }) {
                     const sText = item.secondaryDisplayValue !== undefined
                         ? item.secondaryDisplayValue
                         : (item.secondaryValue !== '' ? formatDataTextValue(item.secondaryValue, { suffix: item.secondaryUnit, decimals: item.secondaryDecimals, emptyText: '--' }).text : '');
-                    const accent = item.activeAlarm ? cfg.alarmColor : cfg.normalColor;
+                    const accent = item.statusKnown === false ? '#8495a8' : item.activeAlarm ? cfg.alarmColor : cfg.normalColor;
                     return (
                         <div
                             key={item.id}
+                            ref={located === item ? locatedCell : undefined}
+                            aria-current={located === item ? 'true' : undefined}
                             className={`iw-cell-card${item.activeAlarm ? ' is-alarm' : ''}${interactive && cfg.allowDrilldown ? ' is-clickable' : ''}`}
                             style={{ borderColor: item.activeAlarm ? cfg.alarmColor : 'rgba(71, 220, 255, 0.24)' }}
                             onClick={(e) => {
@@ -169,8 +210,8 @@ export function CellArrayView({ config, width, height, interactive = false }) {
                             )}
                             <div className="iw-drill-row">
                                 <span>{t('industrialWidgets.cellStatus')}</span>
-                                <strong style={{ color: selectedCell.activeAlarm ? cfg.alarmColor : cfg.normalColor }}>
-                                    {selectedCell.activeAlarm ? t('industrialWidgets.stateAbnormal') : t('industrialWidgets.stateNormal')}
+                                <strong style={{ color: selectedCell.statusKnown === false ? '#8495a8' : selectedCell.activeAlarm ? cfg.alarmColor : cfg.normalColor }}>
+                                    {selectedCell.statusKnown === false ? o('unknown') : selectedCell.activeAlarm ? t('industrialWidgets.stateAbnormal') : t('industrialWidgets.stateNormal')}
                                 </strong>
                             </div>
                             {(selectedCell.extraMetrics || []).map((m) => (

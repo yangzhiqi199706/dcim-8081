@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { t } from '../i18n';
 import { normalizeAssetChartConfig } from './assetCapacityCharts';
+import { o } from './operations/shared';
 import { capacityRangeLabel } from './cabinetAssets';
 import { loadCabinetCatalog } from './cabinetAssetsApi';
 import { assetReportKind, equipmentCapacityKind } from './assetCapacityAnalysis';
@@ -30,7 +31,7 @@ function ChartSelect({ name, current, options, onChange }) {
     </ChartField>;
 }
 
-function ChartCabinetScope({ config, update }) {
+function ChartCabinetScope({ config, update, locationOnly = false }) {
     const [catalog, setCatalog] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
@@ -50,7 +51,7 @@ function ChartCabinetScope({ config, update }) {
         return () => { active = false; };
     }, [attempt]);
 
-    const { serverId, areaId, column, cabinetIds } = config;
+    const { serverId, areaId, column, cabinetIds = [] } = config;
     const byServer = catalog.filter(row => !serverId || row.serverId === serverId);
     const byArea = byServer.filter(row => !areaId || row.areaId === areaId);
     const available = byArea.filter(row => !column || row.column === column);
@@ -61,7 +62,7 @@ function ChartCabinetScope({ config, update }) {
         ...cabinetIds.filter(id => !availableIds.has(id)).map(id => [id, id]),
     ]);
     const hasLocation = Boolean(serverId && areaId);
-    const changeScope = values => update({ ...values, cabinetIds: [] });
+    const changeScope = values => update(locationOnly ? values : { ...values, cabinetIds: [] });
     const toggleCabinet = (id, checked) => update({ cabinetIds: checked ? [...cabinetIds, id] : cabinetIds.filter(item => item !== id) });
     return <fieldset className="asset-chart-editor-group">
         <legend>{label('dataScope')}</legend>
@@ -77,8 +78,8 @@ function ChartCabinetScope({ config, update }) {
         {loading && <p role="status">{label('catalogLoading')}</p>}
         {error && <p role="alert">{label(error)}</p>}
         {!loading && !error && !available.length && <p role="status">{label('noCabinets')}</p>}
-        {!cabinetIds.length && !hasLocation && <p>{label('cabinetScopeHint')}</p>}
-        {!!cabinetOptions.length && <details className="asset-chart-editor-cabinets">
+        {!locationOnly && !cabinetIds.length && !hasLocation && <p>{label('cabinetScopeHint')}</p>}
+        {!locationOnly && !!cabinetOptions.length && <details className="asset-chart-editor-cabinets">
             <summary>{[label('cabinets'), cabinetIds.length || (hasLocation ? label('allCabinets') : '')].filter(Boolean).join(' \u00b7 ')}</summary>
             <div className="asset-chart-editor-cabinet-list">
                 {cabinetOptions.map(([id, name]) => <label className="asset-chart-editor-toggle" key={id}>
@@ -98,6 +99,21 @@ function DraftField({ name, current, onCommit, ...props }) {
             onBlur={() => { setDraft(String(onCommit(draft))); }}
             onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }} />
     </ChartField>;
+}
+
+export function AssetStripEditor({ value, onChange }) {
+    const config = { serverId:'', areaId:'', column:'', refreshSeconds:30, ...value };
+    return <section className="asset-chart-editor">
+        <DraftField name="refreshSeconds" type="number" min="10" step="1" current={config.refreshSeconds}
+            onCommit={input=>{
+                const n=Number(input);
+                if (!Number.isFinite(n) || n<10) return config.refreshSeconds;
+                const refreshSeconds=Math.round(n);
+                onChange({ ...value, refreshSeconds });
+                return refreshSeconds;
+            }} />
+        <ChartCabinetScope locationOnly config={config} update={patch=>onChange({ ...value,...patch })} />
+    </section>;
 }
 
 function ChartColors({ colors, names, onChange }) {
@@ -182,7 +198,14 @@ export default function AssetCapacityChartEditor({ kind, value, onChange }) {
             {assetReportKind(kind) ? <ChartSelect name="assetCategory" current={config.assetCategory}
                 options={[['all', label('allAssets')], ...namedOptions(['it', 'install'])]} onChange={assetCategory => update({ assetCategory })} /> : <p>{label('allAssets')}</p>}
         </fieldset>}
-        {kind === 'overview' && <p>{label('overviewScope')}</p>}
+        {kind === 'overview' && <>
+            <label className="asset-chart-editor-toggle">
+                <input type="checkbox" checked={!!config.rackCheck} onChange={event => update({ rackCheck:event.target.checked })} />
+                <span>{o('rackCheck')}</span>
+            </label>
+            {config.rackCheck && <p>{o('rackHelp')}</p>}
+            <p>{label('overviewScope')}</p>
+        </>}
         <fieldset className="asset-chart-editor-group">
             <legend>{label('chartColors')}</legend>
             {kind === 'cabinetRank' ? <RankColors thresholds={config.thresholds} colors={config.capacityColors} update={update} /> :

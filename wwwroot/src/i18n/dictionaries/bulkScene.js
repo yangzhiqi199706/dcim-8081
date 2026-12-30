@@ -1,0 +1,31 @@
+export const zhScene = {
+    yes: '开启',
+    no: '关闭',
+    invalid: '请检查数值范围，本次未修改任何组件。',
+    stopped: '选中项 {id} 的设置不兼容，本次未应用。',
+    sameModel: '保留各自的模型、设备和绑定。编排场景请单选。',
+    mapHint: '保留各自的测点、分区与轮廓。如网格调整会造成测点重叠，本次修改将取消。',
+    customTitle: '卡片标题',
+    logoPath: '标志图片路径',
+    localImage: '请输入站内图片路径，例如 Images/icon/logo.png。',
+    logoMode: '标志类型',
+    keepBindings: '绑定了设备的房间不能批量改为模拟数据。',
+    nonSample: '只有示例模型可切换到模拟数据。',
+    confirm: '即将修改 {count} 个微模块的命令控制设置。各模块原有的控制命令和目标设备将保留，是否继续？',
+};
+
+export const enScene = {
+    yes: 'On',
+    no: 'Off',
+    invalid: 'Check the allowed range. No components were changed.',
+    stopped: 'Incompatible settings for {id}. No changes applied.',
+    sameModel: 'Models, devices and bindings stay separate. Edit a single scene to change its layout.',
+    mapHint: 'Probes, zones and outlines stay separate. Grid changes are rejected if any probes would overlap.',
+    customTitle: 'Card title',
+    logoPath: 'Logo image path',
+    localImage: 'Use a local image path such as Images/icon/logo.png.',
+    logoMode: 'Logo type',
+    keepBindings: 'Rooms with device bindings cannot switch to demo in bulk.',
+    nonSample: 'Only sample models support demo data.',
+    confirm: 'Change command control settings for {count} modules? Existing commands and target devices will be kept.',
+};

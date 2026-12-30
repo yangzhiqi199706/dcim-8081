@@ -1,0 +1,66 @@
+html[data-preview-skin=day],html[data-preview-skin=day] body,html[data-preview-skin=day] #root{background:#e7effb!important}
+.canvasBody[data-embedded-theme=true]{margin-left:auto;margin-right:auto}
+.vi-appearance{position:fixed;right:6px;bottom:5px;z-index:9999;font:13px/1.5 sans-serif;color:#dceaff;background:#0b2054;border-radius:8px;max-width:238px}
+.vi-appearance:not([open]){opacity:.32}
+.vi-appearance:is(:hover,:focus-within),html[data-preview-fallback]:not([data-preview-fallback=""]) .vi-appearance{opacity:1}
+.vi-appearance summary{cursor:pointer;list-style:none;padding:2px 7px;text-align:right}
+.vi-appearance[open]{padding:8px 12px 12px;border:1px solid #829ac0}
+.vi-appearance select{padding:5px;color:#143661;background:#fff;margin:5px 0 6px 9px;border-radius:5px}
+.vi-appearance div{font-size:12px;color:#ffd18c}
+:root[data-preview-skin=day] .iw-kpi-card{border-color:#c8d9ef!important;background:linear-gradient(130deg,#fff 42%,#f4f8ff)!important;box-shadow:0 3px 8px #3858880c!important}
+:root[data-preview-skin=day] .iw-kpi-card .iw-kpi-topbar{background:linear-gradient(90deg,#357ff0,transparent)!important}
+:root[data-preview-skin=day] .iw-kpi-card .iw-kpi-icon{color:#2265c7!important;background:#e9f2ff!important;border-color:#dceaff!important}
+:root[data-preview-skin=day] .iw-kpi-card .iw-kpi-secondary{color:#385984!important}
+:root[data-preview-skin=day] .iw-root,:root[data-preview-skin=day] .iw-root *{text-shadow:none!important}
+
+:root[data-preview-skin=night] #root{background:#081635}
+:root[data-preview-skin=day] .vi-appearance{color:#172f52;background:#fff;border:1px solid #a3bad9}
+:root[data-preview-skin=day] .vi-appearance div{color:#795318}
+:root[data-preview-skin=day] .br-room{
+ --br-fg:#163357;--br-sub:#395b7e;--br-muted:#4b6988;--br-cyan:#125cae;--br-line:#c5d8e9;color:var(--br-fg)}
+:root[data-preview-skin=day] .br-room:not(.br-clear){
+ background:radial-gradient(ellipse at 48% 44%,#fff 5%,#edf5ff 66%,#d9e9fb);box-shadow:inset 0 0 0 1px #cadaed}
+:root[data-preview-skin=day] .br-room :is(.br-head,.br-sheet,.br-tools,.br-search,.br-index .br-line,.br-counts button,.br-title em){
+ background:#fffffff2;border-color:#c8d9ea;color:#20446b;text-shadow:none;box-shadow:none}
+:root[data-preview-skin=day] .br-room :is(.br-tool.is-on,.br-tool:hover,.br-counts button.active,.br-line:hover){
+ background:#daeaff;color:#075dbb}
+:root[data-preview-skin=day] .br-room :is(.br-reading strong,.br-item-name,.br-hint,.br-title b,.br-counts button b,.br-tool,.br-search input,.br-line b){
+ color:#18395e;text-shadow:none}
+:root[data-preview-skin=day] .br-room .br-alert{background:#fff2ef;color:#902e2e}
+:root[data-preview-skin=day] .mm3d-viewport :is(.mm3d-control-bar,.mm3d-gesture-hint,.mm3d-detail-card){
+ background:#ffffffed;border-color:#bed2e9;color:#1f4268;text-shadow:none}
+:root[data-preview-skin=day] .mm3d-viewport .mm3d-ctrl-btn{color:#265281;background:#f7fbff}
+:root[data-preview-skin=day] .mm3d-viewport .mm3d-ctrl-btn:is(.is-active,:hover){background:#1464c9;color:white}
+
+/* Keep the signal swatch and the configured alarm hue. Provide a dark backing
+   for alarm values that would be too pale against a white panel. */
+:root[data-preview-skin=day] .br-room [data-br-state]{
+ font-weight:600;font-variant-numeric:tabular-nums;border-radius:5px;padding:2px 5px}
+:root[data-preview-skin=day] .br-room [data-br-state=ok]{color:#05654f!important;background:#e7f7f2}
+:root[data-preview-skin=day] .br-room [data-br-state=unknown]{color:#86530c!important;background:#fff2d5}
+:root[data-preview-skin=day] .br-room :is([data-br-state=offline],[data-br-state=free]){color:#475e75!important;background:#edf2f8}
+:root[data-preview-skin=day] .br-room [data-br-state=alarm]{background:#12253e}
+:root[data-preview-skin=day] .br-room .br-line:is(:hover,:focus-visible){background:#eff6ff;border-color:#c7dcf2}
+:root[data-preview-skin=day] .br-room .br-search input::placeholder{color:#526c86;opacity:1}
+:root[data-preview-skin=day] .br-room .br-sheet{box-shadow:0 6px 22px #23476d13}
+/* Missing/pending samples are not equipment alarms. Keep disconnected devices
+   and custom alarm colors on their original backing. */
+:root[data-preview-skin=day] .vi-connection-notice:is([data-state=missing],[data-state=waiting],[data-state=stale]){
+ color:#86500b!important;background:#fff5df;border-color:#e7c185;font-variant-numeric:tabular-nums}
+:root[data-preview-skin=day] .vi-connection-notice:is([data-state=missing],[data-state=waiting],[data-state=stale]) strong{
+ color:inherit;text-shadow:none}
+:root[data-preview-skin=day] .br-room .br-reading strong{font-variant-numeric:tabular-nums}
+:root[data-preview-skin=day] .mm3d-viewport .mm3d-detail-card:not(.is-alarm){
+ background:#fffffffa;box-shadow:0 8px 24px #11376623}
+:root[data-preview-skin=day] .mm3d-viewport :is(.mm3d-detail-row dt,.mm3d-detail-subtitle){color:#4a6381}
+:root[data-preview-skin=day] .mm3d-viewport .mm3d-detail-row dd{font-variant-numeric:tabular-nums}
+.vi-appearance summary:focus-visible,.vi-appearance select:focus-visible,
+:root[data-preview-skin=day] :is(.br-room,.mm3d-viewport) button:focus-visible{
+ outline:2px solid #347ad9;outline-offset:1px}
+.vi-appearance[open]{box-shadow:0 6px 20px #09183033}
+.vi-appearance:not([open]) summary{padding:4px 8px;font-size:15px}
+.vi-appearance summary::-webkit-details-marker{display:none}
+.vi-appearance select{border:1px solid #bccfe5}
+.vi-appearance[open] summary{text-align:left;font-weight:600}
+.vi-appearance[open] summary::after{content:'×';float:right;margin-left:10px}
+@media(max-width:420px){.vi-appearance{max-width:calc(100vw - 45px)}}

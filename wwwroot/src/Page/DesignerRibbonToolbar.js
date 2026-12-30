@@ -4,6 +4,7 @@ import {
     SearchOutlined, AppstoreOutlined,
     AimOutlined,
     AlignCenterOutlined,
+    EditOutlined, EnvironmentOutlined,
     AlignLeftOutlined,
     AlignRightOutlined,
     ApartmentOutlined,
@@ -39,6 +40,8 @@ import { t } from '../i18n';
 import { getRibbonToolbarGroups, RIBBON_TOOLBAR_TABS } from './RibbonToolbarModel';
 
 const COMMANDS = {
+    locatingRope: { icon: EnvironmentOutlined, labelKey: 'rope.locating' },
+    leakRope: { icon: EditOutlined, labelKey: 'rope.title' },
     findShape: { icon: SearchOutlined, labelKey: 'assist.search' },
     paintStyle: { icon: FormatPainterOutlined, labelKey: 'assist.brush' },
     arrayCopy: { icon: AppstoreOutlined, labelKey: 'assist.grid' },
@@ -125,8 +128,9 @@ function DesignerRibbonToolbar({
     ]), [commandHandlers.openShortcuts, commandHandlers.exit]);
 
     const isCommandDisabled = (command) => {
-        if (command === 'findShape') return simulationEnabled || !isPageAvailable;
-        if (command === 'paintStyle' || command === 'arrayCopy') return simulationEnabled || selectedCount !== 1;
+        if (command === 'findShape' || command === 'leakRope' || command === 'locatingRope') return simulationEnabled || !isPageAvailable;
+        if (command === 'arrayCopy') return simulationEnabled || selectedCount < 1;
+        if (command === 'paintStyle') return simulationEnabled || selectedCount !== 1;
         if (command === 'copyTextStyle') return simulationEnabled || !canCopyTextStyle;
         if (command === 'pasteTextStyle') return simulationEnabled || !canPasteTextStyle;
         if (SELECTION_COMMANDS.has(command)) return selectedCount < 1;

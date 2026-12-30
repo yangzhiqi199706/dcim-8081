@@ -58,7 +58,7 @@ const runtimeVersion = crypto.createHash('sha256').update(manifest['main.js']).d
 const indexPath = path.join(targetDir, 'index.html');
 rewriteFile(indexPath, (source) => source
     .replace(/(["'])\/(?!VIBuilder\/)(runtime-endpoints\.js|static\/)/g, `$1${publicPath}/$2`)
-    .replace(`${publicPath}/runtime-endpoints.js`, `${publicPath}/runtime-endpoints.js?v=${runtimeVersion}`)
+    .replace(/(\/VIBuilder\/runtime-endpoints\.js)(?:\?v=[\w.-]+)?(?=["'])/, (_, file) => file + '?v=' + runtimeVersion)
     .replace('p.p="/"', `p.p="${publicPath}/"`));
 
 const runtimeEndpointsPath = path.join(targetDir, 'runtime-endpoints.js');

@@ -49,6 +49,12 @@
 .designerShell .designerInspector .attrBox > * { min-width: 0; width: 100%; }
 .designerShell .designerInspector .attrBox > label { width: auto; color: var(--inspector-muted); line-height: 1.5; padding-top: 8px; overflow-wrap: anywhere; }
 .designerShell .designerInspector .attrBox > .attrBtn { grid-column: 2; width: auto; min-width: 54px; justify-self: end; margin: 0; }
+.designerShell .designerInspector .attrBox > button.depth-style-switch {
+    width: 64px; min-height: 22px; height: 22px; margin: 6px 0; padding: 0;
+    line-height: 22px; border: 0; border-radius: 12px; background: #566571;
+}
+.designerShell .designerInspector .attrBox > button.depth-style-switch[aria-checked="true"] { background: #10786E; }
+.designerShell .designerInspector .attrBox > button.depth-style-switch:hover { filter: brightness(1.12); }
 .designerShell .designerInspector .attrBox textarea.attrTextarea { width: 100% !important; min-height: 64px; }
 .designerInspector .batchHostSelectionCount, .designerInspector .batchHostApply { display: block !important; }
 .designerShell .designerInspector input,

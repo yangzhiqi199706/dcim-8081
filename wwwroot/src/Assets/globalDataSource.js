@@ -49,7 +49,8 @@ const withHostOnModuleJson = (moduleJson, host) => {
     && moduleJson.children[0]
     && (moduleJson.children[0].className === 'alarmList' || moduleJson.children[0].className === 'alarmSummaryBar');
   const hasIndustrialBindings = collectIndustrialWidgetBindings({ moduleJson }).length > 0;
-  if ((!bindings || bindings.length === 0) && !isAlarmList && !hasIndustrialBindings) return moduleJson;
+  const timeline = attrs && attrs.faultTimeline;
+  if ((!bindings || bindings.length === 0) && !isAlarmList && !hasIndustrialBindings && !timeline) return moduleJson;
   const baseModuleJson = hasIndustrialBindings ? JSON.parse(JSON.stringify(moduleJson)) : moduleJson;
   if (hasIndustrialBindings) {
     collectIndustrialWidgetBindings({ moduleJson: baseModuleJson }).forEach((binding) => {
@@ -65,6 +66,10 @@ const withHostOnModuleJson = (moduleJson, host) => {
     attrs: {
       ...baseAttrs,
       ...(isAlarmList ? { alarmListFilter: { ...baseAttrs.alarmListFilter, sourceHost: host } } : {}),
+      ...(timeline ? { faultTimeline: {
+        ...timeline, sourceHost: host, tracks: (Array.isArray(timeline.tracks) ? timeline.tracks : []).map(track =>
+          track && track.binding ? { ...track, binding: { ...track.binding, sourceHost: host } } : track)
+      } } : {}),
       ...(baseBindings ? { dataKey: baseBindings.map(binding => (
         binding && typeof binding === 'object' ? { ...binding, sourceHost: host } : binding
       )) } : {}),

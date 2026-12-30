@@ -96,6 +96,68 @@ test('groups asset controls in their own menu and supports existing favorites, s
     }
 });
 
+test('finds components across categories without changing the active tab, favorites or drag payload', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const onChangeDragUrl = jest.fn();
+    const rows = () => [...container.querySelectorAll('.paletteComponentRow')];
+    const selectTab = key => act(() => Simulate.click([...container.querySelectorAll('.left > ul button')]
+        .find(button => button.textContent.trim() === t('itemBox.' + key))));
+    const search = () => container.querySelector('[data-palette-search]');
+    const enter = value => act(() => { search().value = value; Simulate.change(search()); });
+    const source = () => [...container.querySelectorAll('.paletteSearchGroup span:first-child')].map(s => s.textContent);
+    const signals = localizeDeep(BasicComponents).find(item => item.moduleJson.children[0].className === 'signalGrid');
+    const signalFavorite = createPaletteItem(signals, 'basic');
+    const oldFavorites = localStorage.getItem(PALETTE_FAVORITES_STORAGE_KEY);
+    localStorage.removeItem(PALETTE_FAVORITES_STORAGE_KEY);
+    httpsend.getData.mockResolvedValueOnce({ data: [] });
+    global.IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+        await act(async () => { root.render(<ItemBox isChanged="0" onChangeDragUrl={onChangeDragUrl} />); });
+        selectTab('industrialComponents');
+        const initial = rows().map(row => row.title);
+        expect(search().placeholder).toBe(t('paletteSearch.placeholder'));
+        enter(' di ');
+        expect(source()).toEqual([t('itemBox.industrialComponents'), t('itemBox.basicComponents')]);
+        expect(rows().length).toBe(3);
+        act(() => Simulate.keyDown(search(), { key: 'Escape' }));
+        expect(search().value).toBe('');
+        expect(rows().map(row => row.title)).toEqual(initial);
+        expect(source()).toEqual([]);
+
+        selectTab('basicComponents');
+        enter(t('paletteSearch.digital').split(' ')[0]);
+        expect(source()).toEqual([t('itemBox.basicComponents'), t('itemBox.industrialComponents')]);
+        enter('DI signal');
+        expect(rows().map(row => row.title)).toEqual([signals.moduleName]);
+        act(() => Simulate.dragStart(rows()[0], { dataTransfer: { setData: jest.fn() } }));
+        expect(onChangeDragUrl).toHaveBeenCalledWith(expect.any(String), signals.moduleJson);
+        act(() => Simulate.click(rows()[0].querySelector('button')));
+        expect(JSON.parse(localStorage.getItem(PALETTE_FAVORITES_STORAGE_KEY))).toEqual([signalFavorite]);
+        enter('AI');
+        expect(rows().length).toBe(2);
+        enter('base64');
+        expect(rows().length).toBe(0);
+        expect(container.querySelector('.paletteEmptyState').textContent).toBe(t('itemBox.noSearchResults'));
+        act(() => Simulate.click(container.querySelector('.paletteClearSearch')));
+        expect(search().value).toBe('');
+        expect(document.activeElement).toBe(search());
+        expect(rows().map(row => row.title)).not.toContain(signals.moduleName);
+        selectTab('favorites');
+        expect(rows().map(row => row.title)).toEqual([signals.moduleName]);
+        enter('dataMatrix');
+        expect(rows().length).toBe(0);
+        expect(container.querySelector('.paletteClearSearch')).toBeNull();
+    } finally {
+        act(() => root.unmount());
+        container.remove();
+        if (oldFavorites == null) localStorage.removeItem(PALETTE_FAVORITES_STORAGE_KEY);
+        else localStorage.setItem(PALETTE_FAVORITES_STORAGE_KEY, oldFavorites);
+        delete global.IS_REACT_ACT_ENVIRONMENT;
+    }
+});
+
 describe('ItemBox palette classification', () => {
     test('places water ball in chart palette alongside other Echart components', () => {
         const waterBall = {

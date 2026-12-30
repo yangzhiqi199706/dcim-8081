@@ -1,0 +1,7 @@
+# Local scene exports, build output and offline review captures.
+/assets/
+/*.html
+/*.mp4
+/效果预览/
+/来源清单.json
+/node_modules/

@@ -31,6 +31,7 @@ import {
 } from '../inspectorBindingOptions';
 
 export function buildGeometryAndConnectionItems({
+    batchDraft,
     dragShape,
     shapeId,
     shapeAttr,
@@ -47,6 +48,7 @@ export function buildGeometryAndConnectionItems({
         items.push(<div className="attrTitle" key={shapeId + '-connection'}>{t('connection.title')}</div>);
         items.push(<ConnectionSettings key={shapeId + '-connection-settings'} shape={dragShape} change={onChange} />);
     }
+    if (batchDraft) return items;
     items.push(<div className="attrTitle" key={shapeId + '000'}>{t('auto.k0484')}</div>);
     items.push(<div className="attrBox" key={shapeId + '001'}>
         <label>{t('auto.k0485')}</label>

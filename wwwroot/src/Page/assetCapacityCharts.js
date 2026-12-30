@@ -38,6 +38,7 @@ export const normalizeAssetChartConfig = (kind, input) => {
         column: cabinetText(value.column),
         cabinetIds: normalizeIds(value.cabinetIds),
         includeAllCabinets: Boolean(value.includeAllCabinets),
+        ...(value.rackCheck === true ? { rackCheck:true } : {}),
         refreshSeconds: capacity.refreshSeconds,
         showLegend: value.showLegend !== false,
         showLabels: value.showLabels !== false,
