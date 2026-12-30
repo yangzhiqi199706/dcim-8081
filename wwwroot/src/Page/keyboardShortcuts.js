@@ -22,6 +22,7 @@ export const KEYBOARD_SHORTCUT_GROUPS = [
             { keys: 'Ctrl + X', actionKey: 'designer.shortcuts.actions.cut' },
             { keys: 'Ctrl + V', actionKey: 'designer.shortcuts.actions.paste' },
             { keys: 'Ctrl + Z', actionKey: 'designer.shortcuts.actions.undo' },
+            { keys: 'Ctrl + Y / Ctrl + Shift + Z', actionKey: 'designer.shortcuts.actions.redo' },
             { keys: 'Ctrl + H', actionKey: 'designer.shortcuts.actions.replaceText' },
             { keys: 'Delete', actionKey: 'designer.shortcuts.actions.remove' },
         ],

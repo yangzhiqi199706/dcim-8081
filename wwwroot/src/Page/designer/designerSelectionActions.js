@@ -12,12 +12,12 @@ import {
     replaceTextInSelectedShapes,
 } from './designerAlignmentAndBatchTools';
 
-export const syncKonvaPositionsForStage = (stageRef, imagesRef) => {
+export const syncKonvaPositionsForStage = (stageRef, imagesRef, onlyIds) => {
     const stage = stageRef.current ? stageRef.current.getStage() : null;
     if (!stage) return false;
     let mutated = false;
     const next = imagesRef.current.map((shape) => {
-        if (!shape || !shape.id || shape.draggable === false) return shape;
+        if (!shape || !shape.id || shape.draggable === false || (onlyIds && !onlyIds.has(shape.id))) return shape;
         const node = stage.findOne('#' + shape.id);
         if (!node) return shape;
         const nx = node.x();
@@ -54,6 +54,7 @@ export const createDesignerSelectionActions = (deps) => {
         currentPageTokenRef,
         syncKonvaPositionsToImagesRef,
         pushShapesToHistory,
+        moveHistory,
         setTextReplaceFind,
         setTextReplaceTo,
         setTextReplaceBox,
@@ -357,20 +358,20 @@ export const createDesignerSelectionActions = (deps) => {
         if (typeof closeModal === 'function') closeModal(false);
     };
 
-    const commitMultiDragPositions = (positionMap) => {
+    const commitMultiDragPositions = (positionMap, moveKey, repeat) => {
         if (!positionMap) return;
         const nextImages = imagesRef.current.map((shape) => {
             if (!positionMap[shape.id] || shape.draggable === false) return shape;
             return { ...shape, x: positionMap[shape.id].x, y: positionMap[shape.id].y };
         });
-        setImages(JSON.parse(JSON.stringify(nextImages)));
-        imagesRef.current = JSON.parse(JSON.stringify(nextImages));
-        pushShapesToHistory(imagesRef.current);
+        setImages(nextImages);
+        imagesRef.current = nextImages;
+        moveHistory(nextImages, moveKey, repeat);
         setChart(imagesRef.current, selectedIdRef.current, null);
         selectShapes([...selectedIdsRef.current]);
     };
 
-    const moveSelectionByArrow = (dx, dy) => {
+    const moveSelectionByArrow = (dx, dy, repeat) => {
         if (!dx && !dy) return;
         let targetIds = [];
         if (Array.isArray(selectedIdsRef.current) && selectedIdsRef.current.length > 0) {
@@ -381,7 +382,7 @@ export const createDesignerSelectionActions = (deps) => {
         if (targetIds.length === 0) return;
         const unlockedIds = targetIds.filter((id) => isShapeUnlocked(id));
         if (unlockedIds.length === 0) return;
-        syncKonvaPositionsToImagesRef();
+        syncKonvaPositionsToImagesRef(new Set(unlockedIds));
         const positionMap = {};
         unlockedIds.forEach((id) => {
             const shape = imagesRef.current.find((s) => s.id === id);
@@ -394,7 +395,7 @@ export const createDesignerSelectionActions = (deps) => {
         if (typeof applyMultiDragPositions === 'function') {
             applyMultiDragPositions(positionMap);
         }
-        commitMultiDragPositions(positionMap);
+        commitMultiDragPositions(positionMap, JSON.stringify([dx, dy, unlockedIds]), repeat);
     };
 
     return {

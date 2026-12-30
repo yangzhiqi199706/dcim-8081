@@ -1,7 +1,11 @@
-import { createMetricReader, isLiveMetric, metricBindings, renderLiveMetric } from './liveMetrics';
+import { analysisNotice, analysisReader, createMetricReader, isLiveMetric, metricBindings, renderLiveMetric } from './liveMetrics';
 import { safeNormalizeDataSourceHost } from '../Assets/dataSource';
 import { bubbleAlarm } from './bubble';
-import { applyConnection, connectionIssue } from './deviceConnection';
+import { historyDeviceId } from '../Assets/dataSource';
+import { roomSamples } from './BlenderRoom/samples';
+import { applyConnection, connectionIssue, notice } from './deviceConnection';
+import { batteryAlarmRows, batteryConfig, batterySampleSet } from './operations/battery';
+import { powerSamples } from './operations/powerConfig';
 import { readSamples } from './thermal/model.js';
 import { t } from '../i18n';
 import { hasBindingLiveAlarm } from './alarmListScope';
@@ -533,16 +537,12 @@ export default {
             const dataStrRefs = new Array(allDevcom.data.length);
             const rows = allDevcom.data.map((value, idx) => {
                 itemRefs[idx] = value;
-                lastReceiveRefs[idx] = value ? value.LastReceiveData : undefined;
-                dataStrRefs[idx] = value ? value.Data : undefined;
                 if (!value || typeof value !== 'object') return value;
-                const rawCollectData = parseRawParamObject(value);
-                const collectData = dealParam(value, value.CommandType, rawCollectData);
-                const cloned = {
-                    ...value,
-                    rawCollectData,
-                    collectData,
-                };
+                const cloned = { ...value };
+                lastReceiveRefs[idx] = cloned.LastReceiveData;
+                dataStrRefs[idx] = cloned.Data;
+                cloned.rawCollectData = parseRawParamObject(cloned);
+                cloned.collectData = dealParam(cloned, cloned.CommandType, cloned.rawCollectData);
                 const devKey = normalizeValue(cloned.DevID);
                 if (devKey) {
                     if (!byDevId.has(devKey)) byDevId.set(devKey, []);
@@ -586,27 +586,26 @@ export default {
                 lazyParsedHistory = cached.result;
                 return lazyParsedHistory;
             }
-            const byDevId = new Map();
-            const rows = histroydata.data.map((value) => {
-                if (!value || typeof value !== 'object') return value;
-                const cmdType = value.CommandType !== undefined && value.CommandType !== ''
-                    ? value.CommandType
-                    : (value.CommType !== undefined ? value.CommType : '');
-                const rawCollectData = parseRawParamObject(value);
-                const collectData = dealParam(value, cmdType === '0' ? '3' : cmdType, rawCollectData);
-                const cloned = {
-                    ...value,
-                    rawCollectData,
-                    collectData,
-                };
-                const devKey = normalizeValue(cloned.DevID);
-                if (devKey) {
-                    if (!byDevId.has(devKey)) byDevId.set(devKey, []);
-                    byDevId.get(devKey).push(cloned);
-                }
-                return cloned;
+            // Build the index once and format only devices requested by charts.
+            const groups = new Map();
+            histroydata.data.forEach(row => {
+                if (!row || typeof row !== 'object') return;
+                const key = normalizeValue(row.DevID);
+                if (!groups.has(key)) groups.set(key, []);
+                groups.get(key).push(row);
             });
-            const result = { rows, byDevId };
+            const formatted = new Map();
+            const result = { byDevId: {
+                get(key) {
+                    if (!groups.has(key)) return undefined;
+                    if (!formatted.has(key)) formatted.set(key, groups.get(key).map(row => {
+                        const type = row.CommandType !== undefined && row.CommandType !== '' ? row.CommandType : row.CommType;
+                        const rawCollectData = parseRawParamObject(row);
+                        return { ...row, rawCollectData, collectData: dealParam(row, type === '0' ? '3' : type, rawCollectData) };
+                    }));
+                    return formatted.get(key);
+                }
+            } };
             parsedHistoryCache.set(histroydata, {
                 dataRef: histroydata.data,
                 length: histroydata.data.length,
@@ -876,7 +875,6 @@ export default {
         }
         // console.log(newProcotol)
         // console.log(newCommandData)
-        // console.log(newHistoryData)
 
         const paramById = new Map();
         if (paramdata && Array.isArray(paramdata.data)) {
@@ -1048,6 +1046,12 @@ export default {
                     newimages.push(newshapeProps);
                     return;
                 }
+                if (firstChild.className === 'blenderRoom') {
+                    moduleAttrs.analysisNotice = analysisNotice(newshapeProps.moduleJson, getReader(), previewContext);
+                    moduleAttrs.roomSamples = roomSamples(moduleAttrs.dataKey, getReader(), alarmdata && alarmdata.data, previewContext);
+                    newimages.push(newshapeProps);
+                    return;
+                }
                 if (isLiveMetric(firstChild) && metricBindings(newshapeProps.moduleJson).length) {
                     newimages.push(renderLiveMetric(newshapeProps, getReader(), previewContext, resolveIndustrialWidgetPreview));
                     return;
@@ -1077,6 +1081,32 @@ export default {
                     }
                 }
                 if (isIndustrialWidgetClass(firstChild.className)) {
+                    if (firstChild.className === 'topoNode' && moduleAttrs.powerNode && moduleAttrs.powerNode.enabled) {
+                        moduleAttrs.analysisNotice = analysisNotice(newshapeProps.moduleJson, getReader(), previewContext);
+                        const read = analysisReader(getReader(), previewContext);
+                        moduleAttrs.powerSamples = powerSamples(moduleAttrs.powerNode, read);
+                        const value = b => read(b, moduleAttrs.powerNode.ttl || 120).raw;
+                        newimages.push(resolveIndustrialWidgetPreview(newshapeProps, value, value));
+                        return;
+                    }
+                    const cell = moduleAttrs.cellArray;
+                    if (firstChild.className === 'cellArray' && cell && cell.comparison && cell.comparison.enabled) {
+                        moduleAttrs.analysisNotice = analysisNotice(newshapeProps.moduleJson, getReader(), previewContext);
+                        const read = analysisReader(getReader(), previewContext);
+                        const ttl = batteryConfig(cell.comparison).ttl;
+                        const alarms = batteryAlarmRows(alarmdata, previewContext);
+                        const resolved = resolveIndustrialWidgetPreview(newshapeProps, b => read(b, ttl).raw, b => read(b, ttl).raw, alarms);
+                        moduleAttrs.comparisonSamples = batterySampleSet(moduleAttrs.cellArray, read, alarms, currentHostNorm);
+                        newimages.push(resolved);
+                        return;
+                    }
+                    if (firstChild.className === 'leakRope' && moduleAttrs.leakRope && moduleAttrs.leakRope.alarmMode) {
+                        const distance = (moduleAttrs.dataKey || []).find(b => b && b.ropeRole === 'distance');
+                        const failed = previewContext.alarmUnavailable || (previewContext.connection && previewContext.connection.alarmFailed);
+                        moduleAttrs.distanceAlarm = distance && !failed && alarmdata && Array.isArray(alarmdata.data)
+                            ? alarmdata.data.some(v => sameId(v.DevId, distance.key) && getAlarmMetricName(v.TextMessage, v.TypeName) === distance.name)
+                            : null;
+                    }
                     const readFromField = (binding, fieldName) => {
                         if (!binding || typeof binding !== 'object') return null;
                         if (binding.sourceHost !== undefined && typeof previewContext.readerFor === 'function') {
@@ -1208,7 +1238,7 @@ export default {
                                     if (type === 'cusparam') {
                                         res.data = historyparamdata.data.filter(v => v && sameId(v.ParamId, el.paramskey));
                                     } else {
-                                        res.data = historyDevMap.get(normalizeValue(el.devkey)) || [];
+                                        res.data = historyDevMap.get(normalizeValue(historyDeviceId(el))) || [];
                                     }
                                     let linethis = {
                                         "name": resolveChartPointLabel(el, pointIdx, defaultLineLabel, chartAliases),
@@ -1300,17 +1330,26 @@ export default {
                                         if (row && !issue) val = parseFloat(stripUnitText(row.collectData[element.name]));
                                     }
                                     const category = resolveChartPointLabel(element, pointIdx, defaultLabel, chartAliases);
-                                    if (!Number.isFinite(val)) issues.set(category, t('connection.' + (issue || 'missing')));
+                                    const status = Number.isFinite(val) ? null : notice(issue || 'missing', moduleAttrs.connectionStyle || {});
+                                    if (status && (!issues.has(category) || issue === 'offline')) issues.set(category, status);
                                     barEntries.push({
                                         category,
+                                        status,
                                         value: Number.isFinite(val) ? val : null,
                                         seriesName: element.seriesName || '',
                                     });
                                 });
                                 const grouped = buildGroupedBarSeriesData(barEntries, t('auto.k0601'));
                                 firstChild.attrs.data = grouped.series;
-                                firstChild.attrs.xdata = grouped.categories.map(name =>
-                                    issues.has(name) ? name + ' [' + issues.get(name) + ']' : name);
+                                firstChild.attrs.categoryNotices = [];
+                                firstChild.attrs.xdata = grouped.categories.map((name, index) => {
+                                    // Flat series may contain identical point names on different devices.
+                                    const state = grouped.isGrouped ? issues.get(name) : barEntries[index].status;
+                                    if (!state) return name;
+                                    const value = name + ' [' + state.label + ']';
+                                    firstChild.attrs.categoryNotices.push({ value, color: state.color });
+                                    return value;
+                                });
                                 newimages.push(newshapeProps);
                             }
                             break;
@@ -1319,6 +1358,7 @@ export default {
                             let res = {
                                 data: commandByDevId.get(normalizeValue(element.key)) || []
                             };
+                            res.data = (commandByDevId.get(normalizeValue(element.key)) || []);
                             if (res.data) {
                                 // Comment translated to English.
                                 if (newshapeProps.moduleJson.children[0].className === 'wetHtml') {// Comment translated to English.
@@ -1410,9 +1450,15 @@ export default {
                     }
                 } else {
                     if (newshapeProps.moduleJson.children[0].className === 'alarmList') {// Comment translated to English.
-                        if (alarmdata && alarmdata.data) {
-                            // Comment translated to English.
-                            alarmdata.data.forEach(element => {
+                        const related = moduleAttrs.alarmCorrelation && moduleAttrs.alarmCorrelation.enabled;
+                        if (related) {
+                            firstChild.attrs.alarmUnavailable = !!previewContext.alarmUnavailable ||
+                                !!(previewContext.connection && previewContext.connection.alarmFailed) || !alarmdata || !Array.isArray(alarmdata.data);
+                        }
+                        if (alarmdata && Array.isArray(alarmdata.data)) {
+                            // The same response can feed both the original list and a correlated view.
+                            const rows = alarmdata.data.filter(Boolean).map(row => ({ ...row }));
+                            rows.forEach(element => {
                                 const rawLevel = (
                                     element.AlarmLevel !== undefined ? element.AlarmLevel
                                         : (element.alarmLevel !== undefined ? element.alarmLevel : element.level)
@@ -1420,8 +1466,8 @@ export default {
                                 const levelMeta = resolveAlarmLevelMeta(rawLevel);
                                 element.colorName = levelMeta.colorName;
                                 if (levelMeta.levelName) element.LevelName = levelMeta.levelName;
-                                element.AlarmName = element.TypeName;
-                                element.AlarmTime = element.update_time;
+                                element.AlarmName = related ? element.AlarmName || element.TypeName : element.TypeName;
+                                element.AlarmTime = related ? element.AlarmTime || element.create_time : element.update_time;
                                 if (element.TextMessage) {// Comment translated to English.
                                     let msgArr = element.TextMessage.split(',');
                                     if (msgArr[2]) element.AlarmName = msgArr[2];
@@ -1431,7 +1477,7 @@ export default {
                                     }
                                 }
                             });
-                            newshapeProps.moduleJson.children[0].attrs.data = alarmdata.data;
+                            newshapeProps.moduleJson.children[0].attrs.data = rows;
                         } else {
                             newshapeProps.moduleJson.children[0].attrs.data = [];
                         }

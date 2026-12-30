@@ -1,3 +1,4 @@
+import { bindingToken, visitBindings } from './bindingInventory';
 export const RULE_OPERATORS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'range', 'default'];
 
 export const AGGREGATE_MODES = ['single', 'sum', 'max', 'avg', 'min', 'countEq'];
@@ -397,12 +398,20 @@ const buildBindingRecord = (device, point, isMultiChart = false, alias = '', ser
     return base;
 };
 
+// The generic template format has no row identifiers or per-command metadata.
+// Replacing such bindings with a positional list would detach each sensor row.
+const hasDedicatedBindings = (attrs, child) => (
+    !!(child && child.className === 'wetHtml' && child.attrs && Array.isArray(child.attrs.rows)) ||
+    (Array.isArray(attrs.dataKey) && attrs.dataKey.some(item => item && item.commandId))
+);
+
 export const collectTemplateBindTargets = (shapes) => {
     const targets = [];
     (Array.isArray(shapes) ? shapes : []).forEach((shape) => {
-        if (!shape || !shape.moduleJson) return;
+        if (!shape || shape.draggable === false || !shape.moduleJson) return;
         const mAttrs = shape.moduleJson.attrs || {};
         const firstChild = Array.isArray(shape.moduleJson.children) ? shape.moduleJson.children[0] : null;
+        if (hasDedicatedBindings(mAttrs, firstChild)) return;
         const className = firstChild ? firstChild.className : '';
         const shapeName = shape.moduleJson.moduleName || shape.id;
 
@@ -612,7 +621,7 @@ export const collectTemplateBindTargets = (shapes) => {
 };
 
 export const applyBatchDeviceBinding = (shapes, targetDevice, devicePoints, options = {}) => {
-    const scopeIds = Array.isArray(options.scopeIds) && options.scopeIds.length > 0 ? new Set(options.scopeIds) : null;
+    const scopeIds = Array.isArray(options.scopeIds) ? new Set(options.scopeIds) : null;
     const lookup = buildPointLookup(devicePoints);
     const details = [];
     let matchedCount = 0;
@@ -620,13 +629,14 @@ export const applyBatchDeviceBinding = (shapes, targetDevice, devicePoints, opti
     const unmatchedNames = [];
 
     const nextShapes = (Array.isArray(shapes) ? shapes : []).map((rawShape) => {
-        if (!rawShape || !rawShape.moduleJson) return rawShape;
+        if (!rawShape || rawShape.draggable === false || !rawShape.moduleJson) return rawShape;
         if (scopeIds && !scopeIds.has(rawShape.id)) return rawShape;
 
         const shape = JSON.parse(JSON.stringify(rawShape));
         const mAttrs = shape.moduleJson.attrs || {};
         shape.moduleJson.attrs = mAttrs;
         const firstChild = Array.isArray(shape.moduleJson.children) ? shape.moduleJson.children[0] : null;
+        if (hasDedicatedBindings(mAttrs, firstChild)) return rawShape;
         const className = firstChild ? firstChild.className : '';
         const isMultiChart = className === 'Echart' && firstChild && firstChild.attrs && ['bar', 'line', 'pie', 'huan', 'waterBall'].includes(firstChild.attrs.cat);
 
@@ -960,186 +970,36 @@ export const applyBatchDeviceBinding = (shapes, targetDevice, devicePoints, opti
     };
 };
 
-const replaceBindingDeviceId = (binding, replaceMap) => {
-    if (!binding || typeof binding !== 'object') return false;
-    const oldId = String(binding.key || binding.devkey || binding.deveventskey || '');
-    if (!oldId || !replaceMap.has(oldId)) return false;
-    const target = replaceMap.get(oldId);
-    if (binding.key !== undefined) binding.key = target.id;
-    if (binding.devkey !== undefined) binding.devkey = target.id;
-    if (binding.deveventskey !== undefined) binding.deveventskey = target.id;
-    if (target.name && binding.dev !== undefined) binding.dev = target.name;
-    return true;
-};
-
 export const replaceDeviceAcrossShapes = (shapes, replacements, scopeIds = null) => {
     const replaceMap = new Map();
-    (Array.isArray(replacements) ? replacements : []).forEach((item) => {
+    (Array.isArray(replacements) ? replacements : []).forEach(item => {
         if (!item || !item.oldId || !item.newId) return;
-        replaceMap.set(String(item.oldId), {
-            id: String(item.newId),
-            name: item.newName || '',
-        });
+        replaceMap.set(bindingToken({ key: item.oldId, sourceHost: item.sourceHost, src: item.src }), item);
     });
-    if (replaceMap.size === 0) return { shapes, updatedCount: 0 };
-
-    const scopeSet = Array.isArray(scopeIds) && scopeIds.length > 0 ? new Set(scopeIds) : null;
+    if (!replaceMap.size) return { shapes, updatedCount: 0 };
+    const scope = Array.isArray(scopeIds) ? new Set(scopeIds) : null;
     let updatedCount = 0;
-
-    const nextShapes = (Array.isArray(shapes) ? shapes : []).map((rawShape) => {
-        if (!rawShape || !rawShape.moduleJson) return rawShape;
-        if (scopeSet && !scopeSet.has(rawShape.id)) return rawShape;
-        const shape = JSON.parse(JSON.stringify(rawShape));
-        const mAttrs = shape.moduleJson.attrs || {};
-
-        if (Array.isArray(mAttrs.dataKey)) {
-            mAttrs.dataKey.forEach((b) => {
-                if (replaceBindingDeviceId(b, replaceMap)) updatedCount += 1;
-            });
-        }
-        if (mAttrs.dataMatrix && Array.isArray(mAttrs.dataMatrix.rows)) {
-            mAttrs.dataMatrix.rows.forEach((row) => {
-                (row.cells || []).forEach((cell) => {
-                    if (cell && replaceBindingDeviceId(cell.dataKey, replaceMap)) updatedCount += 1;
+    const nextShapes = (Array.isArray(shapes) ? shapes : []).map(original => {
+        if (!original || original.draggable === false || !original.moduleJson || (scope && !scope.has(original.id))) return original;
+        const shape = JSON.parse(JSON.stringify(original));
+        const before = updatedCount;
+        visitBindings(shape, (binding, setAlarmId) => {
+            const target = replaceMap.get(bindingToken(binding));
+            if (!target) return;
+            const id = String(target.newId);
+            if (setAlarmId) setAlarmId(id);
+            else {
+                ['key', 'devkey', 'deveventskey'].forEach(field => {
+                    if (binding[field] !== undefined) binding[field] = id;
                 });
-            });
-        }
-        if (mAttrs.signalGrid && Array.isArray(mAttrs.signalGrid.items)) {
-            mAttrs.signalGrid.items.forEach((item) => {
-                if (item && replaceBindingDeviceId(item.dataKey, replaceMap)) updatedCount += 1;
-                if (item && replaceBindingDeviceId(item.subDataKey, replaceMap)) updatedCount += 1;
-            });
-        }
-        if (mAttrs.cellArray && Array.isArray(mAttrs.cellArray.items)) {
-            mAttrs.cellArray.items.forEach((item) => {
-                if (!item) return;
-                if (replaceBindingDeviceId(item.primaryDataKey, replaceMap)) updatedCount += 1;
-                if (replaceBindingDeviceId(item.secondaryDataKey, replaceMap)) updatedCount += 1;
-                if (replaceBindingDeviceId(item.statusDataKey, replaceMap)) updatedCount += 1;
-                (item.extraMetrics || []).forEach((m) => { if (m && replaceBindingDeviceId(m.dataKey, replaceMap)) updatedCount += 1; });
-            });
-        }
-        if (mAttrs.deviceCard) {
-            if (replaceBindingDeviceId(mAttrs.deviceCard.statusDataKey, replaceMap)) updatedCount += 1;
-            (mAttrs.deviceCard.metrics || []).forEach((m) => { if (m && replaceBindingDeviceId(m.dataKey, replaceMap)) updatedCount += 1; });
-        }
-        if (mAttrs.topoNode) {
-            if (replaceBindingDeviceId(mAttrs.topoNode.statusDataKey, replaceMap)) updatedCount += 1;
-            (mAttrs.topoNode.metrics || []).forEach((m) => { if (m && replaceBindingDeviceId(m.dataKey, replaceMap)) updatedCount += 1; });
-        }
-        if (mAttrs.tabPanel && Array.isArray(mAttrs.tabPanel.tabs)) {
-            mAttrs.tabPanel.tabs.forEach((tab) => {
-                if (tab && tab.matrixConfig && Array.isArray(tab.matrixConfig.rows)) {
-                    tab.matrixConfig.rows.forEach((r) => (r.cells || []).forEach((c) => {
-                        if (c && replaceBindingDeviceId(c.dataKey, replaceMap)) updatedCount += 1;
-                    }));
-                }
-                if (tab && tab.signalConfig && Array.isArray(tab.signalConfig.items)) {
-                    tab.signalConfig.items.forEach((it) => {
-                        if (it && replaceBindingDeviceId(it.dataKey, replaceMap)) updatedCount += 1;
-                        if (it && replaceBindingDeviceId(it.subDataKey, replaceMap)) updatedCount += 1;
-                    });
-                }
-            });
-        }
-        if (mAttrs.kpiCard && replaceBindingDeviceId(mAttrs.kpiCard.secondaryDataKey, replaceMap)) {
-            updatedCount += 1;
-        }
-        if (mAttrs.panelCard && replaceBindingDeviceId(mAttrs.panelCard.badgeDataKey, replaceMap)) {
-            updatedCount += 1;
-        }
-        if (mAttrs.navBar && Array.isArray(mAttrs.navBar.items)) {
-            mAttrs.navBar.items.forEach((item) => {
-                if (item && replaceBindingDeviceId(item.badgeDataKey, replaceMap)) updatedCount += 1;
-            });
-        }
-        if (mAttrs.pueGaugeCard) {
-            const c = mAttrs.pueGaugeCard;
-            ['pueDataKey', 'itPowerDataKey', 'coolingPowerDataKey', 'powerLossDataKey', 'yesterdayPueDataKey'].forEach((k) => {
-                if (replaceBindingDeviceId(c[k], replaceMap)) updatedCount += 1;
-            });
-        }
-        if (mAttrs.envSensorStrip && Array.isArray(mAttrs.envSensorStrip.zones)) {
-            mAttrs.envSensorStrip.zones.forEach((z) => {
-                if (!z) return;
-                if (replaceBindingDeviceId(z.tempDataKey, replaceMap)) updatedCount += 1;
-                if (replaceBindingDeviceId(z.humDataKey, replaceMap)) updatedCount += 1;
-            });
-        }
-        if (mAttrs.leakDetectorBar) {
-            const c = mAttrs.leakDetectorBar;
-            if (replaceBindingDeviceId(c.statusDataKey, replaceMap)) updatedCount += 1;
-            if (replaceBindingDeviceId(c.distanceDataKey, replaceMap)) updatedCount += 1;
-            (c.auxItems || []).forEach((it) => {
-                if (it && replaceBindingDeviceId(it.dataKey, replaceMap)) updatedCount += 1;
-            });
-        }
-        if (mAttrs.trendKpiCard) {
-            if (replaceBindingDeviceId(mAttrs.trendKpiCard.secondaryDataKey, replaceMap)) {
-                updatedCount += 1;
+                if (target.newName) ['dev', 'devName', 'deviceName'].forEach(field => {
+                    if (binding[field] !== undefined) binding[field] = target.newName;
+                });
+                if (target.newSrc && binding.src !== undefined) binding.src = target.newSrc;
             }
-            if (Array.isArray(mAttrs.trendKpiCard.secondaryDataKeys)) {
-                mAttrs.trendKpiCard.secondaryDataKeys.forEach((dk) => {
-                    if (replaceBindingDeviceId(dk, replaceMap)) updatedCount += 1;
-                });
-            }
-        }
-        if (mAttrs.dualArcGauge) {
-            const c = mAttrs.dualArcGauge;
-            ['left', 'right'].forEach((side) => {
-                const dial = c[side];
-                if (!dial) return;
-                if (replaceBindingDeviceId(dial.dataKey, replaceMap)) updatedCount += 1;
-                if (Array.isArray(dial.dataKeys)) {
-                    dial.dataKeys.forEach((dk) => {
-                        if (replaceBindingDeviceId(dk, replaceMap)) updatedCount += 1;
-                    });
-                }
-            });
-            if (replaceBindingDeviceId(c.footerDataKey, replaceMap)) updatedCount += 1;
-        }
-        if (mAttrs.comboBarLine && Array.isArray(mAttrs.comboBarLine.items)) {
-            mAttrs.comboBarLine.items.forEach((it) => {
-                if (!it) return;
-                if (replaceBindingDeviceId(it.barDataKey, replaceMap)) updatedCount += 1;
-                if (replaceBindingDeviceId(it.lineDataKey, replaceMap)) updatedCount += 1;
-            });
-        }
-        if (mAttrs.envRadarCard && Array.isArray(mAttrs.envRadarCard.axes)) {
-            mAttrs.envRadarCard.axes.forEach((ax) => {
-                if (ax && replaceBindingDeviceId(ax.dataKey, replaceMap)) updatedCount += 1;
-            });
-        }
-        if (mAttrs.spatialZoneMap && Array.isArray(mAttrs.spatialZoneMap.pins)) {
-            mAttrs.spatialZoneMap.pins.forEach((pin) => {
-                if (!pin || !Array.isArray(pin.metrics)) return;
-                pin.metrics.forEach((m) => {
-                    if (!m) return;
-                    if (replaceBindingDeviceId(m.dataKey, replaceMap)) updatedCount += 1;
-                    if (Array.isArray(m.dataKeys)) {
-                        m.dataKeys.forEach((dk) => {
-                            if (replaceBindingDeviceId(dk, replaceMap)) updatedCount += 1;
-                        });
-                    }
-                });
-            });
-        }
-        const firstChild = Array.isArray(shape.moduleJson.children) ? shape.moduleJson.children[0] : null;
-        if (firstChild && firstChild.className === 'Echart' && firstChild.attrs && replaceBindingDeviceId(firstChild.attrs.secondaryDataKey, replaceMap)) {
-            updatedCount += 1;
-        }
-        if (mAttrs.alarmListFilter && Array.isArray(mAttrs.alarmListFilter.deviceIds)) {
-            mAttrs.alarmListFilter.deviceIds = mAttrs.alarmListFilter.deviceIds.map((id) => {
-                const key = String(id);
-                if (replaceMap.has(key)) {
-                    updatedCount += 1;
-                    return replaceMap.get(key).id;
-                }
-                return id;
-            });
-        }
-        return shape;
+            updatedCount++;
+        });
+        return before === updatedCount ? original : shape;
     });
-
     return { shapes: nextShapes, updatedCount };
 };

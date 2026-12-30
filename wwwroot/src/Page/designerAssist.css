@@ -1,4 +1,7 @@
 .vi-results,.vi-match-list,.vi-array {max-height:42vh;overflow:auto;margin:12px 0}
+.vi-search-summary {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-top:12px;min-height:32px;color:#a6bdcf}
+.vi-search-summary [role="status"] {color:#dbedef}
+.vi-search-skipped {margin-top:5px;font-size:13px;color:#ffce8c}
 .vi-results button,.vi-diagnostics button,.vi-brush button {cursor:pointer;color:#dbedef;background:#223342;border:1px solid #395368;border-radius:6px;padding:5px 10px}
 .vi-results button {display:block;width:100%;text-align:left;margin-bottom:5px;padding:8px 12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vi-results button:hover,.vi-results button:focus,.vi-diagnostics button:hover,.vi-brush button:hover {background:#184744;border-color:#26b8a6}

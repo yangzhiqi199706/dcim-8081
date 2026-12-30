@@ -1,7 +1,8 @@
 import { message } from 'antd';
 import setChart from '../SetChart';
 import { t } from '../../i18n';
-import { createCopies, paint } from '../designerAssist';
+import { createArrayCopies, arrayBounds, supportsGroupArray, paint } from '../designerAssist';
+import { isRoom, roomState } from '../BlenderRoom/model';
 import { LAYER_DIRECTIONS, reorderLayerShapes } from '../layerOrder';
 import { cabinetBatchBindings, createCabinetBatch } from '../cabinetBatch';
 import {
@@ -40,6 +41,8 @@ export const createDesignerToolAndAssistActions = (deps) => {
         setContinuous,
         getCopiedTextStyle,
         setCopiedTextStyle,
+        roomSession,
+        setRoomSession,
         getMicroModuleEditorSession,
         setMicroModuleEditorSession,
         syncKonvaPositionsToImagesRef,
@@ -56,6 +59,26 @@ export const createDesignerToolAndAssistActions = (deps) => {
         undoHistoryStep,
         redoHistoryStep,
     } = deps;
+
+    const openRoomEditor = shapeId => {
+        if (simulationEnabledRef.current || selectedIdsRef.current.length > 1) return;
+        syncKonvaPositionsToImagesRef();
+        const target = (imagesRef.current || []).find(s => s && s.id === shapeId);
+        if (!isRoom(target) || target.draggable === false) return;
+        const original = roomState(target);
+        setRoomSession({ shapeId, token: currentPageTokenRef.current,
+            initial: cloneMicroModuleData(original), signature: JSON.stringify(original) });
+    };
+    const applyRoomEditor = attrs => {
+        if (!roomSession || roomSession.token !== currentPageTokenRef.current || simulationEnabledRef.current) return false;
+        syncKonvaPositionsToImagesRef();
+        const shape = (imagesRef.current || []).find(s => s && s.id === roomSession.shapeId);
+        if (!isRoom(shape) || shape.draggable === false || JSON.stringify(roomState(shape)) !== roomSession.signature) return false;
+        handleShapeChange({ ...shape, moduleJson: { ...shape.moduleJson,
+            attrs: { ...shape.moduleJson.attrs, ...cloneMicroModuleData(attrs) } } });
+        setRoomSession(null);
+        return true;
+    };
 
     const openMicroModuleEditor = (shapeId) => {
         if (simulationEnabledRef.current || selectedIdsRef.current.length > 1) return;
@@ -155,15 +178,16 @@ export const createDesignerToolAndAssistActions = (deps) => {
         setTimeout(() => setChart(imagesRef.current, first.id, null));
     };
 
-    const startTool = (kind) => {
+    const startTool = kind => {
         if (simulationEnabledRef.current) return;
         setBrush(null);
-        if (kind === 'search') { setAssist({ kind }); return; }
+        if (kind === 'search') { setAssist({kind}); return; }
         syncKonvaPositionsToImagesRef();
         const selected = getClipboardSelectionShapes();
         const source = selected[0];
-        if (selected.length !== 1 || !source.moduleJson || !Array.isArray(source.moduleJson.children)
-            || !source.moduleJson.children[0] || !source.moduleJson.children[0].attrs) {
+        if (!source || (kind === 'brush' && selected.length !== 1) || selected.some(shape =>
+            !shape.moduleJson || !Array.isArray(shape.moduleJson.children) ||
+            !shape.moduleJson.children[0] || !shape.moduleJson.children[0].attrs)) {
             message.info(t('assist.single'));
             return;
         }
@@ -173,22 +197,27 @@ export const createDesignerToolAndAssistActions = (deps) => {
             return;
         }
         const stage = stageRef.current;
-        const node = stage && stage.findOne('#' + source.id);
-        if (!node || source.draggable === false || source.moduleJson.children[0].className === 'cabinetAssets') {
-            message.info(t('assist.single'));
+        if (selected.length > 1 && selected.some(shape => !supportsGroupArray(shape))) {
+            message.info(t('assist.unsafeGroup'));
             return;
         }
-        setAssist({ kind, source, box: getShapeRenderMetrics(source, node) });
+        const box = arrayBounds(selected.map(shape => {
+            const node = stage && stage.findOne('#' + shape.id);
+            if (!node || shape.draggable === false || shape.moduleJson.children[0].className === 'cabinetAssets') return null;
+            return getShapeRenderMetrics(shape, node);
+        }));
+        if (!box) { message.info(t('assist.single')); return; }
+        setAssist({ kind, source, sources: selected, box });
     };
 
     const applyCopies = (cells, bindings, increment) => {
         const assist = getAssistState();
         if (!assist || simulationEnabledRef.current) return;
         const current = imagesRef.current;
-        if (!current.includes(assist.source)) { setAssist(null); message.warning(t('assist.changed')); return; }
+        if (assist.sources.some(shape => !current.includes(shape))) { setAssist(null); message.warning(t('assist.changed')); return; }
         const prefix = Date.now() + '_' + Math.random().toString(36).slice(2) + '_';
-        const ids = cells.slice(1).map((cell, i) => prefix + i);
-        const copies = createCopies(assist.source, cells, ids, bindings, increment);
+        const copies = createArrayCopies(assist.sources, cells, prefix, bindings, increment);
+        const ids = copies.map(copy => copy.id);
         const next = current.concat(copies);
         imagesRef.current = next;
         setImages(next);
@@ -408,6 +437,8 @@ export const createDesignerToolAndAssistActions = (deps) => {
     };
 
     return {
+        openRoomEditor,
+        applyRoomEditor,
         openMicroModuleEditor,
         applyMicroModuleEditorCommit,
         reloadMicroModuleEditorFromCanvas,

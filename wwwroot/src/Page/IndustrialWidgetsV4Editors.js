@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { PropertySection } from './PropertySection';
 import { PointBindControl } from './PointBindPicker';
+import { BatteryEditor } from './operations/BatteryComparison';
 import {
     HEADER_EMBLEMS,
     TOPO_NODE_ICONS,
@@ -93,6 +94,7 @@ export function CellArrayEditor({ shape, onChange }) {
 
     return (
         <PropertySection title={t('industrialWidgets.cellArray')}>
+            <BatteryEditor value={cfg.comparison} onChange={comparison => patch({ comparison })} />
             <div className="attrBox">
                 <label>{t('industrialWidgets.title')}</label>
                 <input type="text" value={cfg.title} onChange={(e) => patch({ title: e.target.value })} />

@@ -1,4 +1,5 @@
 import WetHtml2 from './WetHtml2';
+import { sensorFaceStyle } from './sensorPresentation';
 import TextBox from './TextBox';
 import RegulatorControl from './RegulatorControl';
 import CabinetAssetsControl from './CabinetAssetsControl';
@@ -12,6 +13,8 @@ import PageCarouselControl from './PageCarouselControl';
 import AssetCapacityChart from './AssetCapacityChart';
 import AssetCapacityOverview from './AssetCapacityOverview';
 import AssetKpiStrip from './AssetKpiStrip';
+import { applyRouteEdit } from './ropeRoute';
+import { LeakRopeView } from './LeakRopeView';
 import IndustrialWidgetView, { EnhancedRectView, FormattedDataTextView, StatusBadgeView } from './IndustrialWidgetRenderer';
 import { hasEnhancedRectStyle, isIndustrialWidgetClass } from './industrialWidgets';
 import {
@@ -24,7 +27,11 @@ import { hasCustomUnitStyle } from './dataEnhancements';
 import AlarmListName, { AlarmNameCells, AlarmNameHeaders, separateDeviceColumn } from './AlarmListName';
 import { alarmDeviceName } from './alarmDetails';
 import { normalizeAlarmListTools } from './alarmListQuery';
+import { AlarmCardSample } from './operations/RelatedAlarms';
+import AnalysisWidget from './operations/AnalysisWidget';
 import { resizeCabinetAssetsShape } from './cabinetAssets';
+import RoomView from './BlenderRoom/View';
+import { isRoom, resizeRoom } from './BlenderRoom/model';
 import { MicroModule3DCanvasPreview } from './MicroModule3D/Viewport';
 import { isMicroModule3DShape, resizeMicroModule3DShape } from './MicroModule3D/model';
 import useTextQuickEditGestures from './useTextQuickEditGestures';
@@ -39,7 +46,7 @@ import { t } from '../i18n';
 import { normalizeImageAssetSrc } from '../Assets/imageSource';
 // import httpsend from '../Assets/httpsend';
 // import * as echarts from "echarts";
-const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, isSelected, showSelectionFrame, isAlignmentAnchor, isHoverHighlighted, isElementHover, onHoverEnter, onHoverLeave, onSelect, onChange, onDragStart: onDragStartProp, onDragMove, isSimulationMode = false, onTextQuickEdit, inlineEditor, onOpenMicroModuleEditor }) => {
+const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, isSelected, showSelectionFrame, isAlignmentAnchor, isHoverHighlighted, isElementHover, onHoverEnter, onHoverLeave, onSelect, onChange, onDragStart: onDragStartProp, onDragMove, isSimulationMode = false, editingRope = false, onEditRope, onTextQuickEdit, inlineEditor, onOpenMicroModuleEditor, onOpenRoomEditor }) => {
 
     const isFirefox = typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent || '');
     const htmlZIndex = computeElementHtmlZIndex(layerIndex, 0);
@@ -174,7 +181,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
             transformRef.current.nodes([groupRef.current]);
             transformRef.current.getLayer().batchDraw();
         }
-    }, [isSelected, showSelectionFrame, shapeProps]);
+    }, [isSelected, showSelectionFrame, shapeProps, editingRope]);
 
     const handleDragStart = e => {
         if (!canEdit) return;
@@ -239,6 +246,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
         newshapeProps = resizeTextBox(newshapeProps);
         newshapeProps = resizeCabinetAssetsShape(newshapeProps);
         newshapeProps = resizeMicroModule3DShape(newshapeProps);
+        newshapeProps = resizeRoom(newshapeProps);
         group.scaleX(newshapeProps.scaleX);
         group.scaleY(newshapeProps.scaleY);
         onChange(newshapeProps);
@@ -379,19 +387,25 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                 onClick={event => { if (!quickEditGestures.consumeClick(event)) onSelect(event); }}
                 onTap={onSelect}
                 onDblClick={(event) => {
-                    if (canEdit && isMicroModule3DShape(shapeProps) && onOpenMicroModuleEditor) {
+                    if (canEdit && isRoom(shapeProps) && onOpenRoomEditor) {
+                        event.cancelBubble = true;
+                        onOpenRoomEditor(shapeProps.id);
+                    } else if (canEdit && isMicroModule3DShape(shapeProps) && onOpenMicroModuleEditor) {
                         event.cancelBubble = true;
                         onOpenMicroModuleEditor(shapeProps.id);
                     }
                 }}
                 onDblTap={(event) => {
-                    if (canEdit && isMicroModule3DShape(shapeProps) && onOpenMicroModuleEditor) {
+                    if (canEdit && isRoom(shapeProps) && onOpenRoomEditor) {
+                        event.cancelBubble = true;
+                        onOpenRoomEditor(shapeProps.id);
+                    } else if (canEdit && isMicroModule3DShape(shapeProps) && onOpenMicroModuleEditor) {
                         event.cancelBubble = true;
                         onOpenMicroModuleEditor(shapeProps.id);
                     }
                 }}
                 {...shapeProps}
-                draggable={canEdit && !inlineEditor}
+                draggable={canEdit && !inlineEditor && !editingRope}
                 ref={groupRef}
                 onMouseDown={quickEditGestures.onMouseDown}
                 onMouseUp={quickEditGestures.onMouseUp}
@@ -402,6 +416,22 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
             >
                 {shapeProps.moduleJson.children.map((img, i) => {
                     const Ele = img.className;
+                    if (Ele === 'leakRope') return <LeakRopeView key={i} moduleJson={shapeProps.moduleJson} preview={isSimulationMode}
+                        onEditRoute={canEdit && onEditRope && !editingRope ? event => {
+                            event.cancelBubble = true;
+                            onEditRope(shapeProps.id);
+                        } : undefined}
+                        onRouteChange={editingRope && canEdit ? edit => {
+                            const matrix = groupRef.current.getTransform().getMatrix();
+                            onChange(applyRouteEdit(shapeProps, edit, matrix));
+                        } : null}
+                        onJointChange={isSelected && canEdit ? joints => {
+                            const moduleJson = shapeProps.moduleJson;
+                            const attrs = moduleJson.attrs;
+                            onChange({ ...shapeProps, moduleJson: {
+                                ...moduleJson, attrs: { ...attrs, leakRope: { ...attrs.leakRope, joints } },
+                            } });
+                        } : null} />;
                     if (Ele === 'Image' || Ele === 'videoSwiper') {
                         // console.log(imgurl);
                         if (imgurl) {
@@ -459,7 +489,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                         }
                         return <Fragment key={i}>
                             <Html divProps={htmlOverlayDivProps}>
-                                <div className="numstatus">
+                                <div className="numstatus" style={sensorFaceStyle(img.attrs)}>
                                     <div>{img.attrs.text}</div>
                                     <span>23.3</span>
                                     <span>℃</span>
@@ -470,6 +500,16 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
                     } else if (Ele === 'leakWater') {
+                        if (String(img.attrs.ropePos) === '2') {
+                            return <Fragment key={i}>
+                                <Html divProps={htmlOverlayDivProps}>
+                                    <div className="rope" style={{ width: img.attrs.width, height: img.attrs.height }}>
+                                        <div className="ropeRed" style={{ width: '100%', left: 0 }} />
+                                    </div>
+                                </Html>
+                                <Rect width={img.attrs.width} height={img.attrs.height} />
+                            </Fragment>;
+                        }
                         let alarmPos = 0;
                         let ropeAlarmRange = 1;
                         let realarmPos = 0;
@@ -604,6 +644,13 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
+                    } else if (Ele === 'faultTimeline' || Ele === 'energyRanking') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <AnalysisWidget kind={Ele} module={shapeProps.moduleJson} attrs={img.attrs} designMode />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
                     } else if (Ele === 'doorAttendance') {
                         return <Fragment key={i}>
                             <Html divProps={htmlOverlayDivProps}>
@@ -669,6 +716,14 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                                     width={img.attrs.width} height={img.attrs.height} />
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
+                    } else if (Ele === 'blenderRoom') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}>
+                                <RoomView design attrs={shapeProps.moduleJson.attrs}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} fill="#000000" opacity={0} />
                         </Fragment>
                     } else if (Ele === 'microModule3D') {
                         return <Fragment key={i}>
@@ -805,6 +860,11 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
                     } else if (Ele === 'alarmList') {
+                        const correlation = shapeProps.moduleJson.attrs && shapeProps.moduleJson.attrs.alarmCorrelation;
+                        if (correlation && correlation.enabled) return <Fragment key={i}>
+                            <Html divProps={htmlOverlayDivProps}><AlarmCardSample config={correlation} attrs={img.attrs} /></Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>;
                         const alarmTools = normalizeAlarmListTools(shapeProps.moduleJson.attrs && shapeProps.moduleJson.attrs.alarmListTools);
                         const separate = separateDeviceColumn(img.attrs.width);
                         const sampleRows = Array.isArray(img.attrs.data) ? img.attrs.data : [];
@@ -966,7 +1026,7 @@ const ConElement = ({ shapeProps, id, layerIndex = 0, aboveHtmlOverlay = false, 
                     listening={false}
                 />
             )}
-            {(isSelected && shapeProps.draggable !== false) && (
+            {(isSelected && !editingRope && shapeProps.draggable !== false) && (
                 <Transformer
                     ref={transformRef}
                     flipEnabled={false}

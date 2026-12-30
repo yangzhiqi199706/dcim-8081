@@ -112,7 +112,7 @@ const scanShapeBindGroups = (shapes, scopeIds = null, cloneForWrite = false) => 
     const groups = [];
     const groupMap = new Map();
     const workingShapes = (Array.isArray(shapes) ? shapes : []).map((rawShape) => {
-        if (!rawShape || !rawShape.moduleJson) return rawShape;
+        if (!rawShape || rawShape.draggable === false || !rawShape.moduleJson) return rawShape;
         if (scopeSet && !scopeSet.has(rawShape.id)) return rawShape;
         return cloneForWrite ? JSON.parse(JSON.stringify(rawShape)) : rawShape;
     });
@@ -341,7 +341,11 @@ const scanShapeBindGroups = (shapes, scopeIds = null, cloneForWrite = false) => 
     };
 
     workingShapes.forEach((shape) => {
-        if (!shape || !shape.moduleJson) return;
+        if (!shape || shape.draggable === false || !shape.moduleJson) return;
+        const meta = shape.moduleJson.attrs || {};
+        const child = (shape.moduleJson.children || [])[0];
+        if ((child && child.className === 'wetHtml' && child.attrs && Array.isArray(child.attrs.rows)) ||
+            (Array.isArray(meta.dataKey) && meta.dataKey.some(item => item && item.commandId))) return;
         if (scopeSet && !scopeSet.has(shape.id)) return;
 
         const mAttrs = shape.moduleJson.attrs || {};
@@ -1750,7 +1754,11 @@ export const applyMultiDeviceBatchBinding = (shapes, config = {}) => {
     }
 
     workingShapes.forEach((shape) => {
-        if (!shape || !shape.moduleJson) return;
+        if (!shape || shape.draggable === false || !shape.moduleJson) return;
+        const meta = shape.moduleJson.attrs || {};
+        const child = (shape.moduleJson.children || [])[0];
+        if ((child && child.className === 'wetHtml' && child.attrs && Array.isArray(child.attrs.rows)) ||
+            (Array.isArray(meta.dataKey) && meta.dataKey.some(item => item && item.commandId))) return;
         if (scopeSet && !scopeSet.has(shape.id)) return;
         if (typeof shape.__commitMultiTopLevel === 'function') {
             const committed = shape.__commitMultiTopLevel(preserveBound);

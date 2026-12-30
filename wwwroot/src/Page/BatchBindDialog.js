@@ -1,3 +1,4 @@
+import { inventory, replacementRows, chosenReplacements, readSnapshots } from './bindingInventory';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, ConfigProvider, Select, Checkbox, message, theme } from 'antd';
 import Close from '@mui/icons-material/Close';
@@ -5,7 +6,6 @@ import { t } from '../i18n';
 import {
     replaceDeviceAcrossShapes,
 } from './dataEnhancements';
-import { collectIndustrialWidgetBindings } from './industrialWidgets';
 import { loadPickerDevicePoints, loadPickerDevices } from './PointBindPicker';
 import {
     applyMultiDeviceBatchBinding,
@@ -45,34 +45,13 @@ const buildPointOptionKey = (pt) => {
     return `${raw}::${ct}`;
 };
 
-const collectBoundDeviceIds = (shapes, scopeIds) => {
-    const scopeSet = Array.isArray(scopeIds) && scopeIds.length > 0 ? new Set(scopeIds) : null;
-    const ids = new Set();
-    (Array.isArray(shapes) ? shapes : []).forEach((shape) => {
-        if (!shape || !shape.moduleJson) return;
-        if (scopeSet && !scopeSet.has(shape.id)) return;
-        const mAttrs = shape.moduleJson.attrs || {};
-        const list = [
-            ...(Array.isArray(mAttrs.dataKey) ? mAttrs.dataKey : []),
-            ...collectIndustrialWidgetBindings(shape),
-        ];
-        list.forEach((b) => {
-            if (!b || typeof b !== 'object') return;
-            const id = b.key || b.devkey || b.deveventskey;
-            if (id !== undefined && id !== null && String(id).trim()) {
-                ids.add(String(id));
-            }
-        });
-        if (mAttrs.alarmListFilter && Array.isArray(mAttrs.alarmListFilter.deviceIds)) {
-            mAttrs.alarmListFilter.deviceIds.forEach((id) => {
-                if (id !== undefined && id !== null && String(id).trim()) ids.add(String(id));
-            });
-        }
-    });
-    return [...ids];
-};
+export default function BatchBindDialog(props) {
+    if (!props.open) return null;
+    // Discard pending device choices, point overrides and requests with the scope.
+    return <BatchBindSession key={JSON.stringify([props.scopeIds, props.sourceHost])} {...props} />;
+}
 
-export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, onClose, onApply }) {
+function BatchBindSession({ open, shapes, scopeIds, sourceHost, onClose, onApply }) {
     const [tab, setTab] = useState('template');
     const [devices, setDevices] = useState([]);
     const [loadingDevices, setLoadingDevices] = useState(false);
@@ -99,10 +78,36 @@ export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, on
         () => collectBindGroupsAndSlots(shapes || [], scopeIds),
         [shapes, scopeIds]
     );
-    const boundDeviceIds = useMemo(
-        () => collectBoundDeviceIds(shapes, scopeIds),
-        [shapes, scopeIds]
-    );
+    const scopedShapes = useMemo(() => {
+        const set = Array.isArray(scopeIds) ? new Set(scopeIds) : null;
+        return (shapes || []).filter(s => s && (!set || set.has(s.id)));
+    }, [shapes, scopeIds]);
+
+    const entries = useMemo(() => inventory(scopedShapes, null, { editableOnly: true }), [scopedShapes]);
+    const lockedCount = scopedShapes.filter(s => s.draggable === false).length;
+    const alarmCount = scopedShapes.filter(s => s.draggable !== false && s.moduleJson && s.moduleJson.children &&
+        s.moduleJson.children[0] && s.moduleJson.children[0].className === 'alarmList').length;
+    const [remoteLists, setRemoteLists] = useState(new Map());
+    useEffect(() => {
+        let active = true;
+        setRemoteLists(new Map());
+        if (!sourceHost && tab === 'replace' && entries.some(row => row.host)) {
+            readSnapshots(entries, host => host ? loadPickerDevices(host) : null)
+                .then(lists => { if (active) setRemoteLists(lists); });
+        }
+        return () => { active = false; };
+    }, [entries, tab, sourceHost]);
+    const rows = useMemo(() => {
+        const lists = new Map(remoteLists).set('', devices);
+        if (sourceHost) entries.forEach(row => lists.set(row.host, devices));
+        return replacementRows(entries, lists);
+    }, [entries, remoteLists, devices, sourceHost]);
+
+    const replacements = chosenReplacements(rows, replacePairs);
+    const changeCount = entries.reduce((count, row, index) => {
+        const target = replacePairs[row.token];
+        return count + (target && target !== row.id && rows[index].options.some(d => d.value === target) ? row.count : 0);
+    }, 0);
 
     useEffect(() => {
         sessionIdRef.current += 1;
@@ -414,26 +419,14 @@ export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, on
     };
 
     const handleApplyReplace = () => {
-        const scopedSet = new Set(boundDeviceIds.map(String));
-        const replacements = Object.keys(replacePairs)
-            .filter((oldId) => scopedSet.has(String(oldId)) && replacePairs[oldId] && String(replacePairs[oldId]) !== String(oldId))
-            .map((oldId) => {
-                const newDev = devices.find((d) => String(d.id) === String(replacePairs[oldId]));
-                return {
-                    oldId,
-                    newId: replacePairs[oldId],
-                    newName: newDev ? newDev.DeviceName : '',
-                };
-            });
-        if (replacements.length === 0) {
-            onClose();
-            return;
-        }
+        if (!replacements.length) return;
         const res = replaceDeviceAcrossShapes(shapes, replacements, scopeIds);
+        if (!res.updatedCount) return;
         onApply(res.shapes);
         message.success(t('batchBind.replacedSummary').replace('{count}', String(res.updatedCount)));
         onClose();
     };
+
 
     const defaultDevObj = defaultDeviceId ? deviceById.get(String(defaultDeviceId)) : null;
     const groupSelectPlaceholder = defaultDevObj
@@ -488,6 +481,16 @@ export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, on
                         </button>
                     </div>
                     <div className="iw-batch-modal-body">
+                    <div className="iw-batch-summary" role="status">
+                        {t('bulkHost.scope')
+                            .replace('{scope}', t(Array.isArray(scopeIds) ? 'bulkHost.selection' : 'bulkHost.page'))
+                            .replace('{count}', scopedShapes.length - lockedCount)
+                            .replace('{locked}', lockedCount)}
+                        {tab === 'template' && !!alarmCount && bindAlarmScope &&
+                            <div>{t('bulkHost.alarm').replace('{count}', alarmCount)}</div>}
+                        {tab === 'replace' && !!changeCount &&
+                            <div>{t('bulkHost.replacements').replace('{count}', changeCount)}</div>}
+                    </div>
                         <div className="iw-batch-tabs">
                             <button
                                 type="button"
@@ -501,7 +504,7 @@ export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, on
                                 className={`iw-batch-tab${tab === 'replace' ? ' is-active' : ''}`}
                                 onClick={() => setTab('replace')}
                             >
-                                {t('batchBind.tabReplace')} ({boundDeviceIds.length})
+                                {t('batchBind.tabReplace')} ({rows.length})
                             </button>
                         </div>
 
@@ -803,37 +806,31 @@ export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, on
                                 <div style={{ marginBottom: 8, fontSize: 12, color: '#9DBCE8' }}>
                                     {t('batchBind.replaceHint')}
                                 </div>
-                                {boundDeviceIds.length === 0 ? (
-                                    <div className="iw-batch-summary">{t('batchBind.noBoundDevices')}</div>
-                                ) : (
-                                    boundDeviceIds.map((oldId) => {
-                                        const oldDev = devices.find((d) => String(d.id) === String(oldId));
-                                        const oldLabel = oldDev ? `${oldDev.DeviceName} (#${oldId})` : `#${oldId}`;
-                                        return (
-                                            <div key={oldId} className="iw-editor-row">
-                                                <input
-                                                    readOnly
-                                                    value={oldLabel}
-                                                    style={{ background: '#141B23', color: '#B4C3D4', border: '1px solid #323D4B', padding: '5px 8px', borderRadius: 4 }}
-                                                />
-                                                <span>{'\u2192'}</span>
-                                                <Select
-                                                    showSearch
-                                                    allowClear
-                                                    loading={loadingDevices}
-                                                    style={{ flex: 1 }}
-                                                    popupClassName="iw-batch-select-dropdown"
-                                                    dropdownStyle={{ zIndex: 100100 }}
-                                                    placeholder={t('batchBind.selectReplacement')}
-                                                    value={replacePairs[oldId] || undefined}
-                                                    onChange={(val) => setReplacePairs((prev) => ({ ...prev, [oldId]: val }))}
-                                                    optionFilterProp="label"
-                                                    options={deviceOptions}
-                                                />
-                                            </div>
-                                        );
-                                    })
-                                )}
+                            {rows.length === 0 ? (
+                                <div className="iw-batch-summary">{t('batchBind.noBoundDevices')}</div>
+                            ) : (
+                                rows.map(({ token: oldId, label: oldLabel, options, pinned }) => {
+                                    return (
+                                        <div key={oldId} className="iw-editor-row">
+                                            <input readOnly value={oldLabel} title={oldLabel} style={{ background: '#141B23', color: '#B4C3D4', border: '1px solid #323D4B', padding: '5px 8px', borderRadius: 4 }} />
+                                            <span>→</span>
+                                            <Select
+                                                showSearch
+                                                allowClear
+                                                loading={loadingDevices}
+                                                style={{ flex: 1 }}
+                                                popupClassName="iw-batch-select-dropdown"
+                                                dropdownStyle={{ zIndex: 100100 }}
+                                                placeholder={t(pinned ? 'assist.pinned' : options.length ? 'batchBind.selectReplacement' : 'assist.noSnapshot')}
+                                                value={replacePairs[oldId] || undefined}
+                                                onChange={(val) => setReplacePairs((prev) => ({ ...prev, [oldId]: val }))}
+                                                optionFilterProp="label"
+                                                options={options} disabled={!options.length}
+                                            />
+                                        </div>
+                                    );
+                                })
+                            )}
                             </div>
                         )}
                     </div>
@@ -850,7 +847,7 @@ export default function BatchBindDialog({ open, shapes, scopeIds, sourceHost, on
                         ) : (
                             <Button
                                 type="primary"
-                                disabled={boundDeviceIds.length === 0}
+                                disabled={!replacements.length}
                                 onClick={handleApplyReplace}
                             >
                                 {t('batchBind.applyReplace')}

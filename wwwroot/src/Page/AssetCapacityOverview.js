@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import AssetCapacityChart from './AssetCapacityChart';
+import RackCheck from './operations/RackCheckPanel';
+import { o } from './operations/shared';
 import { cabinetSession, loadCabinetCatalog } from './cabinetAssetsApi';
 import { normalizeAssetChartConfig } from './assetCapacityCharts';
 import { capacityLevel, capacityRangeLabel } from './cabinetAssets';
@@ -13,6 +15,7 @@ export default function AssetCapacityOverview({ config: input, width, height, de
     const config = normalizeAssetChartConfig('columnCapacity', input);
     const configuredScope = JSON.stringify([config.serverId, config.areaId, config.column, config.cabinetIds]);
     const [override, setOverride] = useState(null);
+    const [planning, setPlanning] = useState(false);
     const scope = !designMode && override && override.key === configuredScope ? override.value : config;
     const [catalog, setCatalog] = useState([]);
     const [catalogError, setCatalogError] = useState('');
@@ -60,8 +63,9 @@ export default function AssetCapacityOverview({ config: input, width, height, de
     return <section className="asset-capacity-overview" style={{ width, height }} aria-label={title}
         onPointerDown={designMode ? undefined : event => event.stopPropagation()}
         onClick={designMode ? undefined : event => event.stopPropagation()}>
-        <header><strong>{title}</strong>{designMode && <small>{chartText('sample')}</small>}
+        <header><strong>{title}</strong>{designMode && <small>{chartText('sample')}{config.rackCheck && ' · ' + o('rackCheck')}</small>}
             {!designMode && <div className="asset-capacity-scope">
+                {config.rackCheck && <button type="button" className="ops-plan-action" onClick={() => setPlanning(true)}>{o('rackCheck')}</button>}
                 {select('serverId', 'server', scopedServers, serverId => update({ serverId, areaId: '', column: '' }))}
                 {select('areaId', 'area', choices(scopedAreas, 'areaId', 'areaName'), areaId => update({ areaId, column: '' }))}
                 {select('column', 'column', choices(scopedColumns, 'column', 'column'), column => update({ column }))}
@@ -69,6 +73,7 @@ export default function AssetCapacityOverview({ config: input, width, height, de
                 {catalogError && <button type="button" title={catalogError} onClick={() => setRequestCount(n => n + 1)}>{chartText('refreshCatalog')}</button>}
             </div>}
         </header>
+        {config.rackCheck && !designMode && planning && <RackCheck scope={scope} onClose={() => setPlanning(false)} />}
         <div className="asset-capacity-overview-metrics">
             {metrics.map(([key, value, unit]) => <div key={key}><small>{chartText(key)}</small>
                 <strong>{display(value)}{value == null ? '' : unit}</strong></div>)}

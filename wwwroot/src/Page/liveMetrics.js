@@ -1,4 +1,6 @@
-import { safeNormalizeDataSourceHost } from '../Assets/dataSource';
+import { normalizeDataSourceHost, safeNormalizeDataSourceHost } from '../Assets/dataSource';
+import { measuredSample } from './operations/values';
+import { collectIndustrialWidgetBindings } from './industrialWidgets';
 import { connectionIssue, notice } from './deviceConnection';
 import { computeAggregateValue, parseNumericCandidate, resolveChartPointLabel } from './dataEnhancements';
 import { t } from '../i18n';
@@ -12,6 +14,13 @@ export function isLiveMetric(child) {
 
 export function metricBindings(module) {
     const child = module && module.children && module.children[0];
+    const cell = module && module.attrs && module.attrs.cellArray;
+    if (child && child.className === 'topoNode' && module.attrs && module.attrs.powerNode && module.attrs.powerNode.enabled) {
+        return collectIndustrialWidgetBindings({ moduleJson:module }).concat(module.attrs.dataKey || []).filter(Boolean);
+    }
+    if (child && child.className === 'cellArray' && cell && cell.comparison && cell.comparison.enabled) {
+        return collectIndustrialWidgetBindings({ moduleJson: module });
+    }
     if (!isLiveMetric(child)) return [];
     const attrs = module.attrs || {};
     const extra = child.className === 'kpiCard' ? attrs.kpiCard : child.attrs;
@@ -31,7 +40,7 @@ export function createMetricReader(commands, parameters, context) {
         byDevice.get(id).push(row);
     });
     const params = new Map((Array.isArray(parameters) ? parameters : []).filter(Boolean).map(row => [clean(row.id), row]));
-    return (binding, ttl) => {
+    return (binding, ttl, measured = false) => {
         if (!binding) return missing;
         const param = clean(binding.parkey || binding.paramskey);
         if (param) {
@@ -43,6 +52,13 @@ export function createMetricReader(commands, parameters, context) {
         const reason = connectionIssue(context.connection, binding, 'metric', ttl);
         if (reason) return { ...missing, reason };
         const rows = byDevice.get(clean(binding.key || binding.devkey)) || [];
+        if (measured) {
+            const candidates = rows.filter(item => (!binding.cmdtype || clean(item.CommandType) === clean(binding.cmdtype))
+                && (!binding.commandId || clean(item.id) === clean(binding.commandId))
+                && item.collectData && Object.prototype.hasOwnProperty.call(item.collectData, binding.name));
+            if (candidates.length !== 1) return { reason: candidates.length > 1 ? 'ambiguous' : 'missing' };
+            return measuredSample(candidates[0], binding, ttl, (context.connection || {}).now || Date.now());
+        }
         const row = rows.find(item => (!binding.cmdtype || clean(item.CommandType) === clean(binding.cmdtype))
             && (!binding.commandId || clean(item.id) === clean(binding.commandId))
             && item.collectData && Object.prototype.hasOwnProperty.call(item.collectData, binding.name));
@@ -51,6 +67,37 @@ export function createMetricReader(commands, parameters, context) {
         const raw = row.rawCollectData && Object.prototype.hasOwnProperty.call(row.rawCollectData, binding.name)
             ? strip(row.rawCollectData[binding.name]) : value;
         return value && raw ? { value, raw } : missing;
+    };
+}
+
+// A display timeout is separate from battery comparison and power proof TTLs.
+// Report a partial outage without replacing the other readings or the scene.
+export function analysisNotice(module, localReader, context) {
+    const style = module.attrs.connectionStyle;
+    if (!style || !context.connection) return null;
+    const points = metricBindings(module);
+    const read = analysisReader(localReader, context);
+    let stale = false;
+    for (const point of points.length ? points : (module.attrs.dataKey || [])) {
+        const sample = read(point, Number(style.timeout) || 120);
+        if (sample.reason === 'offline') return notice('offline', style);
+        if (sample.reason === 'stale') stale = true;
+    }
+    return stale ? notice('stale', style) : null;
+}
+
+export function analysisReader(localReader, context) {
+    const cache = new Map();
+    return (binding, ttl = 120) => {
+        if (!binding || !binding.name || binding.parkey || binding.paramskey) return { reason: 'noBinding' };
+        if (!cache.has(binding)) {
+            let host;
+            try { host = normalizeDataSourceHost(binding.sourceHost); }
+            catch (e) { return { reason: 'unknown' }; }
+            const reader = host === (context.sourceHost || '') ? localReader : context.readerFor && context.readerFor(host);
+            cache.set(binding, reader ? reader(binding, ttl, true) : missing);
+        }
+        return cache.get(binding);
     };
 }
 

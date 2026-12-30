@@ -109,6 +109,8 @@ describe('paletteCategories 6-category scheme', () => {
             'Image:ipImage',
             'paraHtml',
             'paoHtml',
+            'faultTimeline',
+            'energyRanking',
         ]);
 
         const chart = getCategoryPaletteItems(CHART_COMPONENTS_NAV_ID, localizedBasic, localizedTemplates);
@@ -127,6 +129,7 @@ describe('paletteCategories 6-category scheme', () => {
         expect(asset.map(getSignature)).toEqual([
             'cabinetAssets',
             'microModule3D',
+            'blenderRoom',
             'assetCapacityChart:overview',
             'assetCapacityChart:columnCapacity',
             'assetCapacityChart:cabinetRank',

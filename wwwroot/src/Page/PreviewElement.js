@@ -1,7 +1,11 @@
+import { isArming, armingUrl } from './armingControl';
 import WetHtml2 from './WetHtml2';
+import { chartNotice, inlineConnectionNotice, sensorFaceStyle, waterBallTitle } from './sensorPresentation';
+import { actionSurface, overlayProps } from './previewActions';
 import TextBox from './TextBox';
 import RegulatorControl from './RegulatorControl';
 import CabinetAssetsControl from './CabinetAssetsControl';
+import RoomView from './BlenderRoom/View';
 import MicroModule3DViewport from './MicroModule3D/Viewport';
 import DoorAttendanceControl from './DoorAttendanceControl';
 import DoorStatusCardControl from './DoorStatusCardControl';
@@ -18,6 +22,7 @@ import {
 import AssetCapacityChart from './AssetCapacityChart';
 import AssetCapacityOverview from './AssetCapacityOverview';
 import AssetKpiStrip from './AssetKpiStrip';
+import { LeakRopeView } from './LeakRopeView';
 import IndustrialWidgetView, { EnhancedRectView, FormattedDataTextView, StatusBadgeView } from './IndustrialWidgetRenderer';
 import { INTERACTIVE_INDUSTRIAL_WIDGET_CLASSES, hasEnhancedRectStyle, isIndustrialWidgetClass } from './industrialWidgets';
 import { buildPromotedRectStyle, computeElementHtmlZIndex } from './layerOrder';
@@ -26,6 +31,8 @@ import { isTextBoxShape } from './textBoxModel';
 import DataDetailsDialog from './DataDetailsDialog';
 import DataTextInfoCardDialog from './DataTextInfoCardDialog';
 import AlarmListView from './AlarmListView';
+import AnalysisWidget from './operations/AnalysisWidget';
+import FaultTimeline from './operations/FaultTimeline';
 import CommandPasswordDialog from './CommandPasswordDialog';
 import { hasCommandPassword } from './commandPassword';
 import { getDataTextHistoryTarget } from './dataTextInfoCard';
@@ -55,14 +62,14 @@ import {
     resolveWeblinkTarget,
 } from './pageNavigation';
 
-const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOverlay = false, wheight, wwidth, wscale, wscaley, onhandleResize, onSwitchPage, onOpenPageModal, onOpenCarousel, onNavigateBack, currentPageTitle = '', isSwiper, useSlaveId }) => {
+const PreviewElement = ({ shapeProps, prepared, traceMarker, selectPower, id, layerIndex = 0, aboveHtmlOverlay = false, wheight, wwidth, wscale, wscaley, onhandleResize, onSwitchPage, onOpenPageModal, onOpenCarousel, onNavigateBack, currentPageTitle = '', isSwiper, useSlaveId }) => {
     const effectiveScaleY = Number(wscaley) > 0 ? wscaley : wscale;
     // console.log(shapeProps);
-    const clickEvnt = shapeProps.clickEvnt || (shapeProps.moduleJson && shapeProps.moduleJson.clickEvnt) || [];
+    const clickEvnt = isArming(shapeProps) ? [{ link: armingUrl(shapeProps.id) }] :
+        shapeProps.clickEvnt || (shapeProps.moduleJson && shapeProps.moduleJson.clickEvnt) || [];
     const clickEventFirst = clickEvnt.length > 0 ? clickEvnt[0] : null;
     const isFirefox = typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent || '');
     const htmlZIndex = computeElementHtmlZIndex(layerIndex, 0);
-    const htmlLayerProps = { style: { zIndex: htmlZIndex } };
     const htmlNoPointerProps = { style: { pointerEvents: 'none', zIndex: htmlZIndex } };
     const hasInteractiveClick = clickEvnt.length > 0;
     const getChildPromotedProps = (childIndex = 0) => ({
@@ -701,7 +708,11 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
         setdealVideo('');
     };
 
+    const actionChild = getFirstModuleChild(shapeProps.moduleJson);
+    const issue = inlineConnectionNotice(actionChild, shapeProps.moduleJson && shapeProps.moduleJson.attrs);
+    const surface = actionSurface(actionChild, clickEvnt, !!(traceMarker && traceMarker.node));
     const activateElement = event => {
+        if (surface === 'button') return;
         const pointer = event && (event.evt || event);
         const globalSource = readGlobalDataSource();
         const target = getDataTextHistoryTarget(shapeProps, globalSource.enabled ? globalSource.host : '');
@@ -712,6 +723,9 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
         if (clickEvnt && clickEvnt.length) dealClick();
     };
 
+    const htmlLayerProps = overlayProps(htmlZIndex, surface === 'html' ? activateElement : null);
+    const actionLabel = t(clickEvnt && Array.isArray(clickEvnt) && clickEvnt.some(e => e && e.command)
+        ? 'connection.commandAction' : 'connection.widgetAction');
     return (
         <Fragment>
             {shapeProps && <Group
@@ -726,6 +740,7 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
             >
                 {(Array.isArray(shapeProps.moduleJson.children) ? shapeProps.moduleJson.children : []).map((img, i) => {
                     const Ele = img.className;
+                    if (Ele === 'leakRope') return <LeakRopeView key={i} moduleJson={shapeProps.moduleJson} preview />;
                     if (img.attrs && img.attrs.connection && Ele !== 'Echart' && Ele !== 'pueHtml') {
                         const width = Number(img.attrs.width || shapeProps.moduleJson.width || shapeProps.width) || 72;
                         const height = Number(img.attrs.height || shapeProps.moduleJson.height || shapeProps.height) || 32;
@@ -844,12 +859,15 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                         }
                     } else if (Ele === 'Echart' || Ele === 'pueHtml') {// Comment translated to English.
                         let htmlId = 'Echart' + id;
+                        const bindings = (shapeProps.moduleJson.attrs || {}).dataKey;
+                        const state = chartNotice(img, bindings);
+                        const title = waterBallTitle(img, bindings);
                         return <Fragment key={i}>
                             <Html divProps={htmlLayerProps}>
-                                <div className="chart" id={htmlId} style={{ width: img.attrs.width, height: img.attrs.height,
-                                    visibility: img.attrs.connection ? 'hidden' : 'visible' }} />
-                                {img.attrs.connection && <div style={{position:'absolute', top:0, left:0}}>
-                                    <ConnectionNotice child={img} state={img.attrs.connection} width={img.attrs.width} height={img.attrs.height} />
+                                <div className="chart" id={htmlId} title={title} style={{ width: img.attrs.width, height: img.attrs.height,
+                                    visibility: state ? 'hidden' : 'visible' }} />
+                                {state && <div title={title} style={{position:'absolute', top:0, left:0}}>
+                                    <ConnectionNotice child={img} state={state} width={img.attrs.width} height={img.attrs.height} />
                                 </div>}
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
@@ -866,7 +884,7 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                         }
                         return <Fragment key={i}>
                             <Html divProps={htmlLayerProps}>
-                                <div className="numstatus">
+                                <div className="numstatus" style={sensorFaceStyle(img.attrs)}>
                                     <div>{img.attrs.text}</div>
                                     <span style={{ 'color': img.attrs.fill1 }}>{img.attrs.dataWen}</span>
                                     <span>℃</span>
@@ -884,6 +902,17 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                         let realarmPos = 0;
                         let ropeAlarmRangeTxt = '';
                         let leakHaveAlarm = img.attrs.haveAlarm;
+                        // A non-locating sensor reports a wet contact, never a distance.
+                        if (String(img.attrs.ropePos) === '2') {
+                            return <Fragment key={i}>
+                                <Html divProps={htmlNoPointerProps}>
+                                    <div className="rope" style={{ width: img.attrs.width, height: img.attrs.height }}>
+                                        {leakHaveAlarm === '1' && <div className="ropeRed" style={{ width: '100%', left: 0 }} />}
+                                    </div>
+                                </Html>
+                                <Rect width={img.attrs.width} height={img.attrs.height} />
+                            </Fragment>;
+                        }
                         const dataRaw = img.attrs.data;
                         const hasDataText = dataRaw !== undefined && dataRaw !== null && String(dataRaw).trim() !== '';
                         const dataNum = hasDataText ? Number(dataRaw) : NaN;
@@ -1090,6 +1119,13 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
+                    } else if (Ele === 'faultTimeline' || Ele === 'energyRanking') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlLayerProps}>
+                                <AnalysisWidget kind={Ele} module={shapeProps.moduleJson} attrs={img.attrs} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} />
+                        </Fragment>
                     } else if (Ele === 'doorAttendance') {
                         return <Fragment key={i}>
                             <Html divProps={htmlLayerProps}>
@@ -1157,6 +1193,14 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                             </Html>
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
+                    } else if (Ele === 'blenderRoom') {
+                        return <Fragment key={i}>
+                            <Html divProps={htmlLayerProps}>
+                                <RoomView attrs={shapeProps.moduleJson.attrs}
+                                    width={img.attrs.width} height={img.attrs.height} />
+                            </Html>
+                            <Rect width={img.attrs.width} height={img.attrs.height} fill="#000000" opacity={0} />
+                        </Fragment>
                     } else if (Ele === 'microModule3D') {
                         return <Fragment key={i}>
                             <Html divProps={htmlLayerProps}>
@@ -1166,14 +1210,14 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                             <Rect width={img.attrs.width} height={img.attrs.height} />
                         </Fragment>
                     } else if (isIndustrialWidgetClass(Ele)) {
-                        const isInteractive = INTERACTIVE_INDUSTRIAL_WIDGET_CLASSES.has(Ele);
+                        const isInteractive = INTERACTIVE_INDUSTRIAL_WIDGET_CLASSES.has(Ele) || !!(traceMarker && traceMarker.node);
                         return <Fragment key={i}>
-                            <Html divProps={{ style: { pointerEvents: isInteractive ? "auto" : "none", zIndex: computeElementHtmlZIndex(layerIndex, i) } }}>
+                            <Html divProps={{ ...htmlLayerProps, style: { ...htmlLayerProps.style, pointerEvents: isInteractive ? "auto" : "none", zIndex: computeElementHtmlZIndex(layerIndex, i) } }}>
                                 <IndustrialWidgetView
                                     className={Ele}
                                     shapeProps={shapeProps}
                                     childAttrs={img.attrs}
-                                    interactive={isInteractive}
+                                    interactive={isInteractive} traceMarker={traceMarker} selectPower={selectPower}
                                     onSwitchPage={onSwitchPage}
                                     onNavigateBack={onNavigateBack}
                                     onOpenPageModal={onOpenPageModal}
@@ -1194,6 +1238,8 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                         return <Fragment key={i}>
                             <Html divProps={htmlLayerProps}>
                                 <AlarmListView attrs={img.attrs} scope={shapeProps.moduleJson.attrs.alarmListFilter}
+                                    Timeline={FaultTimeline}
+                                    correlation={shapeProps.moduleJson.attrs.alarmCorrelation}
                                     backgroundColor={shapeProps.moduleJson.attrs.popupBackgroundColor}
                                     playback={shapeProps.moduleJson.attrs.alarmListPlayback} tools={shapeProps.moduleJson.attrs.alarmListTools} />
                             </Html>
@@ -1318,6 +1364,21 @@ const PreviewElement = ({ shapeProps, prepared, id, layerIndex = 0, aboveHtmlOve
                         }
                     }
                 })}
+                {issue && actionChild && <Html divProps={htmlNoPointerProps}>
+                    <strong className="vi-analysis-notice" data-state={issue.reason}
+                        style={{ color: issue.color, top: Math.max(0, Number(actionChild.attrs.height || shapeProps.height) - 22) }}>
+                        {issue.label}
+                    </strong>
+                </Html>}
+                {surface === 'button' && <Html divProps={{ style: { zIndex: htmlZIndex, pointerEvents: 'none' } }}>
+                    <button type="button" className="vi-preview-action" aria-label={actionLabel}
+                        title={actionLabel} style={{ left: Math.max(0, Number(actionChild.attrs.width || shapeProps.width) - 26) }}
+                        onClick={e => { e.stopPropagation(); dealClick(); }}>
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                            <path d="M6 3H2v11h11v-4M6 10l8-8M7 2h7v7" />
+                        </svg>
+                    </button>
+                </Html>}
             </Group>}
             {isDataDetailsOpen && activeDetailConfig && <Html>
                 <DataDetailsDialog config={activeDetailConfig} backgroundColor={shapeProps.moduleJson.attrs.popupBackgroundColor} onClose={() => setIsDataDetailsOpen(false)} />

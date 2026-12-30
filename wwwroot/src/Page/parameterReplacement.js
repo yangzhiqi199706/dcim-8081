@@ -17,6 +17,7 @@ const getProtocolBinding = (shape) => {
     const dataKey = getDataKey(shape);
     if (dataKey.length !== 1) return null;
     const binding = dataKey[0];
+    if (!binding || binding.commandId || binding.parkey || binding.paramskey) return null;
     const deviceId = getDeviceId(binding);
     const parameterName = binding && typeof binding.name === 'string' ? binding.name.trim() : '';
     if (!deviceId || !parameterName) return null;
@@ -76,7 +77,9 @@ export const createParameterReplacementContext = (shapes, selectedIds) => {
     if (selectedShapes.length !== ids.length) {
         return { valid: false, reasonKey: 'parameterReplacement.protocolBindingRequired' };
     }
-    const bindings = selectedShapes.map(getProtocolBinding);
+    const editable = selectedShapes.filter(shape => shape.draggable !== false);
+    if (editable.length < 2) return { valid: false, reasonKey: 'bulkHost.selectionRequired' };
+    const bindings = editable.map(getProtocolBinding);
     if (bindings.some((binding) => !binding)) {
         return { valid: false, reasonKey: 'parameterReplacement.protocolBindingRequired' };
     }
@@ -93,6 +96,7 @@ export const createParameterReplacementContext = (shapes, selectedIds) => {
         deviceId: bindings[0].deviceId,
         sourceHost: bindings[0].sourceHost,
         selectedIds: ids,
+        editableIds: editable.map(shape => shape.id),
         originalOptions,
     };
 };
@@ -170,10 +174,10 @@ export const replaceSelectedParameterBindings = (shapes, context, originalName, 
     if (!context || !context.valid || !originalName || !replacement || !replacement.name) {
         return { shapes, changedCount: 0 };
     }
-    const selectedIds = new Set(context.selectedIds);
+    const selectedIds = new Set(context.editableIds || context.selectedIds);
     let changedCount = 0;
     const nextShapes = (Array.isArray(shapes) ? shapes : []).map((shape) => {
-        if (!shape || !selectedIds.has(shape.id)) return shape;
+        if (!shape || shape.draggable === false || !selectedIds.has(shape.id)) return shape;
         const bindingInfo = getProtocolBinding(shape);
         if (
             !bindingInfo
@@ -225,10 +229,10 @@ export const replaceSelectedParameterBindingMappings = (shapes, context, mapping
         return { shapes, changedCount: 0 };
     }
 
-    const selectedIds = new Set(context.selectedIds);
+    const selectedIds = new Set(context.editableIds || context.selectedIds);
     let changedCount = 0;
     const nextShapes = (Array.isArray(shapes) ? shapes : []).map((shape) => {
-        if (!shape || !selectedIds.has(shape.id)) return shape;
+        if (!shape || shape.draggable === false || !selectedIds.has(shape.id)) return shape;
         const bindingInfo = getProtocolBinding(shape);
         if (
             !bindingInfo

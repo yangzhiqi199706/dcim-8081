@@ -33,6 +33,10 @@ export default function DesignerActiveStage({
     alignmentAnchorIds,
     quickTextEdit,
     openMicroModuleEditor,
+    openRoomEditor,
+    openRopeEditor,
+    ropeEditId,
+    drawingRope,
     multiDragRef,
     pendingDragFollowerIdsRef,
     getExpandedSelectionIds,
@@ -62,6 +66,7 @@ export default function DesignerActiveStage({
     return (
         <Stage
             className="canvasStage canvasStage2"
+            style={{ position: 'relative' }}
             width={displayedStageWidth}
             height={displayedStageHeight}
             scaleX={stageDimensions.scalex}
@@ -104,8 +109,11 @@ export default function DesignerActiveStage({
                             isSimulationMode={simulationEnabled}
                             onTextQuickEdit={quickTextEdit.open}
                             onOpenMicroModuleEditor={openMicroModuleEditor}
+                            onOpenRoomEditor={openRoomEditor}
                             inlineEditor={quickTextEdit.editingId === shape.id ? quickTextEdit.editor : null}
                             isSelected={isPrimarySelected}
+                            editingRope={isPrimarySelected && ropeEditId === shape.id}
+                            onEditRope={!shape.groupId && !brush && !drawingRope ? openRopeEditor : null}
                             showSelectionFrame={hasSelectionFrame}
                             isAlignmentAnchor={isAlignmentAnchor}
                             isHoverHighlighted={hoverHighlightIds.includes(shape.id)}

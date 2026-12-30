@@ -3,8 +3,13 @@
 
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Language" content="zh-CN">
   <meta name="google" content="notranslate">
+  <script>
+    try {
+      if (localStorage.getItem("app_locale") === "en-US") document.documentElement.lang = "en-US";
+    } catch (_) {}
+  </script>
+  <meta http-equiv="Content-Language" content="zh-CN">
   <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
   <title>组态设计</title>
   <script src="%PUBLIC_URL%/runtime-endpoints.js?v=2"></script>

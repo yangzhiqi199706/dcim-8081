@@ -897,30 +897,31 @@
           "attrs": {
             "title": "__i18n__.auto.k0039",
             "titleSwitch": "1",
-            "titleFontSize": 24,
-            "titleColor": "#000000",
+            "titleFontSize": 14,
+            "titleColor": "#c1d7e7",
             "titleFontFamily": "__i18n__.auto.k0011",
             "max": 5,
             "min": 0,
-            "markColor": "#999999",
-            "markFontColor": "#999999",
-            "dataColor": "#000000",
-            "axisLine1": 0,
-            "axisLineColor1": "#ffffff",
-            "axisLine2": 0,
-            "axisLineColor2": "#ffffff",
-            "axisLine3": 0,
-            "axisLineColor3": "#ffffff",
+            "markColor": "#bad6eb",
+            "markFontColor": "#ddecf9",
+            "dataColor": "#f3fbff",
+            "axisLine1": 0.35,
+            "axisLineColor1": "#21c7ff",
+            "axisLine2": 0.7,
+            "axisLineColor2": "#22deb5",
+            "axisLine3": 0.9,
+            "axisLineColor3": "#ffba52",
             "axisLine4": 1,
-            "axisLineColor4": "#999999",
-            "progressSelect": "1",
-            "progressColor": "#1e9fff",
+            "axisLineColor4": "#ff626f",
+            "progressSelect": "2",
+            "progressColor": "#36d9ff",
             "dataFontSize": 24,
             "dataFontFamily": "__i18n__.auto.k0011",
             "name": "Echart",
             "width": 250,
             "height": 250,
             "cat": "gauge",
+            "depthStyle": "3d",
             "data": 2.5,
             "chartStyle": "original",
             "chartAnimation": "off"
@@ -1401,26 +1402,26 @@
             "titleSwitch": "1",
             "titleFontSize": 24,
             "titleFontFamily": "__i18n__.auto.k0011",
-            "titleColor": "#000000",
+            "titleColor": "#d7e7f4",
             "iconSwitch": "1",
-            "iconColor": "#000000",
-            "dataSwitch": "1",
+            "iconColor": "#d7e7f4",
+            "dataSwitch": "2",
             "dataFontSize": 12,
             "dataFontFamily": "__i18n__.auto.k0011",
-            "dataColor": "#000000",
+            "dataColor": "#d7e7f4",
             "markColor": "#999999",
             "markFontColor": "#999999",
             "xshow": "2",
             "xTextShow": "2",
-            "xaxisLine": "#000000",
-            "xColor": "#000000",
-            "barbackgroundSwitch": "1",
-            "barbackground": "#ffffff",
+            "xaxisLine": "#809bb1",
+            "xColor": "#d7e7f4",
+            "barbackgroundSwitch": "2",
+            "barbackground": "#559ec7",
             "yshow": "2",
-            "yaxisLine": "#000000",
-            "yColor": "#000000",
+            "yaxisLine": "#809bb1",
+            "yColor": "#d7e7f4",
             "splitSwitch": "2",
-            "splitColor": "#cccccc",
+            "splitColor": "#617587",
             "name": "Echart",
             "width": 350,
             "height": 250,
@@ -1451,7 +1452,7 @@
             ],
             "chartStyle": "original",
             "chartAnimation": "off",
-            "chartBarStyle": "original"
+            "chartBarStyle": "gradientCylinder"
           },
           "className": "Echart"
         }
@@ -1654,26 +1655,26 @@
             "titleSwitch": "1",
             "titleFontSize": 24,
             "titleFontFamily": "__i18n__.auto.k0011",
-            "titleColor": "#000000",
+            "titleColor": "#d7e7f4",
             "iconSwitch": "1",
-            "iconColor": "#000000",
-            "dataSwitch": "1",
+            "iconColor": "#d7e7f4",
+            "dataSwitch": "2",
             "dataFontSize": 12,
             "dataFontFamily": "__i18n__.auto.k0011",
-            "dataColor": "#000000",
+            "dataColor": "#d7e7f4",
             "markColor": "#999999",
             "markFontColor": "#999999",
             "xshow": "2",
             "xTextShow": "2",
-            "xaxisLine": "#000000",
-            "xColor": "#000000",
-            "barbackgroundSwitch": "1",
-            "barbackground": "#ffffff",
+            "xaxisLine": "#809bb1",
+            "xColor": "#d7e7f4",
+            "barbackgroundSwitch": "2",
+            "barbackground": "#559ec7",
             "yshow": "2",
-            "yaxisLine": "#000000",
-            "yColor": "#000000",
+            "yaxisLine": "#809bb1",
+            "yColor": "#d7e7f4",
             "splitSwitch": "2",
-            "splitColor": "#cccccc",
+            "splitColor": "#617587",
             "name": "Echart",
             "width": 350,
             "height": 250,
@@ -1696,7 +1697,7 @@
             ],
             "chartStyle": "original",
             "chartAnimation": "off",
-            "chartBarStyle": "original",
+            "chartBarStyle": "gradientCylinder",
             "barDirection": "horizontal"
           },
           "className": "Echart"
@@ -1918,30 +1919,30 @@
             "titleSwitch": "1",
             "titleFontSize": 24,
             "titleFontFamily": "__i18n__.auto.k0011",
-            "titleColor": "#000000",
+            "titleColor": "#d7e7f4",
             "iconSwitch": "1",
-            "iconColor": "#000000",
-            "dataSwitch": "1",
+            "iconColor": "#d7e7f4",
+            "dataSwitch": "2",
             "dataFontSize": 12,
             "dataFontFamily": "__i18n__.auto.k0011",
-            "dataColor": "#000000",
+            "dataColor": "#d7e7f4",
             "markColor": "#999999",
             "markFontColor": "#999999",
             "xshow": "2",
             "xTextShow": "2",
-            "xaxisLine": "#000000",
-            "xColor": "#000000",
-            "barbackgroundSwitch": "1",
-            "barbackground": "#ffffff",
+            "xaxisLine": "#809bb1",
+            "xColor": "#d7e7f4",
+            "barbackgroundSwitch": "2",
+            "barbackground": "#559ec7",
             "sortEnable": "2",
             "sortOrder": "desc",
             "sortTarget": "first",
             "sortTopN": 0,
             "yshow": "2",
-            "yaxisLine": "#000000",
-            "yColor": "#000000",
+            "yaxisLine": "#809bb1",
+            "yColor": "#d7e7f4",
             "splitSwitch": "2",
-            "splitColor": "#cccccc",
+            "splitColor": "#617587",
             "name": "Echart",
             "width": 350,
             "height": 250,
@@ -1972,7 +1973,7 @@
             ],
             "chartStyle": "original",
             "chartAnimation": "off",
-            "chartBarStyle": "original"
+            "chartBarStyle": "gradientCylinder"
           },
           "className": "Echart"
         }
@@ -2109,12 +2110,12 @@
             "titleSwitch": "1",
             "titleFontSize": 24,
             "titleFontFamily": "__i18n__.auto.k0011",
-            "titleColor": "#000000",
+            "titleColor": "#e6f2ff",
             "iconSwitch": "1",
-            "iconColor": "#000000",
+            "iconColor": "#bdd4ec",
             "dataFontSize": 12,
             "dataSwitch": "1",
-            "dataColor": "#000000",
+            "dataColor": "#ffffff",
             "dataFontFamily": "__i18n__.auto.k0011",
             "orient": "vertical",
             "algin": "right",
@@ -2125,6 +2126,8 @@
             "width": 380,
             "height": 250,
             "cat": "pie",
+            "depthStyle": "3d",
+            "pieDepth": 22,
             "data": [
               {
                 "value": 343,
@@ -2423,6 +2426,7 @@
             "width": 200,
             "height": 160,
             "cat": "waterBall",
+            "depthStyle": "3d",
             "data": [
               {
                 "value": 50,
@@ -4124,16 +4128,16 @@
         "dataKey": [],
         "moduleAttr": [
           {
-            "attrGroupName": "__i18n__.auto.k0324",
+            "attrGroupName": "__i18n__.itemBox.appearance",
             "attrGroupContent": [
               {
-                "attrName": "__i18n__.auto.k0325",
+                "attrName": "__i18n__.bulk.width",
                 "attrCode": "width",
                 "attrType": "number",
                 "attrWhere": "assetKpiStrip"
               },
               {
-                "attrName": "__i18n__.auto.k0326",
+                "attrName": "__i18n__.bulk.height",
                 "attrCode": "height",
                 "attrType": "number",
                 "attrWhere": "assetKpiStrip"
@@ -4208,6 +4212,124 @@
       ],
       "width": 720,
       "height": 386
+    }
+  },
+  {
+    "moduleName": "__i18n__.blenderRoom.title",
+    "iconBase64": "Images/icon/palette/blender-room.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [],
+        "blenderRoom": {
+          "version": 1,
+          "source": "demo",
+          "title": "",
+          "tags": "alerts",
+          "summary": true,
+          "background": "night",
+          "model": { "kind": "sample", "name": "DC01.glb" }
+        }
+      },
+      "children": [
+        {
+          "className": "blenderRoom",
+          "attrs": { "name": "blenderRoom", "width": 960, "height": 600 }
+        }
+      ],
+      "width": 960,
+      "height": 600
+    }
+  },
+  {
+    "moduleName": "__i18n__.ops.faultTimeline",
+    "iconBase64": "Images/icon/palette/fault-timeline.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.itemBox.appearance",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.bulk.width",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "faultTimeline"
+              },
+              {
+                "attrName": "__i18n__.bulk.height",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "faultTimeline"
+              }
+            ]
+          }
+        ],
+        "faultTimeline": {
+          "minutes": 5,
+          "devices": "",
+          "tracks": []
+        }
+      },
+      "children": [
+        {
+          "className": "faultTimeline",
+          "attrs": {
+            "name": "faultTimeline",
+            "width": 650,
+            "height": 425
+          }
+        }
+      ],
+      "width": 650,
+      "height": 425
+    }
+  },
+  {
+    "moduleName": "__i18n__.ops.energyRanking",
+    "iconBase64": "Images/icon/palette/energy-ranking.svg",
+    "moduleJson": {
+      "attrs": {
+        "dataKey": [],
+        "moduleAttr": [
+          {
+            "attrGroupName": "__i18n__.itemBox.appearance",
+            "attrGroupContent": [
+              {
+                "attrName": "__i18n__.bulk.width",
+                "attrCode": "width",
+                "attrType": "number",
+                "attrWhere": "energyRanking"
+              },
+              {
+                "attrName": "__i18n__.bulk.height",
+                "attrCode": "height",
+                "attrType": "number",
+                "attrWhere": "energyRanking"
+              }
+            ]
+          }
+        ],
+        "energyRanking": {
+          "ids": [],
+          "period": "yesterday",
+          "baseline": "previous",
+          "threshold": 10
+        }
+      },
+      "children": [
+        {
+          "className": "energyRanking",
+          "attrs": {
+            "name": "energyRanking",
+            "width": 680,
+            "height": 360
+          }
+        }
+      ],
+      "width": 680,
+      "height": 360
     }
   },
   {

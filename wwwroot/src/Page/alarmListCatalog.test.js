@@ -1,6 +1,15 @@
 import { createAlarmCatalogLoader } from './alarmListCatalog';
 jest.mock('../Assets/httpsend', () => ({ getDataFrom: jest.fn() }));
 
+test('keeps site identity only when it is unambiguous across the device catalog', async () => {
+    const load = createAlarmCatalogLoader(async (host,route)=>({code:100,data:route === 'GetAreaListKey' ? [] : [
+        {id:11,ServerCode:'north',SiteId:2},{id:12,ServerCode:'south'},{id:12,ServerCode:'north'}
+    ]}));
+    const result = await load('');
+    expect(result.devices[0]).toMatchObject({id:'11',serverCode:'north',siteId:'2'});
+    expect(result.devices[1].ambiguousSite).toBe(true);
+});
+
 test('normalizes flat/nested catalogs, shares concurrent requests and caches by normalized host', async () => {
     let now = 100;
     const request = jest.fn((host, route) => Promise.resolve({ code: 100, data: route === 'GetAreaListKey'

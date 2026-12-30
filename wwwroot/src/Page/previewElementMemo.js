@@ -1,5 +1,7 @@
 export const arePreviewElementPropsEqual = (previous, next) => (
     previous.shapeProps === next.shapeProps
+    && previous.traceMarker === next.traceMarker
+    && previous.selectPower === next.selectPower
     && previous.id === next.id
     && previous.layerIndex === next.layerIndex
     && previous.aboveHtmlOverlay === next.aboveHtmlOverlay

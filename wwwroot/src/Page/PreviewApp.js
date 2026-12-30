@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Layer, Stage } from 'react-konva';
+import { Layer, Stage, Rect } from 'react-konva';
 import Close from '@mui/icons-material/Close';
 import OpenInFull from '@mui/icons-material/OpenInFull';
 import CloseFullscreen from '@mui/icons-material/CloseFullscreen';
 import httpsend from '../Assets/httpsend';
 import PreviewElement from './PreviewElement';
+import { usePreviewAppearance, PreviewAppearance } from './PreviewAppearance';
+import { paintPreview } from './previewAppearanceModel';
+import { PowerTracePanel, usePowerTrace } from './operations/PowerTrace';
 import { prepareThermalField } from './thermal/ThermalMap';
 import PreviewDiagnostics, { monitorRequests } from './PreviewDiagnostics';
 import { previewAlarmScope } from './previewAlarmScope';
@@ -41,6 +44,7 @@ import {
     createEmptyPreviewResponse,
     createSourceState,
     isAssetOnlyPreview,
+    isSampleBarOnlyPreview,
     updateSourceBatch,
     runPreviewDataBatchWithStatus
 } from './previewDataBatch';
@@ -66,6 +70,7 @@ import { getLogoConfig, persistLogoRuntimeConfig } from '../config/logoConfig';
 import { applyGlobalDataSourceToShapes, readGlobalDataSource } from '../Assets/globalDataSource';
 import {
     collectPreviewDataSourceGroups,
+    historyDeviceId,
     groupPreviewSourcesByDataSource,
     mergePreviewShapesByDataSource,
     requestDataSourceGroups,
@@ -95,6 +100,7 @@ function PreviewApp() {
     const containerRef = useRef();
     const previewDataRef = useRef(null);
     const [backgroundImage, setBackgroundImage] = useState();
+    const [sceneBackground, setSceneBackground] = useState(false);
     const [alarmCatch, setalarmCatch] = useState('1');
     const alarmCatchRef = useRef(alarmCatch);
     const [imagesstatic, setImagesstatic] = useState([]);
@@ -104,9 +110,6 @@ function PreviewApp() {
     const [loadingLive, setLoadingLive] = useState(false);
     const thermalJob = useRef(null);
     const chartCommit = useRef(null);
-    useEffect(() => {
-        if (chartCommit.current) chartCommit.current(imagesdata);
-    }, [imagesdata]);
     const imagesRef = useRef(imagesdata);
     const [stageWidth, setstageWidth] = useState(1920);
     const stageWidthRef = useRef(stageWidth);
@@ -124,6 +127,11 @@ function PreviewApp() {
     const useSlaveIdRef = useRef(useSlaveId);
     const [loadError, setLoadError] = useState('');
     const [currentTitle, setCurrentTitle] = useState(() => readPreviewTitleFromSearch(window.location.search));
+    const appearance = usePreviewAppearance(currentTitle, backgroundImage, sceneBackground);
+    const chartSkin = appearance.photo ? 'original' : appearance.light ? 'day' : appearance.dark ? 'night' : 'original';
+    useEffect(() => {
+        if (chartCommit.current) chartCommit.current(imagesdata, chartSkin);
+    }, [imagesdata, chartSkin]);
     const currentTitleRef = useRef(currentTitle);
     const navigationHistoryRef = useRef([currentTitle]);
     const [pageModal, setPageModal] = useState(null);
@@ -171,6 +179,7 @@ function PreviewApp() {
         setSourceFailures(0);
         setLoadError('');
         setBackgroundImage(undefined);
+        setSceneBackground(false);
         setImagesstatic([]);
         setImagesdata([]);
     }, []);
@@ -360,11 +369,10 @@ function PreviewApp() {
     }, [pageModal]);
 
     const handleResize = (stageWidth, stageHeight) => {
+        // The DCIM tab has a fixed viewport. Fit the whole scene without stretching
+        // equipment or clipping navigation. Standalone previews keep their old sizing.
         const nextDims = computePreviewStageDimensions(
-            stageWidth,
-            stageHeight,
-            window.innerWidth,
-            window.innerHeight
+            stageWidth, stageHeight, window.innerWidth, window.innerHeight, appearance.fit
         );
         console.log(new Date() + t('auto.k0334'));
         setStageDimensions(nextDims);
@@ -399,6 +407,9 @@ function PreviewApp() {
             });
             handleResize(previewjson.attrs.width, previewjson.attrs.height);
             const rawChildren = previewjson.children[0].children;
+            setSceneBackground(rawChildren.some(item =>
+                item && item.attrs && item.attrs.moduleJson && Array.isArray(item.attrs.moduleJson.children) && item.attrs.moduleJson.children.some(child =>
+                    child && /3d|blenderRoom|thermalMap|microModule/i.test(child.className))));
             const firstHtmlOverlayIndex = findFirstHtmlOverlayIndex(
                 rawChildren.map((element) => (element && element.attrs ? element.attrs : null))
             );
@@ -411,6 +422,19 @@ function PreviewApp() {
                         __aboveHtmlOverlay: firstHtmlOverlayIndex >= 0 && elementIndex > firstHtmlOverlayIndex,
                     };
                     const firstChildClass = element.attrs.moduleJson.children && element.attrs.moduleJson.children[0] ? element.attrs.moduleJson.children[0].className : '';
+                    if (firstChildClass === 'alarmList' && shapeAttrs.moduleJson.attrs.alarmCorrelation &&
+                        shapeAttrs.moduleJson.attrs.alarmCorrelation.enabled) {
+                        const module = shapeAttrs.moduleJson;
+                        shapeAttrs.moduleJson = { ...module, children:module.children.map((child,index) =>
+                            index ? child : { ...child, attrs:{ ...child.attrs, data:[], alarmUnavailable:true } }) };
+                    }
+                    if (firstChildClass === 'topoNode' || firstChildClass === 'cellArray') {
+                        // A saved snapshot must not be treated as live feedback before the first poll.
+                        const clean = { ...shapeAttrs.moduleJson.attrs };
+                        delete clean.powerSamples;
+                        delete clean.comparisonSamples;
+                        shapeAttrs.moduleJson = { ...shapeAttrs.moduleJson, attrs: clean };
+                    }
                     const firstChildAttrs = element.attrs.moduleJson.children && element.attrs.moduleJson.children[0] && element.attrs.moduleJson.children[0].attrs ? element.attrs.moduleJson.children[0].attrs : {};
                     const isUnboundSampleChart = firstChildClass === 'Echart' && firstChildAttrs.previewSampleWhenUnbound !== false;
                     if ((element.attrs.moduleJson.attrs.dataKey && element.attrs.moduleJson.attrs.dataKey.length !== 0) || firstChildAttrs.cat === 'alarmpie' ||
@@ -583,7 +607,7 @@ function PreviewApp() {
                             // Comment translated to English.
                             dataKey.forEach((el) => {
                                 if (!el || typeof el !== 'object') return;
-                                const histDevId = el.devkey !== undefined ? el.devkey : (firstChildNode.className === 'trendKpiCard' ? el.key : undefined);
+                                const histDevId = historyDeviceId(el);
                                 if (histDevId !== undefined && histDevId !== null && String(histDevId).trim() !== '') {// Comment translated to English.
                                     if (!el.sourceHost && typeof el.src === 'string' && el.src.indexOf('@') > -1) {
                                         // Comment translated to English.
@@ -674,7 +698,8 @@ function PreviewApp() {
                 imagesdata.forEach(item => {
                     const m = item.attrs && item.attrs.moduleJson;
                     if (!monitorsDevice(m) || !m.attrs) return;
-                    const bindings = isLiveMetric(m.children[0]) ? metricBindings(m) : m.attrs.dataKey;
+                    const metrics = metricBindings(m);
+                    const bindings = metrics.length ? metrics : m.attrs.dataKey;
                     if (!Array.isArray(bindings)) return;
                     bindings.forEach(binding => {
                         if (!deviceId(binding)) return;
@@ -879,11 +904,20 @@ function PreviewApp() {
                 pendingPreviewChartIds = mergePreviewChartRenderIds(pendingPreviewChartIds, changedChartIds);
             };
             // Render after React has mounted the chart containers, without a fixed debounce.
-            chartCommit.current = elements => {
+            let renderedSkin = 'original';
+            chartCommit.current = (elements, skin) => {
+                // A sample-only preview has no polling cycle to redraw its labels.
+                if (renderedSkin !== skin) {
+                    renderedSkin = skin;
+                    schedulePreviewChartRender(preparedPreviewModel.entries.filter(entry => entry.isChart).map(entry => entry.id));
+                }
                 if (isDisposed || !pendingPreviewChartIds.length) return;
                 const renderIds = pendingPreviewChartIds;
                 pendingPreviewChartIds = [];
-                setChart(elements, null, alarmData, { changedChartIds: renderIds, delay: 0 });
+                const ids = new Set(renderIds);
+                const charts = elements.filter(shape => ids.has(shape.id))
+                    .map(shape => paintPreview(shape, skin === 'day', skin === 'night'));
+                setChart(charts, null, alarmData, { changedChartIds: renderIds, delay: 0 });
             };
             const loadPreviewData = (runner, options) => runner(async () => {
                 if (isDisposed) return;
@@ -1006,6 +1040,7 @@ function PreviewApp() {
                         alarmForSource,
                         state.normalizeProtocol(sourceProtocol),
                         { connection: connections.get(sourceHost), sourceHost, readerOnly, readerFor,
+                            alarmUnavailable: alarmCatchRef.current !== '1' || !state.ready.has('alarm') || state.failed.has('alarm'),
                             paramFailed: state.failed.has('param') && !isWithinGrace('param', 15000) }
                     );
                 };
@@ -1140,7 +1175,7 @@ function PreviewApp() {
                     setImagesdata(initialPreviewState.elements.filter(shape => !pendingLive.has(shape.id)));
                     initialPreviewState.chartIds = initialPreviewState.chartIds.filter(id => !pendingLive.has(id));
                     schedulePreviewChartRender(initialPreviewState.chartIds);
-                    if (isAssetOnlyPreview(effectiveChildren)) return;
+                    if (isSampleBarOnlyPreview(effectiveChildren) || isAssetOnlyPreview(effectiveChildren)) return;
                     const maps = dynamicSources.filter(shape => shape.moduleJson.children[0].className === 'thermalMap');
                     // Thermal bindings use raw command data, never protocol display mappings.
                     thermalOnly = maps.length > 0 && maps.length === dynamicSources.length;
@@ -1162,7 +1197,7 @@ function PreviewApp() {
                             });
                         entries.set(entry.id, {
                             hosts, isChart: entry.isChart,
-                            needsAlarm: entry.source.moduleJson.children[0].className === 'paoHtml'
+                            needsAlarm: ['paoHtml', 'blenderRoom'].includes(entry.source.moduleJson.children[0].className)
                                 || (entry.dependencies.length === 1 && entry.dependencies[0] === 'alarm'),
                             alarmOnly: entry.dependencies.length === 1 && entry.dependencies[0] === 'alarm',
                             needsParam: entry.dependencies.includes('param') || entry.dependencies.includes('all')
@@ -1264,9 +1299,12 @@ function PreviewApp() {
         return merged;
     }, [imagesstatic, imagesdata]);
 
+    const trace = usePowerTrace(imagesdata, currentTitle);
     return (
         <>
             <PreviewDiagnostics monitor={monitor} />
+            <PreviewAppearance state={appearance} />
+            <PowerTracePanel trace={trace} />
             {sourceFailures > 0 && <div className="previewLiveLoading" role="status"
                 style={{ top: loadingLive ? 42 : 8, color: '#ffc678', zIndex: 10000 }}>
                 {t('assist.sourceFailures').replace('{count}', String(sourceFailures))}
@@ -1275,8 +1313,10 @@ function PreviewApp() {
             {loadError && <div className="previewLoadError">{loadError}</div>}
             <div
                 className="canvasBody"
+                data-embedded-theme={appearance.fit ? 'true' : undefined}
                 ref={containerRef}
-                style={{ width: stageDimensions.width + 'px', height: stageDimensions.height + 'px' }}
+                style={{ width: stageDimensions.width + 'px', height: stageDimensions.height + 'px',
+                    marginTop: appearance.fit ? Math.max(0, (window.innerHeight - stageDimensions.height) / 2) : undefined }}
             >
                 <Stage
                     className="canvasStage"
@@ -1288,9 +1328,11 @@ function PreviewApp() {
                     style={{ width: stageDimensions.width + 'px', height: stageDimensions.height + 'px', overflowX: 'hidden' }}
                 >
                     <Layer>
-                        {(backgroundImage && typeof backgroundImage === 'string') && (
+                        {appearance.photo && <Rect width={safeStageWidth} height={safeStageHeight} fill="#EEF4FC" listening={false} />}
+                        {(appearance.fill && typeof appearance.fill === 'string') && (
                             <SvgBackground
-                                backgroundUrl={backgroundImage}
+                                backgroundUrl={appearance.fill}
+                                photoTheme={appearance.photo}
                                 width={safeStageWidth}
                                 height={safeStageHeight}
                             />
@@ -1299,6 +1341,7 @@ function PreviewApp() {
                             const shape = item.shape;
                             return (
                                 <PreviewElement
+                                    traceMarker={trace.markers.get(shape.id)} selectPower={trace.select}
                                     prepared={!item.isStatic && thermalJob.current && typeof thermalJob.current.get === 'function'
                                         ? (thermalJob.current.get(shape.id) || null)
                                         : null}
@@ -1306,7 +1349,7 @@ function PreviewApp() {
                                     key={`${currentTitle}:${shape.id}`}
                                     layerIndex={shape.__layerIndex}
                                     aboveHtmlOverlay={Boolean(shape.__aboveHtmlOverlay)}
-                                    shapeProps={shape}
+                                    shapeProps={paintPreview(shape, appearance.light, appearance.dark, appearance.photo, appearance.sceneNight)}
                                     wheight={stageDimensions.height}
                                     wwidth={stageDimensions.width}
                                     wscale={stageDimensions.scalex}

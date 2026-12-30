@@ -8,7 +8,10 @@ export const deviceId = b => b && !b.parkey && !b.paramskey
 export function monitorsDevice(m) {
     const c = m && m.children && m.children[0];
     if (!c || !c.attrs) return false;
-    if (['wetHtml','paoHtml','thermalMap','leakWater'].includes(c.className)) return true;
+    if (c.className === 'cellArray' && m.attrs && m.attrs.cellArray && m.attrs.cellArray.comparison) return !!m.attrs.cellArray.comparison.enabled;
+    if (c.className === 'topoNode' && m.attrs && m.attrs.powerNode) return !!m.attrs.powerNode.enabled;
+    if (c.className === 'leakRope' && m.attrs && m.attrs.leakRope && m.attrs.leakRope.sections !== undefined) return true;
+    if (['wetHtml','paoHtml','thermalMap','leakWater','blenderRoom'].includes(c.className)) return true;
     if (c.className === 'kpiCard' || c.className === 'pueHtml') return true;
     if (c.className === 'Echart' && ['bar','pie','huan','waterBall','gauge','pue'].includes(c.attrs.cat)) return true;
     if (c.className === 'Image') return ['myImage','statusImage'].includes(c.attrs.name);
@@ -121,6 +124,7 @@ export function notice(reason, config = {}) {
 export function applyConnection(m, snapshot) {
     if (!snapshot || !monitorsDevice(m) || !Array.isArray(m.attrs.dataKey)) return false;
     const child = m.children[0];
+    if (child.className === 'cellArray' || child.className === 'topoNode') return false;
     if (child.className === 'Echart') return false;
     const a = child.attrs;
     const bindings = m.attrs.dataKey || [];
@@ -144,6 +148,15 @@ export function applyConnection(m, snapshot) {
             return { ...row, value:state.label, unit:'', color:state.color, connection:state };
         });
         return false;
+    }
+    if (child.className === 'leakRope') {
+        const distance = bindings.find(b => b && b.ropeRole === 'distance');
+        m.attrs.distanceUnavailable = Boolean(distance && issue(distance));
+        const status = bindings.find(b => b && b.ropeRole === 'status');
+        const reason = !m.attrs.leakRope.alarmMode && status && issue(status);
+        if (reason) a.connection = notice(reason, cfg);
+        else delete a.connection;
+        return Boolean(reason);
     }
     const reasons = bindings.map(issue).filter(Boolean);
     if (!reasons.length) return false;

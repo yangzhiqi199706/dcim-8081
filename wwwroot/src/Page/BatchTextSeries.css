@@ -1,0 +1,15 @@
+.vi-text-series .inspector-section-body {
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px;
+    color: var(--inspector-muted); overflow-wrap: anywhere;
+}
+.vi-text-series .inspector-segments { margin: 0; }
+.vi-text-series input, .vi-text-series select, .vi-text-series textarea { width: 100%; box-sizing: border-box; }
+.vi-text-series [role="status"] { color: #ffc580; }
+.vi-series-preview { max-height: 145px; overflow: auto; font-variant-numeric: tabular-nums; }
+.vi-series-preview > div {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 5px; padding: 4px 0; border-top: 1px solid var(--inspector-border);
+    white-space: pre-wrap; color: var(--inspector-text);
+}
+.vi-series-preview span:first-child { color: var(--inspector-muted); }
+.vi-series-preview strong { color: var(--inspector-accent); font-weight: 500; }

@@ -175,7 +175,7 @@ export function DoorRemoteControlEditor({ value, onChange }) {
         const next = checked
             ? Array.from(new Set([...config.controls, key]))
             : config.controls.filter(item => item !== key);
-        update({ controls: next.length ? next : ['open'] });
+        if (next.length) update({ controls: next });
     };
 
     return (
@@ -219,6 +219,7 @@ export function DoorRemoteControlEditor({ value, onChange }) {
                     <input
                         type="checkbox"
                         checked={config.controls.includes('open')}
+                        disabled={config.controls.length === 1 && config.controls[0] === 'open'}
                         onChange={e => toggleControl('open', e.target.checked)}
                     />
                     {doorLabel('actionOpen')}
@@ -227,10 +228,12 @@ export function DoorRemoteControlEditor({ value, onChange }) {
                     <input
                         type="checkbox"
                         checked={config.controls.includes('unalarm')}
+                        disabled={config.controls.length === 1 && config.controls[0] === 'unalarm'}
                         onChange={e => toggleControl('unalarm', e.target.checked)}
                     />
                     {doorLabel('actionUnalarm')}
                 </label>
+                {config.controls.length === 1 && <small>{t('bulk.keepAction')}</small>}
             </fieldset>
             <label className="door-attendance-setting">
                 <span>{doorLabel('requireConfirm')}</span>

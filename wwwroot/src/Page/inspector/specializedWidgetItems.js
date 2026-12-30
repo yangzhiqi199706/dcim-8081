@@ -10,6 +10,7 @@ import {
     DataMatrixEditor,
     DataTextEnhanceEditor,
     EnhancedRectEditor,
+    LeakRopeEditor,
     FlowLineEditor,
     HeaderBarEditor,
     KpiCardEditor,
@@ -40,7 +41,13 @@ import {
     SpatialZoneMapEditor,
 } from '../IndustrialWidgetsV6Editors';
 import ThermalEditor from '../thermal/ThermalEditor';
-import AssetCapacityChartEditor from '../AssetCapacityChartEditor';
+import AssetCapacityChartEditor, { AssetStripEditor } from '../AssetCapacityChartEditor';
+import { PropertySection } from '../PropertySection';
+import { CorrelationEditor } from '../operations/RelatedAlarms';
+import { AnalysisEditor } from '../operations/AnalysisWidget';
+import PowerEditor from '../operations/PowerEditor';
+import { RoomSummary } from '../BlenderRoom/Editor';
+import { isRoom } from '../BlenderRoom/model';
 import DoorAttendanceEditor from '../DoorAttendanceEditor';
 import { DoorRemoteControlEditor, DoorStatsChartEditor, DoorStatusCardEditor } from '../DoorAccessEditors';
 import PageCarouselEditor from '../PageCarouselEditor';
@@ -124,6 +131,11 @@ export function buildSpecializedWidgetInspectorItems({
     if (firstChildNode && firstChildNode.className === 'Rect' && firstChildNode.attrs && firstChildNode.attrs.name === 'myShape') {
         items.push(<EnhancedRectEditor key={`rect-enhance:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
+    if (firstChildNode && firstChildNode.className === 'leakRope') {
+        items.push(<LeakRopeEditor key={`rope:${shapeId}`} shape={dragShape} onChange={props.onChange}
+            editing={props.ropeEditId === shapeId}
+            onEdit={!props.batchDraft && !props.MultiSelect && !props.isSimulationMode && dragShape.draggable !== false && props.onEditRope} />);
+    }
     if (firstChildNode && firstChildNode.className === 'flowLine') {
         items.push(<FlowLineEditor key={`flow-line:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
@@ -145,11 +157,18 @@ export function buildSpecializedWidgetInspectorItems({
     if (firstChildNode && firstChildNode.className === 'panelCard') {
         items.push(<PanelCardEditor key={`panel-card:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
+    if (firstChildNode && ['faultTimeline','energyRanking'].includes(firstChildNode.className)) {
+        items.push(<AnalysisEditor key={'analysis-' + shapeId} shape={dragShape} host={dataSourceHost} onChange={props.onChange} />);
+    }
     if (firstChildNode && firstChildNode.className === 'cellArray') {
         items.push(<CellArrayEditor key={`cell-array:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
     if (firstChildNode && firstChildNode.className === 'deviceCard') {
         items.push(<DeviceCardEditor key={`device-card:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
+    }
+    if (firstChildNode && ['topoNode','flowLine'].includes(firstChildNode.className)) {
+        items.push(<PowerEditor key={'power-' + shapeId} shape={dragShape} shapes={props.diagramShapes} batch={props.batchDraft}
+            host={dataSourceHost} onChange={props.onChange} />);
     }
     if (firstChildNode && firstChildNode.className === 'topoNode') {
         items.push(<TopoNodeEditor key={`topo-node:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
@@ -157,42 +176,49 @@ export function buildSpecializedWidgetInspectorItems({
     if (firstChildNode && firstChildNode.className === 'tabPanel') {
         items.push(<TabPanelEditor key={`tab-panel:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
-    if (firstChildNode && firstChildNode.className === 'navBar') {
+    if (!props.batchDraft && firstChildNode && firstChildNode.className === 'navBar') {
         items.push(<NavBarEditor key={`nav-bar:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
-    if (firstChildNode && firstChildNode.className === 'alarmSummaryBar') {
+    if (!props.batchDraft && firstChildNode && firstChildNode.className === 'alarmSummaryBar') {
         items.push(<AlarmSummaryBarEditor key={`alarm-summary-bar:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
-    if (firstChildNode && firstChildNode.className === 'pueGaugeCard') {
+    if (!props.batchDraft && firstChildNode && firstChildNode.className === 'pueGaugeCard') {
         items.push(<PueGaugeCardEditor key={`pue-gauge-card:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
-    if (firstChildNode && firstChildNode.className === 'envSensorStrip') {
+    if (!props.batchDraft && firstChildNode && firstChildNode.className === 'envSensorStrip') {
         items.push(<EnvSensorStripEditor key={`env-sensor-strip:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
-    if (firstChildNode && firstChildNode.className === 'leakDetectorBar') {
+    if (!props.batchDraft && firstChildNode && firstChildNode.className === 'leakDetectorBar') {
         items.push(<LeakDetectorBarEditor key={`leak-detector-bar:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
-    if (firstChildNode && firstChildNode.className === 'trendKpiCard') {
+    if (!props.batchDraft && firstChildNode && firstChildNode.className === 'trendKpiCard') {
         items.push(<TrendKpiCardEditor key={`trend-kpi-card:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
-    if (firstChildNode && firstChildNode.className === 'dualArcGauge') {
+    if (!props.batchDraft && firstChildNode && firstChildNode.className === 'dualArcGauge') {
         items.push(<DualArcGaugeEditor key={`dual-arc-gauge:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
-    if (firstChildNode && firstChildNode.className === 'comboBarLine') {
+    if (!props.batchDraft && firstChildNode && firstChildNode.className === 'comboBarLine') {
         items.push(<ComboBarLineEditor key={`combo-bar-line:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
-    if (firstChildNode && firstChildNode.className === 'envRadarCard') {
+    if (!props.batchDraft && firstChildNode && firstChildNode.className === 'envRadarCard') {
         items.push(<EnvRadarCardEditor key={`env-radar-card:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
-    if (firstChildNode && firstChildNode.className === 'spatialZoneMap') {
+    if (!props.batchDraft && firstChildNode && firstChildNode.className === 'spatialZoneMap') {
         items.push(<SpatialZoneMapEditor key={`spatial-zone-map:${shapeId}`} shape={dragShape} onChange={props.onChange} />);
     }
-    if (firstChildNode && firstChildNode.className === 'thermalMap') {
+    if (!props.batchDraft && firstChildNode && firstChildNode.className === 'thermalMap') {
         const map = shapeAttr.attrs.temperatureMap;
         items.push(<div className="attrTitle" key="thermal-title">{t(map && map.freeform ? 'thermal.free' : 'thermal.title')}</div>);
         items.push(<ThermalEditor key={`thermal:${shapeId}`} shape={dragShape} host={dataSourceHost} onChange={props.onChange} />);
     }
     const popupActions = dragShape.clickEvnt || shapeAttr.clickEvnt || [];
+    if (firstChildNode && firstChildNode.className === 'assetKpiStrip') {
+        items.push(<PropertySection key={'strip-'+shapeId} title={t('assetKpiStrip.widgetName')}>
+            <AssetStripEditor value={shapeAttr.attrs.assetKpiStrip} onChange={assetKpiStrip=>props.onChange({
+                ...dragShape,moduleJson:{...shapeAttr,attrs:{...shapeAttr.attrs,assetKpiStrip}}
+            })} />
+        </PropertySection>);
+    }
     const assetChartChild = shapeAttr.children && shapeAttr.children.find(child => child.className === 'assetCapacityChart');
     if (assetChartChild) {
         items.push(<div className="attrTitle" key="asset-chart-title">{t('assetCharts.' + assetChartChild.attrs.kind)}</div>);
@@ -264,8 +290,13 @@ export function buildSpecializedWidgetInspectorItems({
                 moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, cabinetAssets } },
             })} />);
     }
+    if (!props.batchDraft && isRoom(dragShape)) {
+        items.push(<RoomSummary key={'blender-room-' + shapeId} attrs={shapeAttr.attrs}
+            disabled={dragShape.draggable === false || props.isSimulationMode || (props.selectedShapes || []).length > 1}
+            onEdit={() => props.onOpenRoomEditor && props.onOpenRoomEditor(shapeId)} />);
+    }
     const microModuleChild = shapeAttr.children && shapeAttr.children.find(child => child.className === 'microModule3D');
-    if (microModuleChild) {
+    if (!props.batchDraft && microModuleChild) {
         const canOpenMicroModule = dragShape.draggable !== false
             && !props.isSimulationMode
             && (!Array.isArray(props.selectedShapes) || props.selectedShapes.length <= 1);
@@ -294,6 +325,10 @@ export function buildSpecializedWidgetInspectorItems({
             })} />);
     }
     if (isAlarmListComponent) {
+        items.push(<CorrelationEditor key={'correlation:' + shapeId} value={shapeAttr.attrs.alarmCorrelation}
+            sourceHost={dataSourceHost} onChange={alarmCorrelation => props.onChange({ ...dragShape,
+                moduleJson: { ...shapeAttr, attrs: { ...shapeAttr.attrs, alarmCorrelation } },
+            })} />);
         items.push(<div className="attrTitle" key="alarm-list-tools-title">{t('alarmListTools.title')}</div>);
         items.push(<AlarmListToolsEditor key={`tools:${shapeId}`} value={shapeAttr.attrs.alarmListTools}
             onChange={alarmListTools => props.onChange({

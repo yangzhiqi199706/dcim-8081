@@ -16,6 +16,7 @@ export const getStructureItemLabel = (shape, index = 0) => {
     if (!shape || !shape.moduleJson) return `${t('designer.element')} ${index + 1}`;
     const firstChild = shape.moduleJson.children && shape.moduleJson.children[0] ? shape.moduleJson.children[0] : null;
     const attrs = firstChild && firstChild.attrs ? firstChild.attrs : {};
+    if (firstChild && firstChild.className === 'leakRope') return t(shape.moduleJson.attrs && shape.moduleJson.attrs.leakRope && shape.moduleJson.attrs.leakRope.sections !== undefined ? 'rope.locating' : 'rope.title');
     return attrs.text || attrs.name || (firstChild && firstChild.className) || `${t('designer.element')} ${index + 1}`;
 };
 

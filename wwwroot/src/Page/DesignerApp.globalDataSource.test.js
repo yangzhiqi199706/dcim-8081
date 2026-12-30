@@ -7,7 +7,10 @@ describe('DesignerApp global data source integration', () => {
   test('routes every designer device snapshot through the active global source', () => {
     expect(source).toContain('const getDataFromActiveSource =');
     expect(source).toContain("getDataFromActiveSource('GetDeviceListKey', { ComboBox: 'all' }, context.sourceHost)");
-    expect((source.match(/getDataFromActiveSource\('GetDeviceListKey'/g) || []).length).toBeGreaterThanOrEqual(4);
+    expect(source).toContain("getDataFromActiveSource('GetDeviceListKey', { ComboBox: 'all' }, host)");
+    expect(source).toContain('!host || globalDataSource.enabled ? await primary');
+    expect((source.match(/await loadSnapshots\(inventory\(imagesRef.current\)\)/g) || []).length).toBe(2);
+    expect(source).toContain('loadSnapshots(entries).then');
   });
 
   test('keeps page and logo configuration requests on the local business API', () => {

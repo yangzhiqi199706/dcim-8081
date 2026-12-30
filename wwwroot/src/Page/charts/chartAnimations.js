@@ -1,3 +1,6 @@
+import { buildCylinderSeries } from '../cylinderBar';
+import { buildDepthPie } from '../depthPie';
+import { buildDepthGauge } from '../depthGauge';
 import {
     chartStylePresets,
     cloneOption,
@@ -8,6 +11,7 @@ import {
     getSingleAxisOption,
     pieBottomLegendCenter,
     styleBarSeries,
+    styleDataLabel,
     styleGaugeSeries,
     styleLineSeries,
     stylePieSeries,
@@ -569,22 +573,36 @@ export const applyChartVisualStyle = (option, chartInfo = {}) => {
     const styleKey = chartInfo.chartStyle || chartInfo.chartThemeStyle || 'original';
     const animationMode = getAnimationMode(chartInfo);
     const hasVisualStyle = !!(styleKey && styleKey !== 'original' && chartStylePresets[styleKey]);
+    if (chartInfo.depthStyle === '3d') {
+        const theme = hasVisualStyle ? chartStylePresets[styleKey] : null;
+        if (chartInfo.cat === 'pie') return buildDepthPie(option, chartInfo, theme, animationMode);
+        if (chartInfo.cat === 'gauge') return buildDepthGauge(option, chartInfo, theme, animationMode);
+    }
     const barStyleKey = chartInfo.chartBarStyle || 'original';
     const barSeriesCount = Array.isArray(option && option.series)
         ? option.series.filter((s) => s && s.type === 'bar').length
         : 0;
-    const hasBarShapeStyle = chartInfo.cat === 'bar' && barStyleKey !== 'original' && barSeriesCount <= 1;
+    const cylinderStyle = ['cylinder', 'gradientCylinder'].includes(barStyleKey);
+    const hasBarShapeStyle = chartInfo.cat === 'bar' && barStyleKey !== 'original' && (barSeriesCount <= 1 || cylinderStyle);
+    const isCylinder = hasBarShapeStyle && cylinderStyle;
     if (!hasVisualStyle && animationMode === 'off' && !hasBarShapeStyle) return option;
 
     const styled = cloneOption(option);
     const preset = hasVisualStyle ? chartStylePresets[styleKey] : defaultMotionPreset;
     const cat = chartInfo.cat;
     if (hasVisualStyle) {
-        withCommonStyle(styled, preset);
+        withCommonStyle(styled, preset, isCylinder);
 
         styled.series = (styled.series || []).map((series, index) => {
             if (cat === 'gauge' || series.type === 'gauge') return styleGaugeSeries(series, preset);
             if (cat === 'bar' || series.type === 'bar') {
+                if (isCylinder) {
+                    return {
+                        ...series,
+                        ...(series.label ? { label: styleDataLabel(series.label, preset) } : {}),
+                        itemStyle: { ...series.itemStyle, color: preset.colors[index % preset.colors.length] }
+                    };
+                }
                 return chartInfo.sortEnable === '2'
                     ? styleSortedBarSeries(series, preset, index)
                     : styleBarSeries(series, preset, index);
@@ -601,7 +619,18 @@ export const applyChartVisualStyle = (option, chartInfo = {}) => {
             ];
         }
     }
-    if (hasBarShapeStyle) {
+    if (isCylinder) {
+        const horizontal = getSingleAxisOption(styled.yAxis).type === 'category';
+        if (barStyleKey === 'gradientCylinder') {
+            const axis = getSingleAxisOption(horizontal ? styled.xAxis : styled.yAxis);
+            const track = Number(chartInfo.cylinderTrackValue);
+            if (chartInfo.barbackgroundSwitch === '2' && track > 0 && Number.isFinite(track) && axis.max == null) {
+                axis.max = extent => Math.max(track * 1.125, extent.max);
+            }
+            if (styled.legend) styled.legend.icon = 'circle';
+        }
+        styled.series = buildCylinderSeries(styled, horizontal, animationMode, chartInfo);
+    } else if (hasBarShapeStyle) {
         const barShapeSeries = [];
         styled.series = (styled.series || []).map((series, index) => {
             if (series.type !== 'bar') return series;

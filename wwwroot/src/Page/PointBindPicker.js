@@ -448,6 +448,7 @@ export function PointBindControl({
                 <input
                     type="text"
                     value={templatePoint || ''}
+                    readOnly={!onTemplateChange}
                     placeholder={placeholder || t('dataEnhance.templatePointPlaceholder')}
                     onChange={(e) => onTemplateChange && onTemplateChange(e.target.value)}
                 />

@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
+    "prestart": "node scripts/pack-auto-dictionary.js",
+    "prebuild": "node scripts/pack-auto-dictionary.js",
     "start": "react-scripts start",
     "build": "node node_modules/react-scripts/bin/react-scripts.js build && node scripts/patch-service-worker.js",
     "start:local-api": "node server/local-api.js",
@@ -23,6 +25,7 @@
     "konva": "9.3.22",
     "lodash.debounce": "4.0.8",
     "nprogress": "0.2.0",
+    "pako": "1.0.11",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "react-konva": "18.2.14",

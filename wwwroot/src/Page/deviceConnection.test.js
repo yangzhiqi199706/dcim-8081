@@ -92,10 +92,16 @@ test('bar keeps valid zero, suppresses a disconnected peer and waits for a fresh
     const result = render(offline,rows);
     expect(result.data[0].data).toEqual([null,0]);
     expect(result.xdata[0]).toContain(t('connection.offline'));
+    chart.attrs.connectionStyle = { label:'Link lost', color:'#1199bb' };
+    const customized = render(offline, rows);
+    expect(customized.xdata[0]).toContain('[Link lost]');
+    expect(customized.xdata[1]).toBe('Temp');
+    expect(customized.categoryNotices).toEqual([{value:customized.xdata[0],color:'#1199bb'}]);
     const waiting = snapshot(1,rows,offline);
     expect(render(waiting,rows).data[0].data).toEqual([null,0]);
     const fresh = [{...sample,LastCommandTime:now},rows[1]];
     expect(render(snapshot(1,fresh,waiting),fresh).data[0].data).toEqual([22,0]);
+    expect(render(snapshot(1,fresh,waiting),fresh).categoryNotices).toEqual([]);
 });
 
 test('status snapshots keep only the required fields for monitored numeric and string IDs', () => {
@@ -105,4 +111,18 @@ test('status snapshots keep only the required fields for monitored numeric and s
         {id:'2',DeviceStatus:1},{id:'2001',DeviceStatus:'0'}
     ]);
     expect(rows[1].DeviceLastData).toBe('unrelated');
+});
+test('analysis display timeout is independent of the sample validity window', () => {
+    const { analysisNotice } = require('./liveMetrics');
+    const point = {key:'15',name:'Temp'};
+    const module = {
+        attrs:{ dataKey:[point], connectionStyle:{timeout:121,label:'Disconnected',color:'#1199bb'} },
+        children:[{className:'blenderRoom',attrs:{}}]
+    };
+    const read = jest.fn(() => ({reason:'offline'}));
+    const context = {connection:{}};
+    expect(analysisNotice(module,read,context)).toMatchObject({reason:'offline',label:'Disconnected',color:'#1199bb'});
+    expect(read).toHaveBeenCalledWith(point,121,true);
+    expect(analysisNotice(module,()=>({reason:'stale'}),context).reason).toBe('stale');
+    expect(analysisNotice(module,()=>({value:0}),context)).toBeNull();
 });

@@ -15,6 +15,7 @@ import {
     buildPieLegendOption,
     buildPieSeriesOption,
     getBarDataLabelPosition,
+    lineDisplayOptions,
     renderChartByCategory
 } from './charts/chartCategoryOptions';
 
@@ -26,6 +27,7 @@ export {
     buildWaterBallOption,
     disposeChartElement,
     getBarDataLabelPosition,
+    lineDisplayOptions,
     getWaterBallRatio,
     selectChartAlarmData,
     shouldRenderChart

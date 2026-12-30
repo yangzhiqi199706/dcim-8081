@@ -3,6 +3,7 @@ import Close from '@mui/icons-material/Close';
 import { Button, Cascader, Select, message } from 'antd';
 import httpsend from '../../Assets/httpsend';
 import { t } from '../../i18n';
+import { chosenReplacements } from '../bindingInventory';
 import { replaceDeviceAcrossShapes } from '../dataEnhancements';
 import setChart from '../SetChart';
 import { normalizeStageSize } from './designerGeometryAndSnap';
@@ -46,7 +47,12 @@ export default function DesignerPageDialogs({
     setresetBox,
     resetScopeIdsRef,
     pagedevList,
-    filterOption,
+    deviceChoices,
+    setDeviceChoices,
+    batchScopeIsCurrent,
+    clearBatchDialogs,
+    selectedIdRef,
+    setDragShape,
     imagesRef,
     setImages,
     pushHistorySnapshot,
@@ -170,8 +176,8 @@ export default function DesignerPageDialogs({
 
             <div className="layui-layer" style={isModalOpen ? { display: 'block' } : { display: 'none' }}>
                 <div className="layui-layer-title">{t('auto.k0218')}</div>
-                {!editModalOpen && <div className="layui-layer-content">{t('auto.k0414')}<span style={{ color: '#148cf1', fontSize: 18 }}> [{savePageName}] </span>{t('auto.k0415')}</div>}
-                {editModalOpen && <div className="layui-layer-content">{t('auto.k0416')}<span style={{ color: '#148cf1', fontSize: 18 }}> [{savePageName}] </span>{t('auto.k0417')}</div>}
+                {!editModalOpen && <div className="layui-layer-content">{t('auto.k0414')}<span style={{ color: '#148cf1', fontSize: 18 }}>{'《' + (savePageName || '') + '》'}</span>{t('auto.k0415')}</div>}
+                {editModalOpen && <div className="layui-layer-content">{t('auto.k0416')}<span style={{ color: '#148cf1', fontSize: 18 }}>{'《' + (savePageName || '') + '》'}</span>{t('auto.k0417')}</div>}
                 <span className="layui-layer-setwin" onClick={() => {
                     if (editModalOpen) {
                         newPage();
@@ -203,32 +209,22 @@ export default function DesignerPageDialogs({
             <div className="layui-layer" style={resetBox ? { display: 'block' } : { display: 'none' }}>
                 <div className="layui-layer-title">{t('auto.k0419')}</div>
                 <div className="layui-layer-content">
-                    {pagedevList.length > 0 && pagedevList.map((el, idx) => (
-                        <React.Fragment key={`${el.value}-${idx}`}>
-                            <div style={{ width: '50%', float: 'left' }}>
-                                <label style={{ width: '60px' }}>{t('auto.k0420')}</label>
-                                <input defaultValue={el.label} readOnly style={{ width: 'calc(100% - 70px)' }} />
-                            </div>
-                            <div style={{ width: '50%', float: 'right' }}>
-                                <label style={{ width: '60px' }}>{t('auto.k0421')}</label>
-                                <Select
-                                    showSearch
-                                    placeholder={t('auto.k0230')}
-                                    optionFilterProp="children"
-                                    onChange={(val) => {
-                                        if (val) {
-                                            el.newid = val;
-                                        } else {
-                                            delete el.newid;
-                                        }
-                                    }}
-                                    filterOption={filterOption}
-                                    options={el.children}
-                                    style={{ width: 'calc(100% - 60px)' }}
-                                />
-                            </div>
-                        </React.Fragment>
-                    ))}
+                    {resetBox && <div className="vi-bulk-explain" role="status">
+                        {t(resetScopeIdsRef.current ? 'bulk.listedScope' : 'bulk.anyScope')}
+                        {' · '}{t('bulkHost.replacements').replace('{count}', String(
+                            pagedevList.reduce((sum,row)=>sum+(deviceChoices[row.token] && deviceChoices[row.token]!==row.id ? row.count : 0),0)))}
+                    </div>}
+                    {pagedevList.length > 0 && pagedevList.map((el) => {
+                        return (<div key={el.token} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                            <label>{t('auto.k0420')}</label>
+                            <input value={el.label} title={el.label} readOnly style={{ width: '38%' }} />
+                            <label>{t('auto.k0421')}</label>
+                            <Select showSearch allowClear optionFilterProp="label" style={{ flex: 1, minWidth: 0 }}
+                                placeholder={t(el.pinned ? 'assist.pinned' : el.options.length ? 'auto.k0230' : 'assist.noSnapshot')} options={el.options} disabled={!el.options.length}
+                                value={deviceChoices[el.token]}
+                                onChange={value => setDeviceChoices(prev => ({ ...prev, [el.token]: value }))} />
+                        </div>);
+                    })}
                     {pagedevList.length === 0 && <span>{t('auto.k0422')}</span>}
                 </div>
                 <span className="layui-layer-setwin" onClick={() => {
@@ -239,23 +235,14 @@ export default function DesignerPageDialogs({
                 </span>
                 <div className="layui-layer-btn">
                     <Button type="primary" onClick={async () => {
+                        if (!batchScopeIsCurrent(resetScopeIdsRef.current)) { clearBatchDialogs(); return; }
                         if (pagedevList.length !== 0) {
                             const scopeIds = resetScopeIdsRef.current;
-                            const replacements = pagedevList
-                                .filter((item) => item && item.newid)
-                                .map((item) => {
-                                    const matchedOpt = Array.isArray(item.children)
-                                        ? item.children.find((opt) => String(opt.value) === String(item.newid))
-                                        : null;
-                                    return {
-                                        oldId: item.value,
-                                        newId: item.newid,
-                                        newName: matchedOpt ? matchedOpt.label : '',
-                                    };
-                                });
+                            const replacements = chosenReplacements(pagedevList, deviceChoices);
                             const replacedResult = replaceDeviceAcrossShapes(imagesRef.current, replacements, scopeIds);
+                            if (!replacedResult.updatedCount) { setresetBox(false); resetScopeIdsRef.current = null; return; }
                             const newimags = replacedResult.shapes;
-
+                            setDragShape(newimags.find(s=>s.id===selectedIdRef.current) || null);
                             setImages(newimags);
                             imagesRef.current = newimags;
                             setChart(JSON.parse(JSON.stringify(imagesRef.current)), null, null);

@@ -17,6 +17,10 @@ http.interceptors.request.use((config) => {
     const token = typeof window !== 'undefined' && window.localStorage
       ? (window.localStorage.getItem('wl') || '').trim()
       : '';
+    if (config.url === 'savePage' && config.data && typeof config.data === 'object') {
+      const session = window.localStorage.getItem('token') || token;
+      if (session) config.data = { ...config.data, token: session };
+    }
     if (token) {
       config.headers = config.headers || {};
       if (!config.headers.Authorization) {

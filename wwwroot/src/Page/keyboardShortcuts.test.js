@@ -15,8 +15,8 @@ const expectedGroups = [
     },
     {
         name: 'editing',
-        keys: ['Ctrl + C', 'Ctrl + X', 'Ctrl + V', 'Ctrl + Z', 'Ctrl + H', 'Delete'],
-        actions: ['copy', 'cut', 'paste', 'undo', 'replaceText', 'remove'],
+        keys: ['Ctrl + C', 'Ctrl + X', 'Ctrl + V', 'Ctrl + Z', 'Ctrl + Y / Ctrl + Shift + Z', 'Ctrl + H', 'Delete'],
+        actions: ['copy', 'cut', 'paste', 'undo', 'redo', 'replaceText', 'remove'],
     },
     {
         name: 'layerAndLock',

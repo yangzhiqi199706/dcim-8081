@@ -1,3 +1,25 @@
+.vi-preview-action {
+    position: absolute;
+    top: 2px;
+    box-sizing: border-box;
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    pointer-events: auto;
+    padding: 0;
+    border: 1px solid #8ddaff;
+    border-radius: 5px;
+    background: rgba(9, 40, 65, .88);
+    color: #e3f8ff;
+    cursor: pointer;
+}
+
+.vi-preview-action:hover, .vi-preview-action:focus-visible {
+    background: #075f97;
+    outline: 2px solid #fff;
+}
+
 .numstatus {
     position: absolute;
     width: 78px;
@@ -381,4 +403,15 @@
     width: 60px;
     margin-top: 10px;
     position: fixed;
+}
+.vi-analysis-notice {
+    position: absolute;
+    left: 3px;
+    padding: 1px 5px;
+    line-height: 18px;
+    white-space: nowrap;
+    font-size: 12px;
+    border-radius: 4px;
+    background: rgba(9, 24, 39, .93);
+    pointer-events: none;
 }

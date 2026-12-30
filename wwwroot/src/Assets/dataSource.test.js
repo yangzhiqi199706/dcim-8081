@@ -119,6 +119,20 @@ describe('data source response isolation', () => {
 });
 
 describe('preview data source groups', () => {
+  test('groups line history by device, preserving parameter and remote bindings', () => {
+    const groups = collectPreviewDataSourceGroups([createShape('trend', [
+      { key: '81', cmdtype: 'A' },
+      { devkey: '82', key: '91', cmdtype: 'B' },
+      { key: '83', cmdtype: 'A', sourceHost: '192.168.0.60' },
+      { key: '84', paramskey: '33' },
+      { key: '85', src: 'server@41' }
+    ], { className: 'Echart', attrs: { cat: 'line' } })]);
+    expect(groups[''].historyDeviceIds).toEqual(['81', '82']);
+    expect(groups[''].historyCommandTypes).toEqual(['A', 'B']);
+    expect(groups[''].historyParameterIds).toEqual(['33']);
+    expect(groups['192.168.0.60:8086'].historyDeviceIds).toEqual(['83']);
+  });
+
   test('groups equal device IDs under different source hosts', () => {
     const groups = collectPreviewDataSourceGroups([
       createShape('local', [{ key: '7', name: 'Power', type: '1' }]),

@@ -1,3 +1,5 @@
+import { isArming, armingUrl } from './armingControl';
+import { ArmingAppearance } from './ArmingAppearance';
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Lock from '@mui/icons-material/Lock';
 import PermMedia from '@mui/icons-material/PermMedia';
@@ -6,7 +8,7 @@ import httpsend from '../Assets/httpsend';
 import { createLatestDataSourceRequestGuard, normalizeDataSourceHost } from '../Assets/dataSource';
 import { resolveI18nToken, t } from '../i18n';
 import './CommandPassword.css';
-import { AttributeSections } from './PropertySection';
+import { AttributeSections, PropertySection } from './PropertySection';
 import { ensureDataTextInfoCardControl, isDataTextShape } from './dataTextInfoCard';
 import { BubbleStyle } from './BubbleEditor';
 import { isBubble, updateBubble } from './bubble';
@@ -34,9 +36,13 @@ import {
     resolvePageBindingFromOption,
     seedInspectorBindingMapsFromShape,
 } from './inspectorBindingOptions';
-import { ensureChartAttributeControls } from './chartAttributeControls';
+import DepthStyleSwitch from './DepthStyleSwitch';
+import { barStylePatch, chartFieldPatch, ensureChartAttributeControls, isDepthBarStyle } from './chartAttributeControls';
+import { componentType } from './batchScope';
+import { applyBatchGeometry, isBatchGeometryCode, repairAssetKpiLabels } from './batchGeometry';
 import {
     BatchAttributes,
+    isBatchCommonAttributeEditable,
     applyCommonAttributeToSelection,
     applyHostBindingToSelection,
     getBatchCommonAttributeGroups,
@@ -76,16 +82,13 @@ const ElementAttr = memo((props) => {
     };
 
     if (props.MultiSelect) {
-        return <BatchAttributes
-            selectedShapes={props.selectedShapes}
-            useSlaveId={useSlaveId}
-            globalDataSourceHost={props.globalDataSourceHost}
-            onBatchHostBindingChange={props.onBatchHostBindingChange}
-            onBatchCommonAttributeChange={props.onBatchCommonAttributeChange}
-        />;
+        const selection = Array.isArray(props.selectedShapes) ? props.selectedShapes : [];
+        const scope = JSON.stringify([props.globalDataSourceHost, props.pageToken,
+            selection.map(s=>s && [s.id,s.draggable !== false,componentType(s)])]);
+        return <BatchAttributes key={scope} {...props} Editor={ElementAttr} selectedShapes={selection} />;
     }
 
-    const dragShape = props.dragShape ? JSON.parse(JSON.stringify(props.dragShape)) : null;
+    const dragShape = props.dragShape ? repairAssetKpiLabels(JSON.parse(JSON.stringify(props.dragShape))) : null;
     if (!dragShape || (dragShape && !dragShape.moduleJson)) {
         return [<div className="attrLocked" key="123456">
             <PermMedia fontSize="large" color="disabled" />
@@ -389,9 +392,11 @@ const ElementAttr = memo((props) => {
     useEffect(() => {
         if (showEventsBox === 1) {
             geteventData();
+        } else if (!props.batchDraft) {
+            getevData();
         }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [showEventsBox, useSlaveId]);
+    }, [showEventsBox, useSlaveId, props.batchDraft]);
 
     const geteventData = async () => {
         const res = await httpsend.getData('GetEventListKey', { ComboBox: 'all' });
@@ -654,140 +659,47 @@ const ElementAttr = memo((props) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [showDevBox, showParamBox, showParamsBox, showClickBox, showPagesBox, showEventsBox, useSlaveId, dataSourceHost, clickType]);
 
-    const externalWhereSig = JSON.stringify((shapeAttr.attrs && shapeAttr.attrs.where) || []);
-    const [formData, setFormData] = useState(() => (
-        Array.isArray(shapeAttr.attrs && shapeAttr.attrs.where)
-            ? JSON.parse(JSON.stringify(shapeAttr.attrs.where))
-            : []
-    ));
-    useEffect(() => {
-        const externalWhere = Array.isArray(shapeAttr.attrs && shapeAttr.attrs.where)
-            ? JSON.parse(JSON.stringify(shapeAttr.attrs.where))
-            : [];
-        setFormData(externalWhere);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [shapeId, externalWhereSig]);
+    const formData = Array.isArray(shapeAttr.attrs.where) ? shapeAttr.attrs.where : [];
+    const dispatch = ({formData: edit}) => {
+        const where = formData.map(row => row.id === edit.id ? { ...row,[edit.name]:edit.val } : row);
+        props.onChange({ ...dragShape,moduleJson:{ ...shapeAttr,attrs:{ ...shapeAttr.attrs,where } } });
+    };
 
-    const onChangeRef = useRef(props.onChange);
-    onChangeRef.current = props.onChange;
-
-    const dispatch = useCallback((action) => {
-        if (!action || action.type !== 'patch' || !action.formData) {
-            throw new Error('Unsupported where-rule dispatch action');
+    const changeRef = useRef(props.onChange);
+    changeRef.current = props.onChange;
+    const applyValChange = useCallback(e => {
+        const dragShape = latestDragShapeRef.current;
+        if (!dragShape || !dragShape.moduleJson) return;
+        const shapeAttr = dragShape.moduleJson;
+        const { attrcode:code, attrtype:type, attrwhere:where } = e.target.dataset;
+        const raw = type === 'sortTopN' && !String(e.target.value).trim() ? '0' : e.target.value;
+        if (isBatchGeometryCode(code)) {
+            const updated = applyBatchGeometry(dragShape,code,raw);
+            if (updated !== dragShape) changeRef.current(updated);
+            return;
         }
-        const did = action.formData.id;
-        const name = action.formData.name;
-        const nextVal = action.formData.val;
-        const baseShape = latestDragShapeRef.current;
-        if (!baseShape || !baseShape.moduleJson) return;
-        const currentWhere = Array.isArray(baseShape.moduleJson.attrs && baseShape.moduleJson.attrs.where)
-            ? baseShape.moduleJson.attrs.where
-            : [];
-        const nextWhere = currentWhere.map((item) => (
-            item && item.id === did ? { ...item, [name]: nextVal } : item
-        ));
-        setFormData(nextWhere);
-        onChangeRef.current({
-            ...baseShape,
-            moduleJson: {
-                ...baseShape.moduleJson,
-                attrs: {
-                    ...(baseShape.moduleJson.attrs || {}),
-                    where: nextWhere,
-                },
-            },
+        const numeric = type === 'number' || type === 'sortTopN';
+        if (numeric && (!String(raw).trim() || !Number.isFinite(Number(raw)))) return;
+        const children = shapeAttr.children.map(original => {
+            const child = { ...original, attrs: { ...original.attrs } };
+            if (child.attrs.name !== where) return original;
+            if (code === 'chartBarStyle') Object.assign(child.attrs, barStylePatch(child.attrs, raw));
+            else Object.assign(child.attrs, chartFieldPatch(child.attrs, code, numeric ? Number(raw) : raw));
+            return child;
         });
+        changeRef.current({ ...dragShape, moduleJson: { ...shapeAttr, children } });
     }, []);
-
-    const applyValChange = useMemo(() => debounce((payload) => {
-        if (!payload) return;
-        const { attrwhere, attrcode, attrtype, rawValue } = payload;
-        const baseShape = latestDragShapeRef.current;
-        if (!baseShape || !baseShape.moduleJson || !Array.isArray(baseShape.moduleJson.children)) return;
-        const nextModuleJson = JSON.parse(JSON.stringify(baseShape.moduleJson));
-        const findAttr = nextModuleJson.children.filter((v) => v && v.attrs && v.attrs.name === attrwhere);
-        if (attrcode === 'rowNum' || attrcode === 'colNum' || attrcode === 'cellWidth' || attrcode === 'cellHeight') {
-            if (!Array.isArray(findAttr) || findAttr.length === 0 || !findAttr[0] || !findAttr[0].attrs) return;
-            const numVal = Number(rawValue);
-            if (!Number.isFinite(numVal) || numVal < 0) return;
-            if (attrcode === 'rowNum') findAttr[0].attrs.rowNum = rawValue;
-            if (attrcode === 'colNum') findAttr[0].attrs.colNum = rawValue;
-            if (attrcode === 'cellWidth') findAttr[0].attrs.cellWidth = rawValue;
-            if (attrcode === 'cellHeight') findAttr[0].attrs.cellHeight = rawValue;
-            const wtoatl = findAttr[0].attrs.colNum * findAttr[0].attrs.cellWidth;
-            const htoatl = findAttr[0].attrs.rowNum * findAttr[0].attrs.cellHeight;
-            const wpath = [];
-            const hpath = [];
-            for (let w = 0; w <= findAttr[0].attrs.rowNum; w++) {
-                const val1 = '0,' + w * findAttr[0].attrs.cellHeight;
-                const val2 = wtoatl + ',' + w * findAttr[0].attrs.cellHeight;
-                wpath.push(w % 2 === 0 ? `${val1},${val2}` : `${val2},${val1}`);
-            }
-            for (let h = 0; h <= findAttr[0].attrs.colNum; h++) {
-                const val1 = h * findAttr[0].attrs.cellWidth + ',0';
-                const val2 = h * findAttr[0].attrs.cellWidth + ',' + htoatl;
-                hpath.push(h % 2 === 0 ? `${val1},${val2}` : `${val2},${val1}`);
-            }
-            findAttr[0].attrs.points = wpath.toString().split(',');
-            if (findAttr[1] && findAttr[1].attrs) {
-                findAttr[1].attrs.points = hpath.toString().split(',');
-            }
-            if (nextModuleJson.children[0] && nextModuleJson.children[0].attrs) {
-                nextModuleJson.children[0].attrs.width = wtoatl;
-                nextModuleJson.children[0].attrs.height = htoatl;
-            }
-            if (nextModuleJson.children[3] && nextModuleJson.children[3].attrs) {
-                nextModuleJson.children[3].attrs.width = wtoatl;
-                nextModuleJson.children[3].attrs.height = htoatl;
-            }
+    const deferValChange = useMemo(() => debounce(applyValChange, 100), [applyValChange, shapeId]);
+    useEffect(() => () => deferValChange.cancel(), [deferValChange]);
+    const handleValChange = event => {
+        // Consecutive chart style and theme selections must each reach the canvas.
+        if (props.batchDraft || (event.target.tagName === 'SELECT' && event.target.dataset.attrwhere === 'Echart'
+            && ['bar', 'pie', 'gauge', 'waterBall'].includes(shapeAttr.children[0].attrs.cat))) {
+            deferValChange.flush();
+            applyValChange(event);
         } else {
-            let changed = false;
-            findAttr.forEach(element => {
-                const isNumberLike = attrtype === 'number' || attrtype === 'sortTopN';
-                if (isNumberLike) {
-                    const parsed = parseFloat(rawValue);
-                    if (!Number.isFinite(parsed)) {
-                        if (attrtype === 'sortTopN') {
-                            element.attrs[attrcode] = 0;
-                            changed = true;
-                        }
-                        return;
-                    }
-                    if ((attrcode === 'width' || attrcode === 'height') && parsed <= 0) {
-                        return;
-                    }
-                    element.attrs[attrcode] = parsed;
-                    changed = true;
-                } else {
-                    element.attrs[attrcode] = rawValue;
-                    changed = true;
-                }
-                if (attrwhere === 'buttonRect' && (attrcode === 'width' || attrcode === 'height')) {
-                    if (nextModuleJson.children[1] && nextModuleJson.children[1].attrs) {
-                        nextModuleJson.children[1].attrs[attrcode] = element.attrs[attrcode];
-                    }
-                }
-            });
-            if (!changed) return;
+            deferValChange({ target: { dataset: { ...event.target.dataset }, value: event.target.value } });
         }
-        onChangeRef.current({
-            ...baseShape,
-            moduleJson: nextModuleJson,
-        });
-    }, 100), []);
-
-    useEffect(() => () => {
-        applyValChange.cancel();
-    }, [applyValChange, shapeId]);
-
-    const handleValChange = (e) => {
-        if (!e || !e.target || !e.target.dataset) return;
-        applyValChange({
-            attrwhere: e.target.dataset.attrwhere,
-            attrcode: e.target.dataset.attrcode,
-            attrtype: e.target.dataset.attrtype,
-            rawValue: e.target.value,
-        });
     };
 
     const ondataDevOptionChange = (value) => {
@@ -905,7 +817,7 @@ const ElementAttr = memo((props) => {
         shapeAttr.attrs.moduleAttr.forEach((ats, groupIndex) => {
             const tleunikey = shapeId + '-' + groupIndex;
             attrList.push(<div className="attrTitle" key={tleunikey}>{resolveI18nToken(ats.attrGroupName)}</div>);
-            if (isBubble(dragShape) && ats.attrGroupContent.some(item => item.attrCode === 'width')) {
+            if (!props.batchDraft && isBubble(dragShape) && ats.attrGroupContent.some(item => item.attrCode === 'width')) {
                 attrList.push(<BubbleStyle key={shapeId + '-style'} shapes={[dragShape]}
                     apply={patch => props.onChange(updateBubble(dragShape, patch))} />);
             }
@@ -913,10 +825,12 @@ const ElementAttr = memo((props) => {
                 const a = rawAttr && typeof rawAttr.attrName === 'string' && rawAttr.attrName.startsWith('__i18n__.')
                     ? { ...rawAttr, attrName: resolveI18nToken(rawAttr.attrName) }
                     : rawAttr;
+                // Quick controls already handle common fields, including compound geometry.
+                if (props.batchDraft && (isBatchGeometryCode(a.attrCode) || isBatchCommonAttributeEditable(dragShape,a))) return;
                 const val = Array.isArray(shapeAttr.children)
                     ? shapeAttr.children.find((v) => v && v.attrs && v.attrs.name === a.attrWhere)
                     : null;
-                if (a.attrType !== 'infoCardSwitch' && (!val || !val.attrs)) {
+                if (a.attrWhere !== 'this' && a.attrType !== 'infoCardSwitch' && (!val || !val.attrs)) {
                     return;
                 }
                 const unikey = shapeId + '-' + groupIndex + '-' + z;
@@ -935,6 +849,7 @@ const ElementAttr = memo((props) => {
                     ] : [
                         { value: 'original', label: t('chart.styleOriginal') },
                         { value: 'rounded', label: t('chart.barStyleRounded') },
+                        { value: 'gradientCylinder', label: t('chart.barStyleGradientCylinder') },
                         { value: 'cylinder', label: t('chart.barStyleCylinder') },
                         { value: 'diamond', label: t('chart.barStyleDiamond') },
                         { value: 'hexagon', label: t('chart.barStyleHexagon') },
@@ -950,7 +865,9 @@ const ElementAttr = memo((props) => {
                     attrList.push(<div className="attrBox" key={unikey}>
                         <label>{a.attrName}</label>
                         <select
-                            defaultValue={val.attrs[a.attrCode] || defaultChartSelectValue}
+                            {...(a.attrType === 'chartBarStyleSelect'
+                                ? { value: val.attrs.chartBarStyle || 'original' }
+                                : { defaultValue: val.attrs[a.attrCode] || defaultChartSelectValue })}
                             onChange={handleValChange}
                             data-attrcode={a.attrCode}
                             data-attrtype={a.attrType}
@@ -962,6 +879,48 @@ const ElementAttr = memo((props) => {
                             ))}
                         </select>
                     </div>);
+                }
+                if (a.attrType === 'chartBarStyleSelect' && val.attrs.chartBarStyle === 'gradientCylinder') {
+                    attrList.push(<div className="attrBox" key={unikey + '-color'}>
+                        <label>{t('chart.cylinderColor')}</label>
+                        <input type="color" defaultValue={val.attrs.cylinderColor || '#3986ff'}
+                            onChange={handleValChange} data-attrcode="cylinderColor" data-attrtype="color" data-attrwhere="Echart" />
+                    </div>);
+                    if (val.attrs.barbackgroundSwitch === '2') {
+                        attrList.push(<div className="attrBox" key={unikey + '-track'}>
+                            <label>{t('chart.cylinderTrackValue')}</label>
+                            <input type="number" min="0" step="any" defaultValue={val.attrs.cylinderTrackValue || 0}
+                                onChange={handleValChange} data-attrcode="cylinderTrackValue" data-attrtype="number" data-attrwhere="Echart" />
+                        </div>);
+                    }
+                }
+                if (a.attrType === 'chartAnimationSelect' && ['bar', 'pie', 'gauge', 'waterBall'].includes(val.attrs.cat)) {
+                    const isBar = val.attrs.cat === 'bar';
+                    const enabled = isBar ? isDepthBarStyle(val.attrs.chartBarStyle) : val.attrs.depthStyle === '3d';
+                    attrList.push(<DepthStyleSwitch key={unikey + '-depth'} enabled={enabled}
+                        onChange={checked => {
+                            deferValChange.flush();
+                            if (isBar) Object.assign(val.attrs, barStylePatch(val.attrs));
+                            else val.attrs.depthStyle = checked ? '3d' : 'flat';
+                            props.onChange({ ...dragShape });
+                        }} />);
+                    if (enabled && val.attrs.cat === 'pie') {
+                        attrList.push(<div className="attrBox" key={unikey + '-thickness'}>
+                            <label>{t('chart.pieDepth')}</label>
+                            <input type="number" min="4" max="60" step="1" aria-label={t('chart.pieDepth')}
+                                data-attrcode="pieDepth" data-attrtype="number" data-attrwhere="Echart"
+                                defaultValue={val.attrs.pieDepth || 22}
+                                onChange={event => {
+                                    if (event.target.value && event.target.validity.valid) handleValChange(event);
+                                }}
+                                onBlur={event => {
+                                    const input = event.target;
+                                    input.value = Math.max(4, Math.min(60, Math.round(Number(input.value || 22))));
+                                    deferValChange.cancel();
+                                    if (Number(input.value) !== val.attrs.pieDepth) applyValChange(event);
+                                }} />
+                        </div>);
+                    }
                 }
                 if (a.attrType === 'waterBallShapeSelect') {
                     const waterBallShapeOptions = [
@@ -1216,6 +1175,7 @@ const ElementAttr = memo((props) => {
 
     attrList.push(buildClickActionDialogLayer(dialogContext));
     attrList.push(...buildGeometryAndConnectionItems({
+        batchDraft: props.batchDraft,
         dragShape,
         shapeId,
         shapeAttr,
@@ -1234,6 +1194,17 @@ const ElementAttr = memo((props) => {
     const appearanceGroupIndex = isTextBoxShape(dragShape) && Array.isArray(shapeAttr.attrs.moduleAttr)
         ? shapeAttr.attrs.moduleAttr.findIndex(group => Array.isArray(group.attrGroupContent) &&
             group.attrGroupContent.some(control => control.attrCode === 'fontSize' && control.attrWhere === 'description')) : -1;
+    if (isArming(dragShape)) {
+        return <>
+            <PropertySection title={t('auto.k0473')}>
+                <iframe key={shapeId} title={t('arming.name')} src={armingUrl(shapeId, true)}
+                    style={{ width: '100%', height: 440, border: 0, display: 'block' }} />
+            </PropertySection>
+            <PropertySection title={t('arming.appearance')}>
+                <ArmingAppearance key={shapeId} shape={dragShape} onChange={props.onChange} />
+            </PropertySection>
+        </>;
+    }
     const firstSectionKeys = [dataGroupIndex, appearanceGroupIndex].filter(index => index >= 0).map(index => `${shapeId}-${index}`);
     return <AttributeSections firstSectionKeys={firstSectionKeys}>{attrList}</AttributeSections>;
 });

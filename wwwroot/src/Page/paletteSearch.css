@@ -1,0 +1,38 @@
+.left .paletteAllSearch {
+    background: var(--designer-surface, #f8fafc);
+    border-color: var(--designer-border, #dbe3ee);
+}
+.left .paletteAllSearch input {
+    min-width: 0;
+    padding-right: 28px;
+    border-radius: 5px;
+    font-size: 13px;
+    background: var(--designer-surface-raised, white);
+    color: var(--designer-text, #222);
+    border-color: var(--designer-border, #cbd5e1);
+}
+.left .paletteAllSearch input::placeholder { color: var(--designer-muted, #64748b); }
+.left .paletteAllSearch input::-webkit-search-cancel-button { display: none; }
+.left .paletteAllSearch input:focus { border-color: var(--designer-accent, #1e9fff); }
+.left .paletteClearSearch {
+    position: absolute;
+    right: 8px;
+    top: 8px;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--designer-muted, #64748b);
+}
+.left .paletteClearSearch:hover,
+.left .paletteClearSearch:focus-visible { color: var(--designer-accent, #1e9fff); }
+.left .paletteSearchGroup {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 4px;
+    font-size: 12px;
+    color: var(--designer-muted, #64748b);
+}
+.left .paletteAllSearch ~ .paletteEmptyState { color: var(--designer-muted, #64748b); }

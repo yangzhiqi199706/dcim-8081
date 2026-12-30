@@ -34,6 +34,7 @@ export const getPaletteIcon = item => {
     else if (child.className === 'thermalMap') icon = attrs.name === 'thermalFree' ? 'thermal-free' : 'thermal-map';
     else if (child.className === 'pageCarousel') icon = 'page-carousel';
     else if (child.className === 'cabinetAssets') icon = 'cabinet-assets';
+    else if (child.className === 'blenderRoom') icon = 'blender-room';
     else if (child.className === 'microModule3D') icon = 'micro-module-3d';
     else if (child.className === 'flowLine') icon = 'flow-line';
     else if (child.className === 'dataMatrix') icon = 'data-matrix';
@@ -65,6 +66,7 @@ export const getPaletteIcon = item => {
         curTime: 'clock', fullSreen: 'fullscreen', play: 'rotate', pageIn: 'page-embed', ipImage: 'ip-monitor',
         paoHtml: 'bubbles', pueHtml: 'pue', paraHtml: 'parameters', rectBackground: 'table',
         alarmList: 'alarm-list', runDay: 'run-days', leakWater: 'leak-water',
+        faultTimeline: 'fault-timeline', energyRanking: 'energy-ranking',
     })[attrs.name] || 'layout';
     return ICON_ROOT + icon + '.svg';
 };

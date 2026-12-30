@@ -17,11 +17,14 @@ const HTML_OVERLAY_CLASSES = new Set([
     'cabinetAssets',
     'assetKpiStrip',
     'microModule3D',
+    'blenderRoom',
     'setpointRegulator',
     'paoHtml',
     'pueHtml',
     'paraHtml',
     'alarmList',
+    'faultTimeline',
+    'energyRanking',
 ]);
 
 export const computeElementHtmlZIndex = (layerIndex = 0, childIndex = 0) => {

@@ -204,21 +204,21 @@ export const getGaugeGraphicLayer = (preset) => ([
     }
 ]);
 
-export const hasUsefulValue = (value) => {
-    if (Array.isArray(value)) return value.some(hasUsefulValue);
-    if (value && typeof value === 'object') return hasUsefulValue(value.value);
+export const hasUsefulValue = (value, includeZero) => {
+    if (Array.isArray(value)) return value.some(item => hasUsefulValue(item, includeZero));
+    if (value && typeof value === 'object') return hasUsefulValue(value.value, includeZero);
     if (value === null || value === undefined || value === '') return false;
     const numericValue = Number(value);
-    return Number.isFinite(numericValue) && numericValue !== 0;
+    return Number.isFinite(numericValue) && (includeZero || numericValue !== 0);
 };
 
-export const optionHasUsefulData = (option) => {
+export const optionHasUsefulData = (option, includeZero) => {
     const series = Array.isArray(option.series) ? option.series : [];
-    return series.some(item => Array.isArray(item.data) && item.data.some(hasUsefulValue));
+    return series.some(item => Array.isArray(item.data) && item.data.some(value => hasUsefulValue(value, includeZero)));
 };
 
-export const withNoDataHint = (option, preset) => {
-    if (optionHasUsefulData(option)) return;
+export const withNoDataHint = (option, preset, includeZero) => {
+    if (optionHasUsefulData(option, includeZero)) return;
     option.graphic = [
         ...(option.graphic || []),
         {
@@ -265,7 +265,7 @@ export const styleLegendText = (textStyle = {}, preset) => ({
     textShadowBlur: textStyle.textShadowBlur || 8
 });
 
-export const withCommonStyle = (option, preset) => {
+export const withCommonStyle = (option, preset, includeZero) => {
     option.backgroundColor = 'transparent';
     option.color = preset.colors;
     option.tooltip = {
@@ -312,7 +312,7 @@ export const withCommonStyle = (option, preset) => {
         option.legend.textStyle = styleLegendText(option.legend.textStyle, preset);
     }
     withAxisStyle(option, preset);
-    withNoDataHint(option, preset);
+    withNoDataHint(option, preset, includeZero);
 };
 
 export const styleBarSeries = (series, preset, index) => ({

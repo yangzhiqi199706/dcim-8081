@@ -18,11 +18,21 @@ const normalizeAreas = rows => {
     visit(rows);
     return Array.from(result.values());
 };
-const normalizeDevices = rows => Array.from(new Map(rows.filter(Boolean).map(row => {
-    const id = text(field(row, ['id', 'DeviceId', 'DevId', 'value']));
-    return [id, { id, name: text(field(row, ['DeviceName', 'DevName', 'name', 'label'])) || id,
-        areaId: text(field(row, ['AreaId', 'AreaID', 'areaId'])) }];
-})).values()).filter(row => row.id);
+const normalizeDevices = rows => {
+    const devices = new Map();
+    rows.filter(Boolean).forEach(row => {
+        const id = text(field(row, ['id', 'DeviceId', 'DevId', 'value']));
+        if (!id) return;
+        const serverCode = text(field(row, ['ServerCode','serverCode','ServerId','ServerID'])).trim();
+        const siteId = text(field(row, ['SiteId','SiteID','siteId','SiteCode'])).trim();
+        const prior = devices.get(id);
+        const ambiguous = prior && (prior.ambiguousSite || (prior.serverCode || '') !== serverCode || (prior.siteId || '') !== siteId);
+        devices.set(id, { id, name: text(field(row, ['DeviceName', 'DevName', 'name', 'label'])) || id,
+            areaId: text(field(row, ['AreaId', 'AreaID', 'areaId'])),
+            ...(serverCode ? { serverCode } : {}), ...(siteId ? { siteId } : {}), ...(ambiguous ? { ambiguousSite:true } : {}) });
+    });
+    return Array.from(devices.values());
+};
 
 export const createAlarmCatalogLoader = (request, now = Date.now) => {
     const cache = new Map(), pending = new Map();

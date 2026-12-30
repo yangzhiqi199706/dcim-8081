@@ -132,6 +132,12 @@ const pushUnique = (target, value) => {
   if (!target.includes(normalized)) target.push(normalized);
 };
 
+export const historyDeviceId = binding => {
+  if (!binding || binding.paramskey !== undefined || binding.parkey !== undefined) return undefined;
+  const id = binding.devkey == null || String(binding.devkey).trim() === '' ? binding.key : binding.devkey;
+  return id == null || String(id).trim() === '' ? undefined : id;
+};
+
 export const collectPreviewDataSourceGroups = (shapes) => {
   const groups = { '': createGroup('') };
   (Array.isArray(shapes) ? shapes : []).forEach((shape) => {
@@ -170,9 +176,9 @@ export const collectPreviewDataSourceGroups = (shapes) => {
         const days = getHistoryRangeLookbackDays(historyRange, 8);
         if (days > group.historyLookbackDays) group.historyLookbackDays = days;
       }
-      if (isHistoryChart && binding.devkey !== undefined) {
+      if (isHistoryChart && historyDeviceId(binding) !== undefined) {
         if (!sourceHost && typeof binding.src === 'string' && binding.src.includes('@')) return;
-        pushUnique(group.historyDeviceIds, binding.devkey);
+        pushUnique(group.historyDeviceIds, historyDeviceId(binding));
         pushUnique(group.historyCommandTypes, binding.cmdtype);
         const days = getHistoryRangeLookbackDays(historyRange, 8);
         if (days > group.historyLookbackDays) group.historyLookbackDays = days;
@@ -294,6 +300,10 @@ export const mergePreviewShapesByDataSource = (shapes) => {
     const target = mergedById.get(shapeId);
     const targetChild = getShapeModuleJson(target).children[0];
     const sourceChild = getShapeModuleJson(shape).children[0];
+    if (targetChild && sourceChild && targetChild.className === 'blenderRoom' && sourceChild.className === 'blenderRoom') {
+      const room = getShapeModuleJson(target).attrs;
+      room.roomSamples = (room.roomSamples || []).concat(getShapeModuleJson(shape).attrs.roomSamples || []);
+    }
     if (targetChild && sourceChild && targetChild.className === 'paoHtml' && sourceChild.className === 'paoHtml') {
       targetChild.attrs.bubbleAlarm = Boolean(targetChild.attrs.bubbleAlarm || sourceChild.attrs.bubbleAlarm);
       const incoming = sourceChild.attrs.connection;

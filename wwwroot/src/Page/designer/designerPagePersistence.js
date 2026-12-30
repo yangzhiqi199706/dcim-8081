@@ -70,10 +70,9 @@ export const createDesignerPagePersistenceActions = (deps) => {
         setSavedStatus,
         markPageLoaded,
         buildPageJson,
-        getCurrentStageMeta,
+        setRoomSession,
         resetHistoryWithInitialSnapshot,
-        resetHistoryForEmptyNewPage,
-        clearRedoStacks,
+        clearBatchDialogs,
         setStageJsonValue,
         getStageJsonValue,
     } = deps;
@@ -186,6 +185,7 @@ export const createDesignerPagePersistenceActions = (deps) => {
     };
 
     const dealStringPage = (rawDragAttrs, rekeyInstances = false) => {
+        setRoomSession(null);
         setMicroModuleEditorSession(null);
         setBackgroundImage(null);
         setalarmCatch('1');
@@ -230,15 +230,12 @@ export const createDesignerPagePersistenceActions = (deps) => {
         setImages(parsed.shapes);
         imagesRef.current = parsed.shapes;
         setChart(JSON.parse(JSON.stringify(imagesRef.current)), null, null);
-        resetHistoryWithInitialSnapshot(
-            imagesRef.current,
-            getCurrentStageMeta(parsed.ok ? {
-                backgroundImage: parsed.backgroundImage,
-                stageWidth: parsed.logicalStageSize.width,
-                stageHeight: parsed.logicalStageSize.height,
-                alarmCatch: parsed.alarmCatch,
-            } : {})
-        );
+        const { safeStageWidth, safeStageHeight } = getSafeStageSize();
+        resetHistoryWithInitialSnapshot(imagesRef.current, parsed.backgroundImage, {
+            ...(parsed.logicalStageSize || { width: safeStageWidth, height: safeStageHeight }),
+            alarmCatch: parsed.alarmCatch,
+        });
+        clearBatchDialogs();
         markPageLoaded();
         currentPageTokenRef.current = 'page-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
     };
@@ -296,7 +293,7 @@ export const createDesignerPagePersistenceActions = (deps) => {
 
     const newPage = () => {
         pageLoadFailedRef.current = false;
-        clearRedoStacks();
+        clearBatchDialogs();
         setsavePageId('0');
         setsavePageType();
         setsavePageTxt();
@@ -399,7 +396,9 @@ export const createDesignerPagePersistenceActions = (deps) => {
         alarmCatchRef.current = '1';
         imagesRef.current = [];
         setChart([], null, null);
-        resetHistoryForEmptyNewPage();
+        resetHistoryWithInitialSnapshot([], null, {
+            width: safeStageWidth, height: safeStageHeight, alarmCatch: '1',
+        });
         if (savePageType === '1') {
             const cleanEmptyStage = JSON.stringify({
                 attrs: { width: safeStageWidth, height: safeStageHeight },

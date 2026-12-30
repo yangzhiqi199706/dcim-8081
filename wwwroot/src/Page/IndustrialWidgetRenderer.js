@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { t } from '../i18n';
+import { TraceNode, traceColor, traceLine } from './operations/PowerTrace';
 import {
     CellArrayView,
     DeviceCardView,
@@ -198,9 +199,13 @@ export function EnhancedRectView({ rectAttrs, rectStyle }) {
     );
 }
 
-function FlowLineView({ config, runtime, width, height, id }) {
+function FlowLineView({ config, runtime, width, height, id, marker }) {
     const cfg = normalizeFlowLineConfig(config);
-    const state = runtime || resolveFlowLineRuntimeState(cfg, []);
+    const state = marker ? traceLine(marker) : runtime || resolveFlowLineRuntimeState(cfg, []);
+    if (marker) {
+        cfg.inactiveColor = state.color;
+        if (marker.highlight) cfg.strokeWidth += 2;
+    }
     const points = buildFlowLinePoints(cfg, width, height);
     const pointsAttr = points.map((p) => `${p[0]},${p[1]}`).join(' ');
     const markerEndId = `iw-arrow-end-${id}`;
@@ -210,7 +215,8 @@ function FlowLineView({ config, runtime, width, height, id }) {
     const duration = `${(2.4 / cfg.flowSpeed).toFixed(2)}s`;
 
     return (
-        <div className={`iw-root${state.blink ? ' iw-blink' : ''}`} style={{ width, height }}>
+        <div className={`iw-root${state.blink ? ' iw-blink' : ''}`} style={{ width, height, opacity: marker && marker.dim ? .28 : 1 }}
+            data-power-path={marker && marker.branch} data-path-state={marker && marker.label}>
             <svg className="iw-flow-svg" width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
                 <defs>
                     <marker id={markerEndId} markerWidth="10" markerHeight="10" refX="7" refY="3.5" orient="auto">
@@ -224,6 +230,7 @@ function FlowLineView({ config, runtime, width, height, id }) {
                     points={pointsAttr}
                     fill="none"
                     stroke={state.active ? state.color : cfg.inactiveColor}
+                    strokeDasharray={marker && marker.label === 'unknown' ? '5 5' : undefined}
                     strokeOpacity={state.active ? 0.35 : 0.72}
                     strokeWidth={cfg.strokeWidth}
                     strokeLinecap="round"
@@ -464,16 +471,42 @@ function KpiCardView({ config, width, height }) {
     );
 }
 
+function DepthProgressTrack({ cfg, metrics, activeSegments }) {
+    const segmented = cfg.variant === 'segmented';
+    const size = cfg.orientation === 'vertical' ? 'height' : 'width';
+    return (
+        <div
+            className={`iw-depth-track${segmented ? ' is-segmented' : ''}`}
+            style={{ backgroundColor: segmented ? 'transparent' : cfg.trackColor, color: metrics.barColor,
+                '--iw-track': cfg.trackColor, '--iw-segments': cfg.segments }}
+        >
+            {segmented ? Array.from({ length: cfg.segments }, (_, index) => (
+                <span key={index} className={index < activeSegments ? 'is-lit' : undefined} />
+            )) : metrics.ratio > 0 && (
+                <span className="is-lit" style={{ [size]: `${metrics.ratio * 100}%` }} />
+            )}
+        </div>
+    );
+}
+
 function ProgressBarView({ config, width, height }) {
     const cfg = normalizeProgressBarConfig(config);
     const metrics = resolveProgressBarMetrics(cfg);
     const activeSegments = Math.round(metrics.ratio * cfg.segments);
+    const depthTrack = cfg.depthStyle === '3d' && (
+        <DepthProgressTrack cfg={cfg} metrics={metrics} activeSegments={activeSegments} />
+    );
+    const compact = depthTrack && cfg.orientation === 'vertical' && height < cfg.fontSize * 6;
+    const rootProps = {
+        className: `iw-root iw-progress is-${cfg.orientation}${depthTrack ? ' is-depth' : ''}${compact ? ' is-compact' : ''}`,
+        style: { width, height, fontSize: `${cfg.fontSize}px` }
+    };
 
     if (cfg.orientation === 'vertical') {
         return (
-            <div className="iw-root iw-progress is-vertical" style={{ width, height, fontSize: `${cfg.fontSize}px` }}>
+            <div {...rootProps}>
                 {cfg.showValue && <span style={{ color: cfg.valueColor, fontWeight: 700 }}>{metrics.displayText}</span>}
-                <div className="iw-progress-vtrack" style={{ backgroundColor: cfg.trackColor }}>
+                {depthTrack || <div className="iw-progress-vtrack" style={{ backgroundColor: cfg.trackColor }}>
                     <div
                         className="iw-progress-fill"
                         style={{
@@ -483,19 +516,19 @@ function ProgressBarView({ config, width, height }) {
                             boxShadow: `0 0 10px ${metrics.barColor}`,
                         }}
                     />
-                </div>
+                </div>}
                 <span style={{ color: cfg.labelColor }}>{cfg.label}</span>
             </div>
         );
     }
 
     return (
-        <div className="iw-root iw-progress is-horizontal" style={{ width, height, fontSize: `${cfg.fontSize}px` }}>
+        <div {...rootProps}>
             <div className="iw-progress-header">
                 <span style={{ color: cfg.labelColor }}>{cfg.label}</span>
                 {cfg.showValue && <strong style={{ color: metrics.barColor }}>{metrics.displayText}</strong>}
             </div>
-            {cfg.variant === 'segmented' ? (
+            {depthTrack || (cfg.variant === 'segmented' ? (
                 <div className="iw-progress-segments">
                     {Array.from({ length: cfg.segments }).map((_, idx) => (
                         <span
@@ -518,7 +551,7 @@ function ProgressBarView({ config, width, height }) {
                         }}
                     />
                 </div>
-            )}
+            ))}
         </div>
     );
 }
@@ -710,7 +743,7 @@ function PanelCardView({ config, width, height }) {
 }
 
 export default function IndustrialWidgetView({
-    className,
+    className, traceMarker, selectPower,
     shapeProps,
     childAttrs,
     interactive = false,
@@ -729,7 +762,8 @@ export default function IndustrialWidgetView({
 
     switch (className) {
         case 'flowLine':
-            return <FlowLineView config={mAttrs.flowLine} runtime={mAttrs.flowLineRuntime} width={width} height={height} id={id} />;
+            return <FlowLineView config={mAttrs.flowLine} runtime={mAttrs.flowLineRuntime} width={width} height={height} id={id}
+                marker={traceMarker || (mAttrs.powerLink && mAttrs.powerLink.enabled ? { label:'unknown',branch:mAttrs.powerLink.branch } : null)} />;
         case 'dataMatrix':
             return <DataMatrixView config={mAttrs.dataMatrix} width={width} height={height} />;
         case 'signalGrid':
@@ -743,11 +777,21 @@ export default function IndustrialWidgetView({
         case 'panelCard':
             return <PanelCardView config={mAttrs.panelCard} width={width} height={height} />;
         case 'cellArray':
-            return <CellArrayView config={mAttrs.cellArray} width={width} height={height} interactive={interactive} />;
+            return <CellArrayView config={mAttrs.cellArray} readings={mAttrs.comparisonSamples} width={width} height={height} interactive={interactive} />;
         case 'deviceCard':
             return <DeviceCardView config={mAttrs.deviceCard} width={width} height={height} />;
-        case 'topoNode':
-            return <TopoNodeView config={mAttrs.topoNode} width={width} height={height} />;
+        case 'topoNode': {
+            if (!mAttrs.powerNode || !mAttrs.powerNode.enabled) return <TopoNodeView config={mAttrs.topoNode} width={width} height={height} />;
+            const node = mAttrs.topoNode || {};
+            const label = traceMarker ? traceMarker.label : 'unknown';
+            const cfg = {
+                ...node, statusText: t('ops.' + label), statusColor:traceColor(label), blink:false,
+                activeBorderColor: traceMarker && traceMarker.selected ? '#fff5ae' : traceColor(label),
+                metrics: (node.metrics || []).filter(m => m && m.dataKey).map(m => ({ ...m, value:'', displayValue:m.displayValue || '--' }))
+            };
+            const view = <TopoNodeView config={cfg} width={width} height={height} />;
+            return traceMarker && selectPower ? <TraceNode marker={traceMarker} id={id} select={selectPower}>{view}</TraceNode> : view;
+        }
         case 'tabPanel':
             return (
                 <TabPanelView

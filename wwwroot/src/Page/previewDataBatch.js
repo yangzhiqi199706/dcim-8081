@@ -2,6 +2,24 @@ export const createEmptyPreviewResponse = () => ({ data: [] });
 
 const assetComponents = new Set(['cabinetAssets', 'assetCapacityChart']);
 const decorativeShapes = new Set(['Rect', 'Line', 'Transformer']);
+// A page made solely of sample bars already has its data at initial render.
+export const isSampleBarOnlyPreview = shapes => {
+    let hasBar = false;
+    return Array.isArray(shapes) && shapes.every(shape => {
+        const attrs = shape && shape.attrs;
+        if (!attrs || attrs.dataKey) return false;
+        const group = attrs.moduleJson;
+        if (!group) return shape.className === 'Rect' && attrs.id === 'canvasBackground';
+        if (shape.className !== 'Group' || !group.attrs || !Array.isArray(group.attrs.dataKey)
+            || group.attrs.dataKey.length || !Array.isArray(group.children) || group.children.length !== 1) return false;
+        const child = group.children[0];
+        if (!child || child.className !== 'Echart' || !child.attrs || child.attrs.cat !== 'bar'
+            || child.attrs.previewSampleWhenUnbound === false || !Array.isArray(child.attrs.data)) return false;
+        hasBar = true;
+        return true;
+    }) && hasBar;
+};
+
 export const isAssetOnlyPreview = shapes => {
     let hasAssets = false;
     return Array.isArray(shapes) && shapes.every(shape => {

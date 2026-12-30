@@ -16,8 +16,13 @@ const loadDictionaryObject = (filePath) => {
     const transformed = raw
         .replace(/import\s+[\s\S]*?from\s+['"][^'"]+['"];?/g, '')
         .replace(/export\s+default\s+([a-zA-Z0-9_]+)\s*;?/g, 'return $1;');
-    const fn = new Function('auto', transformed);
-    return fn;
+    const labels = {};
+    for (const name of ['operations', 'blenderRoom']) {
+        const source = fs.readFileSync(path.join(path.dirname(filePath), name + '.js'), 'utf8');
+        new Function('exports', source.replace(/export const (\w+) =/g, 'exports.$1 ='))(labels);
+    }
+    const fn = new Function('auto', ...Object.keys(labels), transformed);
+    return auto => fn(auto, ...Object.values(labels));
 };
 
 const loadLocales = () => {

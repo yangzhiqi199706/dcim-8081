@@ -4,6 +4,12 @@ import path from 'path';
 const readDesignerStyle = () => fs.readFileSync(path.join(__dirname, '..', 'Assets', 'designer.css'), 'utf8');
 
 describe('designer viewport layout', () => {
+    test('contains HTML widget layers below designer dialogs without isolating preview pages', () => {
+        const style = readDesignerStyle();
+        expect(style).toMatch(/\.designerShell\s+\.canvasStage\s*\{[^}]*isolation:\s*isolate;/);
+        expect(style).not.toMatch(/^\s*\.canvasStage\s*\{[^}]*isolation:\s*isolate;/m);
+    });
+
     test('keeps the canvas workspace within the viewport below the header', () => {
         const style = readDesignerStyle().replace(/\s+/g, '');
 
