@@ -43,7 +43,7 @@ beforeEach(() => {
     container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
 });
 afterEach(() => { act(() => root.unmount()); container.remove(); });
-const renderPreview = current => root.render(<PreviewElement shapeProps={current} id={current.id} wheight={650} wwidth={1100} wscale={1} />);
+const renderPreview = (current, useSlaveId = false) => root.render(<PreviewElement shapeProps={current} id={current.id} wheight={650} wwidth={1100} wscale={1} useSlaveId={useSlaveId} />);
 const activate = async () => act(async () => Simulate.click(container.querySelector('.qa-command-component')));
 const submitPassword = async value => {
     const input = container.querySelector('[role="dialog"] input[type="password"]');
@@ -51,6 +51,56 @@ const submitPassword = async value => {
     await act(async () => { Simulate.click(container.querySelector('.qa-password-submit')); await new Promise(resolve => setTimeout(resolve, 300)); });
 };
 const sentCommands = () => httpsend.getData.mock.calls.filter(([route]) => route === 'CreateDeviceCommandSendKey');
+
+test('command lookups use the current session and never forward it to a slave or audit record', async () => {
+    localStorage.setItem('wl', 'designer-session');
+    localStorage.setItem('token', 'platform-session');
+    await act(async () => renderPreview(shape(), true));
+    for (const token of ['platform-session', 'designer-session']) {
+        httpsend.getData.mockClear()
+            .mockResolvedValueOnce({ code: 100, data: { SlaveID: '17', ServerCode: 'remote' } })
+            .mockResolvedValueOnce({ code: 100, data: [{ ServerCode: 'remote', ServerIP: 'slave.test' }] });
+        httpsend.getDataFrom.mockClear();
+        await activate();
+        expect(httpsend.getData.mock.calls).toEqual([
+            ['GetDeviceDetailKey', { id: '7', token }],
+            ['GetServerListKey', { ComboBox: 'all', token }],
+            ['CreateDeviceCommandSendKey', { DevID: '7', Command: 'A1', SendState: '1', RecvData: expect.any(String) }],
+        ]);
+        expect(httpsend.getDataFrom.mock.calls).toEqual([
+            ['slave.test', 'CreateDeviceCommandSendKey', { DevID: '17', Command: 'A1' }, { timeout: 15000 }],
+        ]);
+        localStorage.removeItem('token');
+    }
+});
+
+test('a rejected device lookup stops the whole batch and permits a new attempt after login', async () => {
+    await act(async () => renderPreview(shape({ clickEvnt: [command, { ...command, devkey: '8' }] })));
+    for (const failure of [null, { code: 400, data: [] }]) {
+        httpsend.getData.mockClear().mockResolvedValueOnce(failure);
+        await activate();
+        expect(httpsend.getData.mock.calls).toEqual([['GetDeviceDetailKey', { id: '7', token: '' }]]);
+        expect(httpsend.getDataFrom).not.toHaveBeenCalled();
+    }
+    localStorage.setItem('wl', 'new-session');
+    httpsend.getData.mockClear();
+    await activate();
+    expect(httpsend.getData).toHaveBeenCalledWith('GetDeviceDetailKey', { id: '7', token: 'new-session' });
+    expect(sentCommands().map(([, payload]) => payload.DevID)).toEqual(['7', '8']);
+    sentCommands().forEach(([, payload]) => expect(payload).not.toHaveProperty('token'));
+});
+
+test('a rejected server lookup cannot dispatch to a slave or write a success record', async () => {
+    localStorage.setItem('token', 'expired-session');
+    httpsend.getData
+        .mockResolvedValueOnce({ code: 100, data: { SlaveID: '17', ServerCode: 'remote' } })
+        .mockResolvedValueOnce({ code: 400, data: [{ ServerCode: 'remote', ServerIP: 'slave.test' }] });
+    await act(async () => renderPreview(shape(), true));
+    await activate();
+    expect(httpsend.getData).toHaveBeenCalledTimes(2);
+    expect(httpsend.getDataFrom).not.toHaveBeenCalled();
+    expect(sentCommands()).toHaveLength(0);
+});
 
 test('protected clicks and taps require a fresh password, reject mistakes, and do not send on cancel', async () => {
     await act(async () => renderPreview(shape({ commandPassword: credential })));

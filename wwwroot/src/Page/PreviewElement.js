@@ -613,24 +613,28 @@ const PreviewElement = ({ shapeProps, prepared, traceMarker, selectPower, id, la
                 if (commandFlowRef.current !== flow) return;
                 // clickEvnt.forEach(async (element, n) => {
                 let element = clickEvnt[i];
+                // Keep the platform session on the two lookups, never on the forwarded command.
+                const token = localStorage.getItem('token') || localStorage.getItem('wl') || '';
                 let onlycode = await httpsend.getData('GetDeviceDetailKey', {
-                    id: element.devkey
+                    id: element.devkey,
+                    token
                 });
-                if (commandFlowRef.current !== flow) return;
+                if (commandFlowRef.current !== flow || !onlycode || onlycode.code !== 100) return;
                 let paramCommand = {
                     DevID: element.devkey,
                     Command: element.command,
                     RecvData: '',
                     SendState: '0'
                 }
-                if (useSlaveId && onlycode && onlycode.data && onlycode.data.SlaveID) {
+                if (useSlaveId && onlycode.data && onlycode.data.SlaveID) {
                     paramCommand.RecvData = t('auto.k0204')
                     paramCommand.SendState = '1'
                     let serverip = await httpsend.getData('GetServerListKey', {
-                        ComboBox: 'all'
+                        ComboBox: 'all',
+                        token
                     });
-                    if (commandFlowRef.current !== flow) return;
-                    if (serverip && Array.isArray(serverip.data)) {
+                    if (commandFlowRef.current !== flow || !serverip || serverip.code !== 100) return;
+                    if (Array.isArray(serverip.data)) {
                         let serveripindex = serverip.data.findIndex(v => v && v.ServerCode === onlycode.data.ServerCode);
                         if (serveripindex === -1 || !serverip.data[serveripindex].ServerIP) {
                             throw new Error('ServerIP not found for ServerCode');
